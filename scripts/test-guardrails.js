@@ -7911,3 +7911,14 @@ test('TEST 84: Grafici Analisi Termica AC, Blocco Ibrido Solo-Cinzia & Haier AC 
   assert.equal(execRes.payload.commands[2].states.thermostatMode, 'heat');
   assert.equal(ctrlCalls.length, 3);
 });
+
+test('TEST 85: Header logo e scritta Casetta cliccabili verso Home (planimetria e dispositivi) (#211)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const btnMatch = indexHtml.match(/<button[^>]*id="btn-header-home"[\s\S]*?<\/button>/);
+  assert.ok(btnMatch, 'Header deve contenere il pulsante #btn-header-home');
+  assert.ok(btnMatch[0].includes('logo-icon.png'), '#btn-header-home deve racchiudere il logo');
+  assert.ok(btnMatch[0].includes('id="home-name">Casetta<'), '#btn-header-home deve racchiudere la scritta Casetta');
+  assert.ok(btnMatch[0].includes("switchArea('home')"), '#btn-header-home deve navigare alla macro-area home');
+});
