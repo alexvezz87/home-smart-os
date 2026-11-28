@@ -1,3 +1,5 @@
+const https = require('https');
+
 const CATEGORY_TO_LABEL = {
   idea: 'type: idea',
   feature: 'type: feature',
@@ -76,19 +78,38 @@ class GitHubAssistant {
       return this._deps.requestFn({ method, url, endpoint, headers, body });
     }
 
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body !== null ? JSON.stringify(body) : undefined
-    });
-    const text = await res.text();
-    let json = null;
-    try {
-      json = text ? JSON.parse(text) : null;
-    } catch (_) {
-      json = { message: text };
+    const payload = body !== null ? JSON.stringify(body) : null;
+    if (payload !== null) {
+      headers['Content-Length'] = Buffer.byteLength(payload);
     }
-    return { status: res.status, ok: res.ok, data: json };
+
+    return new Promise((resolve, reject) => {
+      const req = https.request({
+        hostname: 'api.github.com',
+        port: 443,
+        path: endpoint,
+        method,
+        headers,
+        timeout: 8000
+      }, (res) => {
+        let text = '';
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch (_) {
+            json = { message: text };
+          }
+          const status = Number(res.statusCode) || 500;
+          resolve({ status, ok: status >= 200 && status < 300, data: json });
+        });
+      });
+      req.on('error', reject);
+      req.on('timeout', () => req.destroy(new Error('Timeout richiesta GitHub API')));
+      if (payload !== null) req.write(payload);
+      req.end();
+    });
   }
 
   async listOpenIssues({ limit = 10 } = {}) {
