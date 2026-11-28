@@ -271,8 +271,10 @@
         </button>
 
         <div class="flex items-center gap-2">
-          <img src="/assets/logo-icon.png" alt="Smart Home Bot" class="w-8 h-8 rounded-full ring-1 ring-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.3)] object-cover shrink-0" />
-          <h1 class="text-sm sm:text-base font-black tracking-tight bg-gradient-to-r from-cyan-300 via-teal-200 to-emerald-300 bg-clip-text text-transparent" id="home-name">Casetta</h1>
+          <button type="button" id="btn-header-home" onclick="if (typeof switchArea === 'function') switchArea('home'); if (window.floorplan?.selectedRoom) window.floorplan.selectRoom(null, false);" class="flex items-center gap-2 rounded-xl px-1 py-0.5 cursor-pointer hover:opacity-90 active:scale-95 transition-all text-left" title="Torna alla Home (Planimetria &amp; Dispositivi)">
+            <img src="/assets/logo-icon.png" alt="Smart Home Bot" class="w-8 h-8 rounded-full ring-1 ring-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.3)] object-cover shrink-0" />
+            <h1 class="text-sm sm:text-base font-black tracking-tight bg-gradient-to-r from-cyan-300 via-teal-200 to-emerald-300 bg-clip-text text-transparent" id="home-name">Casetta</h1>
+          </button>
           <span class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
             Live
