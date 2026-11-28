@@ -500,14 +500,17 @@ async function toggleVoiceAssistant() {
           textEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Analisi audio Gemini in corso...';
         }
         try {
+          const history = getAssistantHistory();
           const res = await fetch('/api/assistant/audio', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64: base64, mimeType })
+            body: JSON.stringify({ audioBase64: base64, mimeType, history })
           });
           const json = await res.json();
           const reply = json.reply || json.error || 'Audio elaborato.';
-          if (textEl) textEl.innerText = json.transcript ? `"${json.transcript}" -> ${reply}` : reply;
+          if (json.transcript) appendAssistantMessage('user', json.transcript);
+          appendAssistantMessage('assistant', reply, { githubResult: json.githubResult || null });
+          if (box) box.classList.add('hidden');
           speakAssistantReply(reply, true);
           await loadDashboard();
         } catch (err) {
@@ -542,9 +545,91 @@ async function initKioskWakeLock() {
   });
 }
 
+const ASSISTANT_HISTORY_KEY = 'homeSmartOs_assistantHistory';
+
+function getAssistantHistory() {
+  try {
+    const raw = sessionStorage.getItem(ASSISTANT_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(-8) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveAssistantHistory(list) {
+  try {
+    sessionStorage.setItem(ASSISTANT_HISTORY_KEY, JSON.stringify((list || []).slice(-8)));
+  } catch (_) {}
+}
+
+function formatAssistantMessageHtml(text) {
+  const safe = escapeMailHtml(String(text || ''));
+  return safe.replace(
+    /https:\/\/github\.com\/alexvezz87\/home-smart-os\/issues\/(\d+)/g,
+    (url, num) => `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:underline font-mono text-[10px]">#${num} ↗</a>`
+  );
+}
+
+function renderAssistantChatHistory() {
+  const container = document.getElementById('assistant-chat-history');
+  if (!container) return;
+  const history = getAssistantHistory();
+  if (history.length === 0) {
+    container.classList.add('hidden');
+    container.innerHTML = '';
+    return;
+  }
+  container.classList.remove('hidden');
+  container.innerHTML = history.map((msg) => {
+    const isUser = msg.role === 'user';
+    const gh = msg.meta?.githubResult;
+    const ghBadge = gh?.url
+      ? `<div class="mt-1"><a href="${escapeMailHtml(gh.url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:underline font-mono text-[10px]">Issue #${escapeMailHtml(String(gh.number || gh.issueNumber || ''))} su GitHub ↗</a></div>`
+      : '';
+    return isUser
+      ? `<div class="flex justify-end"><div class="max-w-[85%] px-2.5 py-1.5 rounded-xl bg-cyan-600/30 border border-cyan-400/30 text-slate-100 text-xs">${formatAssistantMessageHtml(msg.text)}</div></div>`
+      : `<div class="flex justify-start"><div class="max-w-[92%] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-200 text-xs leading-relaxed">${formatAssistantMessageHtml(msg.text)}${ghBadge}</div></div>`;
+  }).join('');
+  container.scrollTop = container.scrollHeight;
+}
+
+function appendAssistantMessage(role, text, meta = null) {
+  const history = getAssistantHistory();
+  history.push({ role: role === 'assistant' ? 'assistant' : 'user', text: String(text || ''), meta: meta || undefined });
+  saveAssistantHistory(history.slice(-8));
+  renderAssistantChatHistory();
+}
+
+function clearAssistantChat() {
+  try {
+    sessionStorage.removeItem(ASSISTANT_HISTORY_KEY);
+  } catch (_) {}
+  const box = document.getElementById('assistant-response-box');
+  if (box) box.classList.add('hidden');
+  renderAssistantChatHistory();
+}
+
+function sendAssistantQuickChip(text) {
+  const input = document.getElementById('assistant-input');
+  if (!input) return;
+  if (text.endsWith(': ')) {
+    input.value = text;
+    input.focus();
+    return;
+  }
+  input.value = '';
+  sendAssistantCommand(text);
+}
+
 async function sendAssistantCommand(cmd, options = {}) {
   const box = document.getElementById('assistant-response-box');
   const text = document.getElementById('assistant-response-text');
+
+  const prevHistory = getAssistantHistory();
+  if (!options.humanConfirmed) {
+    appendAssistantMessage('user', cmd);
+  }
 
   if (box && text) {
     box.classList.remove('hidden');
@@ -558,7 +643,8 @@ async function sendAssistantCommand(cmd, options = {}) {
       body: JSON.stringify({
         command: cmd,
         message: cmd,
-        humanConfirmed: Boolean(options.humanConfirmed)
+        humanConfirmed: Boolean(options.humanConfirmed),
+        history: prevHistory
       })
     });
     const json = await res.json();
@@ -570,9 +656,8 @@ async function sendAssistantCommand(cmd, options = {}) {
     }
 
     const replyText = json.reply || json.response || 'Comando eseguito.';
-    if (text) {
-      text.innerText = replyText;
-    }
+    appendAssistantMessage('assistant', replyText, { githubResult: json.githubResult || null });
+    if (box) box.classList.add('hidden');
     speakAssistantReply(replyText, Boolean(options.speakReply));
     showToast('Comando recepito', 'info');
     await loadDashboard();
@@ -580,6 +665,10 @@ async function sendAssistantCommand(cmd, options = {}) {
     if (text) text.innerText = 'Errore assistente: ' + err.message;
   }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderAssistantChatHistory();
+});
 
 /**
  * Sistema Toast

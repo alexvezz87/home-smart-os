@@ -5,6 +5,7 @@ const geminiVision = require('./gemini-vision');
 const securitySystem = require('./security-system');
 const hueLocal = require('./hue-local');
 const eventLogger = require('./event-logger');
+const githubAssistant = require('./github-assistant');
 
 function unwrapJsonResult(res) {
   if (!res) return {};
@@ -21,9 +22,117 @@ class AIOrchestrator {
     this.geminiVision = deps.geminiVision || geminiVision;
     this.securitySystem = deps.securitySystem || securitySystem;
     this.hueLocal = deps.hueLocal || hueLocal;
+    this.githubAssistant = deps.githubAssistant || githubAssistant;
+    this._deps = deps;
   }
 
-  _buildSystemPrompt(extraPrompt = '') {
+  _dep(name, modPath) {
+    if (this._deps[name]) return this._deps[name];
+    try {
+      return require(modPath);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _buildLiveHomeContext() {
+    const lines = [];
+
+    // 1. Presenza & Sicurezza
+    try {
+      const iliadbox = this._dep('iliadboxClient', './iliadbox-client');
+      const p = iliadbox?.getPresenceState?.() || {};
+      const sec = this.securitySystem?.getStatus?.() || {};
+      const alexSt = p.alex?.status || 'n/d';
+      const cinziaSt = p.cinzia?.status || 'n/d';
+      lines.push(`Presenza: Alex=${alexSt}, Cinzia=${cinziaSt}; Allarme=${sec.mode || 'n/d'}`);
+    } catch (_) {}
+
+    // 2. Clima Bosch & Meteo
+    try {
+      const unified = this.evClimateHub?.getUnifiedStatus?.() || {};
+      const bosch = unified.bosch || {};
+      const opt = this._dep('climateOptimizer', './climate-optimizer');
+      const optStatus = opt?.getStatus?.() || {};
+      const weatherTemp = optStatus.metrics?.weatherSummary?.outdoorTemp ?? bosch.outdoorTemp;
+      const zones = Array.isArray(bosch.zones) ? bosch.zones : [];
+      const zStr = zones
+        .slice(0, 9)
+        .map((z) => `${z.name || z.id}:${z.tempActual ?? '--'}°/${z.tempSetpoint ?? '--'}°`)
+        .join(', ');
+      lines.push(`Clima(${weatherTemp != null ? `Ext ${weatherTemp}°C` : 'Ext n/d'}): ${zStr || 'n/d'}`);
+    } catch (_) {}
+
+    // 3. Split Haier
+    try {
+      const haier = this._dep('haierAc', './haier-ac');
+      const units = haier?.getStatus?.()?.units || [];
+      if (units.length > 0) {
+        const uStr = units
+          .map((u) => `${u.id}:${u.isOn ? `ON(${u.mode || 'auto'} ${u.targetTemperature ?? '--'}°)` : 'OFF'}`)
+          .join(', ');
+        lines.push(`HaierAC: ${uStr}`);
+      }
+    } catch (_) {}
+
+    // 4. Energia 3kW, Prese Meross & Zona Cinema
+    try {
+      const meross = this._dep('merossEnergy', './meross-energy');
+      const mStatus = meross?.getStatus?.() || {};
+      const plugs = Array.isArray(mStatus.plugs) ? mStatus.plugs : [];
+      const onPlugs = plugs.filter((pl) => pl.isOn).map((pl) => `${pl.name}(${Math.round(pl.powerW || 0)}W)`);
+      const tvPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('televisione'));
+      const syncBox = this._dep('hueSyncBox', './hue-sync-box')?.getState?.() || {};
+      const sb = this._dep('samsungSoundbar', './samsung-soundbar')?.getState?.() || {};
+      lines.push(`Energia: tot=${Math.round(mStatus.totalPowerW || 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]`);
+      lines.push(
+        `Cinema: PresaTV=${tvPlug ? (tvPlug.isOn ? `ON(${Math.round(tvPlug.powerW || 0)}W)` : 'OFF') : 'n/d'}, ` +
+        `SyncBox=${syncBox.syncActive ? `ON(${syncBox.mode || 'video'})` : 'OFF'}, ` +
+        `Soundbar=${sb.isOn ? `ON(vol ${sb.volumePct ?? '--'}%${sb.muted ? ' muto' : ''})` : 'OFF'}`
+      );
+    } catch (_) {}
+
+    // 5. Luci Hue & Aria/Elettrodomestici
+    try {
+      const lights = Array.isArray(this.hueLocal?.lights) ? this.hueLocal.lights : [];
+      const onLights = lights.filter((l) => l.isOn).map((l) => l.name).slice(0, 8);
+      const sensor = this.hueLocal?.motionSensor || {};
+      const dyson = this._dep('dysonPurifier', './dyson-purifier')?.getStatus?.() || {};
+      const thinq = this._dep('lgThinq', './lg-thinq')?.getStatus?.() || {};
+      const printer = this._dep('pantumPrinter', './pantum-printer')?.getStatus?.() || {};
+      lines.push(
+        `Casa: LuciON=[${onLights.join(', ') || 'nessuna'}], ` +
+        `Corridoio=${sensor.temperature ?? '--'}°C/${sensor.lux ?? '--'}lx, ` +
+        `Dyson=${dyson.isOn ? `ON(PM2.5:${dyson.pm25 ?? '--'},vel:${dyson.speed ?? '--'})` : 'OFF'}, ` +
+        `Lavastoviglie=${thinq.dishwasher?.statusLabel || 'n/d'}, Asciugatrice=${thinq.dryer?.statusLabel || 'n/d'}, ` +
+        `Stampante=${printer.tonerPercent != null ? `toner ${printer.tonerPercent}%` : (printer.statusLabel || 'n/d')}`
+      );
+    } catch (_) {}
+
+    // 6. Mobilità Volvo & Wallbox
+    try {
+      const unified = this.evClimateHub?.getUnifiedStatus?.() || {};
+      const v = unified.volvo || {};
+      const wb = unified.wallbox || {};
+      lines.push(
+        `Mobilita: Volvo(SoC=${v.batteryPercent ?? '--'}%, ${v.rangeKm ?? '--'}km, ${v.chargingStatus || 'n/d'}), ` +
+        `Wallbox(${wb.status || (wb.isCharging ? 'charging' : 'idle')}, ${wb.powerKw ?? 0}kW, ${wb.currentLimitA ?? '--'}A)`
+      );
+    } catch (_) {}
+
+    // 7. Calendario
+    try {
+      const cal = this._dep('calendarHub', './calendar-hub');
+      const agenda = cal?.formatAgendaText?.({ days: 2, html: false });
+      if (agenda && !/nessun evento/i.test(agenda)) {
+        lines.push(`Agenda: ${String(agenda).replace(/\s+/g, ' ').slice(0, 220)}`);
+      }
+    } catch (_) {}
+
+    return lines.join('\n').slice(0, 1500);
+  }
+
+  _buildSystemPrompt(extraPrompt = '', history = []) {
     let hueSummary = '';
     try {
       if (this.hueLocal && typeof this.hueLocal.getVoiceCatalog === 'function') {
@@ -43,9 +152,20 @@ class AIOrchestrator {
       }
     } catch (_) {}
 
+    const liveContext = this._buildLiveHomeContext();
+    const cleanHistory = Array.isArray(history) ? history.slice(-8) : [];
+    const historyBlock = cleanHistory.length > 0
+      ? `Cronologia recente chat:\n` +
+        cleanHistory.map((m) => `- ${m.role === 'assistant' ? 'Bot' : 'Utente'}: ${String(m.text || '').slice(0, 220)}`).join('\n') + `\n`
+      : '';
+
     return (
-      `Sei il cervello orchestratore vocale di Home Smart OS (casa di Alex e Cinzia). ` +
-      `Interpreta il comando dell'utente (testo o audio) ed estrai una risposta vocale concisa in italiano e la lista di azioni hardware da eseguire.\n` +
+      `Sei Smart Home Bot 2.0, il cervello orchestratore conversazionale di Home Smart OS (casa di Alex e Cinzia). ` +
+      `Interpreta il comando o la domanda dell'utente (testo o audio) usando lo stato live della casa e restituisci una risposta concisa in italiano e le eventuali azioni.\n` +
+      `Regole chiave:\n` +
+      `- Per domande informative (temperature, consumi, stato auto, prese, calendario, ecc.), rispondi direttamente usando lo stato live con "actions": [].\n` +
+      `- Usa "githubIssues" (action "create" o "comment") SOLO quando l'utente chiede esplicitamente di segnare/aprire/salvare un'idea, issue, bug o nota su GitHub.\n` +
+      `Stato Live Casa:\n${liveContext}\n` +
       `Strumenti disponibili:\n` +
       `1. controlBoschClimate: { action: "query"|"set_temp"|"set_mode"|"baby_comfort"|"boost_dhw", zone: "salone"|"cucina"|"camera da letto"|"cameretta"|"bagno cinzia"|"bagno alex"|"cabina armadio"|"ingresso"|"corridoio"|"zn1", temperature: number, mode: "clock"|"manual" }\n` +
       `2. controlVolvo: { action: "query"|"climatization_start"|"climatization_stop"|"lock"|"unlock"|"flash"|"honk" }\n` +
@@ -55,7 +175,17 @@ class AIOrchestrator {
       `6. activateHueScene: { sceneName: string, roomName: string, dynamic: boolean }\n` +
       `7. setHueLightEffect: { effect: string, roomName: string, lightName: string }\n` +
       `8. setHueColorOrBrightness: { targetName: string, roomName: string, lightName: string, brightness: number, colorName: string, kelvin: number, hex: string }\n` +
+      `9. controlHaierAc: { unit: "salone"|"cameretta", power: boolean, mode: "heat"|"cool"|"dry"|"fan"|"auto", targetTemperature: number }\n` +
+      `10. controlCinemaAndSyncBox: { action: "cinema_on"|"cinema_off"|"sync_start"|"sync_stop"|"set_mode", mode: "video"|"music"|"game", intensity: "subtle"|"moderate"|"high"|"intense", hdmiSource: "input1"|"input2"|"input3"|"input4" }\n` +
+      `11. controlSoundbar: { volumePct: number, muted: boolean, stopCast: boolean }\n` +
+      `12. controlDyson: { power: boolean, autoMode: boolean, nightMode: boolean, speed: number, oscillation: boolean }\n` +
+      `13. controlMerossPlug: { name: string, on: boolean }\n` +
+      `14. triggerComfortBoost: { intent: "cold"|"hot", room: string, deltaC: number }\n` +
+      `15. controlSpatialZone: { zoneId: "cinema_tv"|"angolo_lettura"|"isola_divano"|"lato_cinzia"|"lato_alex"|"studio_focus", chandelier: "giunone"|"eglo", chandelierMode: "off"|"eco1"|"eco2"|"full" }\n` +
+      `16. speakOnNest: { room: string, text: string }\n` +
+      `17. githubIssues: { action: "list"|"create"|"comment", title: string, body: string, category: "idea"|"feature"|"enhancement"|"bug"|"refactor"|"chore", issueNumber: number, comment: string }\n` +
       hueSummary +
+      historyBlock +
       (extraPrompt ? `Contesto aggiuntivo: ${extraPrompt}\n` : '') +
       `Restituisci ESCLUSIVAMENTE JSON valido:\n` +
       `{"transcript":"...","reply":"...","actions":[{"tool":"...","args":{}}]}`
@@ -229,6 +359,127 @@ class AIOrchestrator {
       return { tool, result: res };
     }
 
+    if (tool === 'controlHaierAc') {
+      const haier = this._dep('haierAc', './haier-ac');
+      const unitId = String(args.unit || 'salone').toLowerCase();
+      const patch = {};
+      if (typeof args.power === 'boolean') patch.power = args.power;
+      if (args.mode) patch.mode = String(args.mode).toLowerCase();
+      if (args.targetTemperature !== undefined) patch.targetTemperature = Number(args.targetTemperature);
+      const res = await haier.controlUnit(unitId, patch);
+      return { tool, unit: unitId, patch, result: res };
+    }
+
+    if (tool === 'controlCinemaAndSyncBox') {
+      const se = this._dep('spatialEngine', './spatial-engine');
+      const sb = this._dep('hueSyncBox', './hue-sync-box');
+      const act = args.action || 'cinema_on';
+      if (act === 'cinema_on') {
+        return { tool, action: act, result: await se.activateMicroZone('cinema_tv') };
+      }
+      if (act === 'cinema_off') {
+        return { tool, action: act, result: await se.deactivateCinemaMode() };
+      }
+      if (act === 'sync_start') {
+        return { tool, action: act, result: await sb.startSync({ mode: args.mode || 'video' }) };
+      }
+      if (act === 'sync_stop') {
+        return { tool, action: act, result: await sb.stopSync() };
+      }
+      const patch = {};
+      if (args.mode) patch.mode = args.mode;
+      if (args.intensity) patch.intensity = args.intensity;
+      if (args.hdmiSource) patch.hdmiSource = args.hdmiSource;
+      return { tool, action: act, result: await sb.control(patch) };
+    }
+
+    if (tool === 'controlSoundbar') {
+      const soundbar = this._dep('samsungSoundbar', './samsung-soundbar');
+      const patch = {};
+      if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
+      if (typeof args.muted === 'boolean') patch.muted = args.muted;
+      if (typeof args.stopCast === 'boolean') patch.stopCast = args.stopCast;
+      const res = await soundbar.control(patch);
+      return { tool, patch, result: res };
+    }
+
+    if (tool === 'controlDyson') {
+      const dyson = this._dep('dysonPurifier', './dyson-purifier');
+      const results = [];
+      if (typeof args.power === 'boolean' && typeof dyson.setPower === 'function') results.push(await dyson.setPower(args.power));
+      if (typeof args.autoMode === 'boolean' && typeof dyson.setAutoMode === 'function') results.push(await dyson.setAutoMode(args.autoMode));
+      if (typeof args.nightMode === 'boolean' && typeof dyson.setNightMode === 'function') results.push(await dyson.setNightMode(args.nightMode));
+      if (args.speed !== undefined && typeof dyson.setSpeed === 'function') results.push(await dyson.setSpeed(Number(args.speed)));
+      if (typeof args.oscillation === 'boolean' && typeof dyson.setOscillation === 'function') results.push(await dyson.setOscillation(args.oscillation));
+      return { tool, results };
+    }
+
+    if (tool === 'controlMerossPlug') {
+      const meross = this._dep('merossEnergy', './meross-energy');
+      const res = await meross.togglePlugByName(args.name, Boolean(args.on));
+      return { tool, name: args.name, on: Boolean(args.on), result: res };
+    }
+
+    if (tool === 'triggerComfortBoost') {
+      const cb = this._deps.handleComfortBoost || this._dep('assistant', './assistant')?.handleComfortBoost;
+      const res = await cb({
+        intent: args.intent === 'hot' ? 'hot' : 'cold',
+        deltaC: args.deltaC ?? null,
+        options: {
+          room: args.room || null,
+          parametric: Boolean(args.room),
+          allLivedRooms: !args.room,
+          source: 'ai_orchestrator'
+        }
+      });
+      return { tool, result: res };
+    }
+
+    if (tool === 'controlSpatialZone') {
+      const se = this._dep('spatialEngine', './spatial-engine');
+      if (args.chandelier && args.chandelierMode) {
+        return { tool, result: await se.setChandelierMode(args.chandelier, args.chandelierMode) };
+      }
+      if (args.zoneId) {
+        return { tool, result: await se.activateMicroZone(args.zoneId) };
+      }
+      return { tool, skipped: true, reason: 'missing_zone_or_chandelier' };
+    }
+
+    if (tool === 'speakOnNest') {
+      const nc = this._dep('nestCaster', './nest-caster');
+      const res = await nc.speak(String(args.text || ''), { roomName: args.room || 'Salone' });
+      return { tool, room: args.room || 'Salone', result: res };
+    }
+
+    if (tool === 'githubIssues') {
+      const gh = this.githubAssistant;
+      const act = args.action || 'list';
+      if (!gh.isConfigured()) {
+        return { tool, action: act, error: 'GITHUB_TOKEN non configurato.' };
+      }
+      if (act === 'list') {
+        const issues = await gh.listOpenIssues({ limit: 10 });
+        return { tool, action: act, issues };
+      }
+      if (act === 'create') {
+        const created = await gh.createIssue({
+          title: args.title,
+          body: args.body || '',
+          category: args.category || 'idea'
+        });
+        return { tool, action: act, githubResult: created };
+      }
+      if (act === 'comment') {
+        const commented = await gh.commentOnIssue({
+          issueNumber: args.issueNumber,
+          comment: args.comment || args.body || ''
+        });
+        return { tool, action: act, githubResult: commented };
+      }
+      return { tool, skipped: true, reason: 'unknown_github_action' };
+    }
+
     return { tool, skipped: true, reason: 'unknown_tool' };
   }
 
@@ -247,7 +498,7 @@ class AIOrchestrator {
     return { actionsExecuted, requiresConfirmation };
   }
 
-  async processCommand(input, { humanConfirmed = false } = {}) {
+  async processCommand(input, { humanConfirmed = false, history = [] } = {}) {
     if (!this.aiGateway.getApiKey()) {
       return {
         success: false,
@@ -256,7 +507,7 @@ class AIOrchestrator {
     }
 
     const parts = [
-      { text: this._buildSystemPrompt() },
+      { text: this._buildSystemPrompt('', history) },
       { text: `Comando utente: "${String(input || '')}"` }
     ];
 
@@ -269,9 +520,15 @@ class AIOrchestrator {
 
     const data = unwrapJsonResult(res);
     const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed });
-    const reply = requiresConfirmation
+    const ghExec = actionsExecuted.find((a) => a.tool === 'githubIssues' && a.githubResult?.url);
+    const githubResult = ghExec?.githubResult || null;
+    let reply = requiresConfirmation
       ? 'Per motivi di sicurezza lo sblocco della Volvo EX30 richiede conferma esplicita.'
       : (data.reply || 'Comando elaborato.');
+    if (githubResult && !reply.includes(githubResult.url)) {
+      const issueId = githubResult.number || githubResult.issueNumber;
+      reply = `${reply} (#${issueId}: ${githubResult.url})`;
+    }
 
     eventLogger.log('assistant', `[AI Orchestrator] ${reply}`, { source: 'AI Orchestrator' });
 
@@ -280,11 +537,12 @@ class AIOrchestrator {
       transcript: data.transcript || String(input || ''),
       reply,
       actionsExecuted,
-      requiresConfirmation
+      requiresConfirmation,
+      ...(githubResult ? { githubResult } : {})
     };
   }
 
-  async processAudio({ audioBase64, mimeType = 'audio/webm', prompt = '', humanConfirmed = false } = {}) {
+  async processAudio({ audioBase64, mimeType = 'audio/webm', prompt = '', humanConfirmed = false, history = [] } = {}) {
     if (!audioBase64) {
       return { success: false, reply: 'Nessun dato audio ricevuto.' };
     }
@@ -294,7 +552,7 @@ class AIOrchestrator {
 
     const cleanBase64 = String(audioBase64).replace(/^data:audio\/[^;]+;base64,/, '');
     const parts = [
-      { text: this._buildSystemPrompt(prompt) },
+      { text: this._buildSystemPrompt(prompt, history) },
       { inlineData: { mimeType, data: cleanBase64 } }
     ];
 
@@ -307,9 +565,15 @@ class AIOrchestrator {
 
     const data = unwrapJsonResult(res);
     const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed });
-    const reply = requiresConfirmation
+    const ghExec = actionsExecuted.find((a) => a.tool === 'githubIssues' && a.githubResult?.url);
+    const githubResult = ghExec?.githubResult || null;
+    let reply = requiresConfirmation
       ? 'Per motivi di sicurezza lo sblocco della Volvo EX30 richiede conferma esplicita.'
       : (data.reply || 'Comando vocale eseguito.');
+    if (githubResult && !reply.includes(githubResult.url)) {
+      const issueId = githubResult.number || githubResult.issueNumber;
+      reply = `${reply} (#${issueId}: ${githubResult.url})`;
+    }
 
     eventLogger.log('assistant', `[AI Audio] "${data.transcript || ''}" -> ${reply}`, { source: 'AI Orchestrator' });
 
@@ -318,7 +582,8 @@ class AIOrchestrator {
       transcript: data.transcript || '',
       reply,
       actionsExecuted,
-      requiresConfirmation
+      requiresConfirmation,
+      ...(githubResult ? { githubResult } : {})
     };
   }
 }

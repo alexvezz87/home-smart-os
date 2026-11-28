@@ -693,12 +693,25 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
 async function processAssistantCommand(input, options = {}) {
   const text = (input || '').trim().toLowerCase();
   const humanConfirmed = Boolean(options && options.humanConfirmed);
+  const history = Array.isArray(options?.history) ? options.history.slice(-8) : [];
 
   if (!text) {
     return {
       success: false,
       reply: 'Non ho ricevuto nessun comando. Prova a dirmi: "Accendi salone" o "Spegni tutto".'
     };
+  }
+
+  // Routing intelligente Gemini-First quando Gemini è configurato (GitHub, domande informative, chat con memoria)
+  const isCriticalFastPath =
+    /\b(modalit[aà]\s+cinema|sync\s+tv|sincronizzazione\s+tv)\b/i.test(text) ||
+    /\b(ho\s+freddo|ho\s+caldo|fa\s+freddo|fa\s+caldo)\b/i.test(text) ||
+    ((text.includes('telecamera') || text.includes('baby') || text.includes('nest')) && (text.includes('mostra') || text.includes('trasmetti') || text.includes('ferma') || text.includes('stop')));
+  const isGitHubIntent = /github|issue|segna.*idea|nuova idea|annota.*sviluppo|proposta.*sviluppo/i.test(text);
+  const isInfoQuestion = text.includes('?') || /^(che|come|quanti|quante|qual|dove|chi|dimmi|stato|consum|riassumi)/i.test(text);
+
+  if (aiGateway.getApiKey() && !isCriticalFastPath && (isGitHubIntent || isInfoQuestion || history.length > 0)) {
+    return aiOrchestrator.processCommand(input, { humanConfirmed, history });
   }
 
   // 0. Consultazione diretta Google Calendar / Agenda (0 token AI)

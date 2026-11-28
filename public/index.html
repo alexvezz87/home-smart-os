@@ -357,9 +357,19 @@
           <img src="/assets/logo-icon.png" alt="" class="w-5 h-5 rounded-full ring-1 ring-cyan-400/50 object-cover" />
           <span class="bg-gradient-to-r from-cyan-300 to-emerald-300 bg-clip-text text-transparent">Smart Home Bot · Assistente</span>
         </div>
-        <button type="button" onclick="toggleAiPopover(false)" class="text-slate-400 hover:text-white p-1 transition-colors">
-          <i class="fa-solid fa-xmark text-xs"></i>
-        </button>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="clearAssistantChat()" title="Pulisci chat" class="text-[10px] px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-colors">
+            <i class="fa-solid fa-trash-can mr-1"></i>Pulisci chat
+          </button>
+          <button type="button" onclick="toggleAiPopover(false)" class="text-slate-400 hover:text-white p-1 transition-colors">
+            <i class="fa-solid fa-xmark text-xs"></i>
+          </button>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-1.5 mb-2">
+        <button type="button" onclick="sendAssistantQuickChip('Dimmi lo stato generale della casa ora')" class="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-cyan-900/50 border border-cyan-500/25 text-[10px] text-cyan-200 transition-colors">🏠 Stato casa</button>
+        <button type="button" onclick="sendAssistantQuickChip('Quali sono i consumi e le prese accese ora?')" class="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-cyan-900/50 border border-cyan-500/25 text-[10px] text-amber-200 transition-colors">⚡ Consumi ora</button>
+        <button type="button" onclick="sendAssistantQuickChip('Apri una nuova idea su GitHub: ')" class="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-emerald-900/50 border border-emerald-500/25 text-[10px] text-emerald-200 transition-colors">💡 Nuova idea GitHub</button>
       </div>
       <form id="assistant-form" class="relative flex items-center">
         <input
@@ -396,7 +406,8 @@
           </button>
         </div>
       </form>
-      <div id="assistant-response-box" class="hidden mt-2.5 p-2.5 rounded-xl bg-cyan-950/35 border border-cyan-500/30 text-xs flex items-start gap-2">
+      <div id="assistant-chat-history" class="hidden mt-2.5 max-h-64 overflow-y-auto space-y-2 pr-0.5"></div>
+      <div id="assistant-response-box" class="hidden mt-2 p-2 rounded-xl bg-cyan-950/35 border border-cyan-500/30 text-xs flex items-start gap-2">
         <i class="fa-solid fa-comment-dots text-cyan-400 mt-0.5 shrink-0"></i>
         <div id="assistant-response-text" class="text-slate-200"></div>
       </div>
