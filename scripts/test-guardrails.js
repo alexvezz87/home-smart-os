@@ -7922,3 +7922,163 @@ test('TEST 85: Header logo e scritta Casetta cliccabili verso Home (planimetria 
   assert.ok(btnMatch[0].includes('id="home-name">Casetta<'), '#btn-header-home deve racchiudere la scritta Casetta');
   assert.ok(btnMatch[0].includes("switchArea('home')"), '#btn-header-home deve navigare alla macro-area home');
 });
+
+test('TEST 86: Smart Home Bot 2.0 con Gemini Live Context, Controllo Totale Casa & GitHub Issues (#213)', async () => {
+  const { GitHubAssistant, sanitizePublicGitHubText } = require('../src/github-assistant');
+  const aiOrchestratorSingleton = require('../src/ai-orchestrator');
+  const { AIOrchestrator } = aiOrchestratorSingleton.constructor ? { AIOrchestrator: aiOrchestratorSingleton.constructor } : require('../src/ai-orchestrator');
+  const aiGateway = require('../src/ai-gateway');
+  const { processAssistantCommand } = require('../src/assistant');
+
+  // 1. sanitizePublicGitHubText redige IP privati, MAC, token, email, POD/VIN
+  const dirty = 'Host 192.168.1.55, gw 10.0.0.1, mac AA:BB:CC:DD:EE:FF, tok github_pat_1234567890abc, ghp_secretToken99, mail alex@example.com, pod IT001E12345678';
+  const clean = sanitizePublicGitHubText(dirty);
+  assert.ok(!clean.includes('192.168.1.55') && clean.includes('[LAN_IP]'));
+  assert.ok(!clean.includes('10.0.0.1'));
+  assert.ok(!clean.includes('AA:BB:CC:DD:EE:FF') && clean.includes('[MAC]'));
+  assert.ok(!clean.includes('github_pat_') && !clean.includes('ghp_secretToken99') && clean.includes('[REDACTED_TOKEN]'));
+  assert.ok(!clean.includes('alex@example.com') && clean.includes('[EMAIL]'));
+  assert.ok(!clean.includes('IT001E12345678') && clean.includes('[REDACTED_ID]'));
+
+  // 2. GitHubAssistant: createIssue (sanitizzazione, label type: idea, fallback 403 senza label), listOpenIssues, commentOnIssue
+  const reqLog = [];
+  let failLabels = true;
+  const gh = new GitHubAssistant({
+    token: 'ghp_test_mock_token',
+    repo: 'alexvezz87/home-smart-os',
+    requestFn: async ({ method, endpoint, body }) => {
+      reqLog.push({ method, endpoint, body });
+      if (method === 'POST' && endpoint.endsWith('/issues')) {
+        if (failLabels && Array.isArray(body?.labels)) {
+          failLabels = false;
+          return { status: 403, ok: false, data: { message: 'Resource not accessible' } };
+        }
+        return {
+          status: 201,
+          ok: true,
+          data: { number: 999, title: body.title, html_url: 'https://github.com/alexvezz87/home-smart-os/issues/999' }
+        };
+      }
+      if (method === 'GET' && endpoint.includes('/issues?')) {
+        return {
+          status: 200,
+          ok: true,
+          data: [
+            { number: 10, title: 'Issue aperta', labels: [{ name: 'type: feature' }], html_url: 'https://github.com/alexvezz87/home-smart-os/issues/10', created_at: '2026-11-28T00:00:00Z' },
+            { number: 11, title: 'PR da filtrare', pull_request: {}, labels: [], html_url: 'https://github.com/alexvezz87/home-smart-os/pull/11' }
+          ]
+        };
+      }
+      if (method === 'POST' && endpoint.endsWith('/comments')) {
+        return { status: 201, ok: true, data: { html_url: 'https://github.com/alexvezz87/home-smart-os/issues/999#issuecomment-1' } };
+      }
+      return { status: 404, ok: false, data: {} };
+    }
+  });
+
+  const created = await gh.createIssue({
+    title: 'Idea su 192.168.1.99',
+    body: 'Contattare test@example.com con token ghp_abc123',
+    category: 'idea'
+  });
+  assert.equal(created.number, 999);
+  assert.equal(created.label, 'type: idea');
+  assert.equal(reqLog[0].body.labels[0], 'type: idea');
+  assert.ok(!reqLog[1].body.title.includes('192.168.1.99'));
+  assert.ok(!reqLog[1].body.body.includes('test@example.com'));
+  assert.ok(!reqLog[1].body.body.includes('ghp_abc123'));
+
+  const listed = await gh.listOpenIssues({ limit: 5 });
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].number, 10);
+
+  const commented = await gh.commentOnIssue({ issueNumber: 999, comment: 'Nota con IP 10.0.0.5' });
+  assert.equal(commented.success, true);
+  assert.ok(reqLog[3].body.body.includes('[LAN_IP]'));
+
+  // 3. AIOrchestrator._buildLiveHomeContext() non crasha e non espone IP/MAC/token
+  const haierCalls = [];
+  const sbCalls = [];
+  const plugCalls = [];
+  let capturedParts = null;
+  const orch = new AIOrchestrator({
+    aiGateway: {
+      getApiKey: () => 'AIza_mock_key',
+      validateHardwareAction: () => ({ allowed: true }),
+      generateJSON: async ({ parts }) => {
+        capturedParts = parts;
+        return {
+          data: {
+            transcript: 'Apri una idea',
+            reply: 'Ho aperto la issue richiesta.',
+            actions: [
+              { tool: 'controlHaierAc', args: { unit: 'salone', power: true, mode: 'heat', targetTemperature: 22 } },
+              { tool: 'controlSoundbar', args: { volumePct: 25, muted: false } },
+              { tool: 'controlMerossPlug', args: { name: 'Presa cucina', on: true } },
+              { tool: 'githubIssues', args: { action: 'create', title: 'Nuova idea domotica', body: 'Dettagli', category: 'idea' } }
+            ]
+          }
+        };
+      }
+    },
+    evClimateHub: { getUnifiedStatus: () => ({ bosch: { outdoorTemp: 8, zones: [{ id: 'zn10', name: 'Salone', tempActual: 20.2, tempSetpoint: 20.5 }] }, volvo: { batteryPercent: 80, rangeKm: 320 }, wallbox: { status: 'idle', powerKw: 0 } }) },
+    haierAc: {
+      getStatus: () => ({ units: [{ id: 'salone', isOn: false, mode: 'heat', targetTemperature: 22 }] }),
+      controlUnit: async (u, p) => { haierCalls.push({ u, p }); return { success: true }; }
+    },
+    samsungSoundbar: {
+      getState: () => ({ isOn: true, volumePct: 18, muted: false }),
+      control: async (p) => { sbCalls.push(p); return { success: true }; }
+    },
+    merossEnergy: {
+      getStatus: () => ({ totalPowerW: 420, plugs: [{ name: 'Presa cucina', isOn: true, powerW: 120 }] }),
+      togglePlugByName: async (n, on) => { plugCalls.push({ n, on }); return { success: true }; }
+    },
+    githubAssistant: gh
+  });
+
+  const liveCtx = orch._buildLiveHomeContext();
+  assert.ok(liveCtx.includes('Salone:20.2'));
+  assert.ok(!/\b192\.168\.\d+\.\d+\b/.test(liveCtx), 'Live context non deve mai contenere IP privati');
+  assert.ok(!/ghp_|github_pat_|AIza/.test(liveCtx), 'Live context non deve mai contenere token');
+
+  // 4. Nuovi tool + supporto history
+  const cmdRes = await orch.processCommand('Apri idea domotica', {
+    history: [{ role: 'user', text: 'Ciao bot' }, { role: 'assistant', text: 'Dimmi tutto' }]
+  });
+  assert.equal(cmdRes.success, true);
+  assert.equal(haierCalls.length, 1);
+  assert.equal(sbCalls.length, 1);
+  assert.equal(plugCalls.length, 1);
+  assert.ok(cmdRes.githubResult?.url.includes('/issues/999'));
+  assert.ok(cmdRes.reply.includes('https://github.com/alexvezz87/home-smart-os/issues/999'));
+  assert.ok(capturedParts[0].text.includes('Ciao bot'), 'Prompt deve includere la history');
+
+  // 5. Routing processAssistantCommand con e senza API key
+  const origGetKey = aiGateway.getApiKey;
+  const origOrchProcess = aiOrchestratorSingleton.processCommand;
+  try {
+    let delegated = 0;
+    aiGateway.getApiKey = () => 'AIza_test_key';
+    aiOrchestratorSingleton.processCommand = async () => {
+      delegated += 1;
+      return { success: true, reply: 'Risposta live Gemini' };
+    };
+    const rGh = await processAssistantCommand('Segna una nuova idea su GitHub per il giardino', {});
+    assert.equal(delegated, 1);
+    assert.equal(rGh.reply, 'Risposta live Gemini');
+
+    const rInfo = await processAssistantCommand('Quanti watt consuma la casa ora?', {});
+    assert.equal(delegated, 2);
+    assert.equal(rInfo.reply, 'Risposta live Gemini');
+
+    // Senza API key -> fallback deterministico (0 chiamate orchestrator)
+    aiGateway.getApiKey = () => '';
+    const rFallback = await processAssistantCommand('Stato casa', {});
+    assert.equal(delegated, 2);
+    assert.ok(rFallback.reply);
+  } finally {
+    aiGateway.getApiKey = origGetKey;
+    aiOrchestratorSingleton.processCommand = origOrchProcess;
+  }
+});

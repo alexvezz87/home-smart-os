@@ -566,7 +566,8 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const command = req.body?.command || req.body?.message || req.body?.text;
       const humanConfirmed = Boolean(req.body?.humanConfirmed);
-      const result = await services.processAssistantCommand(command, { humanConfirmed });
+      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+      const result = await services.processAssistantCommand(command, { humanConfirmed, history });
       res.json({ success: result?.success !== false, ...result });
     } catch (error) {
       console.error('[API /api/assistant Error]:', error.message);
@@ -579,6 +580,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/assistant/audio', async (req, res) => {
     try {
       const { audioBase64, mimeType, prompt, humanConfirmed } = req.body || {};
+      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
       if (!audioBase64) {
         return res.status(400).json({ success: false, error: 'audioBase64 mancante.' });
       }
@@ -586,7 +588,8 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         audioBase64,
         mimeType,
         prompt,
-        humanConfirmed: Boolean(humanConfirmed)
+        humanConfirmed: Boolean(humanConfirmed),
+        history
       });
       res.json({ success: result?.success !== false, ...result });
     } catch (error) {
