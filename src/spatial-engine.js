@@ -1354,6 +1354,8 @@ class SpatialEngine {
         clone.mode = unit?.mode || 'cool';
         clone.fanSpeed = unit?.fanSpeed || 'auto';
         clone.swing = unit?.swing || 'off';
+        clone.quiet = Boolean(unit?.quiet);
+        clone.eco = Boolean(unit?.eco);
         clone.health = Boolean(unit?.health);
         clone.ip = unit?.ip || null;
         clone.lastSeen = unit?.lastSeen || null;

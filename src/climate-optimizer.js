@@ -475,6 +475,7 @@ class ClimateOptimizer {
       mode: 'heat',
       targetTemperature: 23,
       fanSpeed: cleanId === 'cameretta' ? 'min' : 'mid',
+      quiet: cleanId === 'cameretta',
       swing: 'vertical'
     });
 

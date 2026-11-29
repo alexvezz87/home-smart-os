@@ -69,7 +69,7 @@ class AIOrchestrator {
       const units = haier?.getStatus?.()?.units || [];
       if (units.length > 0) {
         const uStr = units
-          .map((u) => `${u.id}:${u.isOn ? `ON(${u.mode || 'auto'} ${u.targetTemperature ?? '--'}°)` : 'OFF'}`)
+          .map((u) => `${u.id}:${u.isOn ? `ON(${u.mode || 'auto'} ${u.targetTemperature ?? '--'}° fan:${u.fanSpeed || 'auto'}${u.quiet ? ',quiet' : ''})` : 'OFF'}`)
           .join(', ');
         lines.push(`HaierAC: ${uStr}`);
       }
@@ -175,7 +175,7 @@ class AIOrchestrator {
       `6. activateHueScene: { sceneName: string, roomName: string, dynamic: boolean }\n` +
       `7. setHueLightEffect: { effect: string, roomName: string, lightName: string }\n` +
       `8. setHueColorOrBrightness: { targetName: string, roomName: string, lightName: string, brightness: number, colorName: string, kelvin: number, hex: string }\n` +
-      `9. controlHaierAc: { unit: "salone"|"cameretta", power: boolean, mode: "heat"|"cool"|"dry"|"fan"|"auto", targetTemperature: number }\n` +
+      `9. controlHaierAc: { unit: "salone"|"cameretta", power: boolean, mode: "heat"|"cool"|"dry"|"fan"|"auto", targetTemperature: number, fanSpeed: "auto"|"min"|"mid"|"max", quiet: boolean, swing: boolean|"vertical"|"off" }\n` +
       `10. controlCinemaAndSyncBox: { action: "cinema_on"|"cinema_off"|"sync_start"|"sync_stop"|"set_mode", mode: "video"|"music"|"game", intensity: "subtle"|"moderate"|"high"|"intense", hdmiSource: "input1"|"input2"|"input3"|"input4" }\n` +
       `11. controlSoundbar: { volumePct: number, muted: boolean, stopCast: boolean }\n` +
       `12. controlDyson: { power: boolean, autoMode: boolean, nightMode: boolean, speed: number, oscillation: boolean }\n` +
@@ -366,6 +366,9 @@ class AIOrchestrator {
       if (typeof args.power === 'boolean') patch.power = args.power;
       if (args.mode) patch.mode = String(args.mode).toLowerCase();
       if (args.targetTemperature !== undefined) patch.targetTemperature = Number(args.targetTemperature);
+      if (args.fanSpeed) patch.fanSpeed = String(args.fanSpeed).toLowerCase();
+      if (typeof args.quiet === 'boolean') patch.quiet = args.quiet;
+      if (args.swing !== undefined) patch.swing = args.swing;
       const res = await haier.controlUnit(unitId, patch);
       return { tool, unit: unitId, patch, result: res };
     }

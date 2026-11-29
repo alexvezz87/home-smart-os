@@ -8082,3 +8082,106 @@ test('TEST 86: Smart Home Bot 2.0 con Gemini Live Context, Controllo Totale Casa
     aiOrchestratorSingleton.processCommand = origOrchProcess;
   }
 });
+
+test('TEST 87: Fix velocità ventola Haier SmartAir2: sblocco Quiet, coda TCP e UI Silenzioso (#215)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const { HaierAcManager } = require('../src/haier-ac');
+  const spatialEngine = require('../src/spatial-engine');
+  const aiOrchestratorSingleton = require('../src/ai-orchestrator');
+  const { AIOrchestrator } = aiOrchestratorSingleton.constructor ? { AIOrchestrator: aiOrchestratorSingleton.constructor } : require('../src/ai-orchestrator');
+
+  const sentFrames = [];
+  const mgr = new HaierAcManager({ commandGapMs: 0 });
+  mgr.units.clear();
+  const rec = mgr._registerUnitMemory({
+    id: 'salone',
+    name: 'Condizionatore Salone',
+    room: 'Salone',
+    ip: '192.0.2.21',
+    mac: '00:07:A8:11:22:33',
+    port: 56800,
+    enabled: true
+  });
+
+  const mockSock = new EventEmitter();
+  mockSock.destroyed = false;
+  mockSock.write = (buf) => {
+    sentFrames.push(Buffer.from(buf));
+    return true;
+  };
+  rec.socket = mockSock;
+  rec.connected = true;
+
+  // 1. Stato iniziale quiet=true, fanSpeed='min', power=true -> controlUnit('salone', { fanSpeed: 'max' }) sblocca quiet
+  rec.state = {
+    ...rec.state,
+    power: true,
+    mode: 'heat',
+    targetTemperature: 24,
+    fanSpeed: 'min',
+    quiet: true
+  };
+  const resMax = await mgr.controlUnit('salone', { fanSpeed: 'max' });
+  assert.equal(resMax.unit.quiet, false, 'Impostando fanSpeed esplicito senza quiet, quiet deve tornare false');
+  assert.equal(resMax.unit.fanSpeed, 'max');
+  assert.equal(sentFrames.length, 1);
+  const f1 = sentFrames[0];
+  assert.equal(f1.readUInt16BE(90), 0x4d5f, 'Frame deve essere setState 0x4d5f');
+  assert.equal(f1[80 + 25], 0, 'fanNum deve essere 0 (max) all offset 80+25');
+  assert.equal(f1[80 + 31], 0x00, 'quietByte deve essere 0x00 all offset 80+31');
+
+  // 2. controlUnit('salone', { quiet: true }) imposta quiet=true, fanSpeed='min' e quietByte=0x04
+  sentFrames.length = 0;
+  const resQuiet = await mgr.controlUnit('salone', { quiet: true });
+  assert.equal(resQuiet.unit.quiet, true);
+  assert.equal(resQuiet.unit.fanSpeed, 'min');
+  assert.ok(resQuiet.unit.statusLabel.includes('Silenzioso'));
+  assert.equal(sentFrames[0][80 + 31], 0x04, 'quietByte deve essere 0x04');
+
+  // 3. Da unità spenta (power=false): invia prima 0x4d02 (ON) poi 0x4d5f (setState), e 2 chiamate concorrenti non si sovrascrivono
+  sentFrames.length = 0;
+  rec.state.power = false;
+  const resFromOff = await mgr.controlUnit('salone', { mode: 'heat', targetTemperature: 24, fanSpeed: 'mid' });
+  assert.equal(resFromOff.unit.isOn, true);
+  assert.equal(sentFrames.length, 2, 'Da spenta deve inviare prima 0x4d02 e poi 0x4d5f');
+  assert.equal(sentFrames[0].readUInt16BE(90), 0x4d02);
+  assert.equal(sentFrames[1].readUInt16BE(90), 0x4d5f);
+
+  sentFrames.length = 0;
+  const [c1, c2] = await Promise.all([
+    mgr.controlUnit('salone', { mode: 'cool' }),
+    mgr.controlUnit('salone', { targetTemperature: 25 })
+  ]);
+  assert.equal(c1.success, true);
+  assert.equal(c2.success, true);
+  assert.equal(c2.unit.mode, 'cool', 'La seconda chiamata concorrente deve preservare mode della prima');
+  assert.equal(c2.unit.targetTemperature, 25);
+
+  // 4. SpatialEngine propaga quiet, device-sheet.js espone toggle quiet, AIOrchestrator inoltra fanSpeed & quiet
+  const snap = spatialEngine.getEnrichedMapState({
+    haierAc: {
+      units: [{ id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 24, fanSpeed: 'min', quiet: true, eco: false, swing: 'off' }]
+    }
+  });
+  const haierPin = snap.pins.find((p) => p.isHaierAc && p.haierUnitId === 'salone');
+  assert.ok(haierPin);
+  assert.equal(haierPin.quiet, true);
+
+  const deviceSheetJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+  assert.ok(deviceSheetJs.includes('{ quiet: ${!quietOn} }'), 'device-sheet.js deve esporre il toggle Silenzioso (quiet)');
+
+  const orchCalls = [];
+  const orch = new AIOrchestrator({
+    haierAc: {
+      getStatus: () => ({ units: [{ id: 'salone', isOn: true, mode: 'heat', targetTemperature: 24, fanSpeed: 'max', quiet: false }] }),
+      controlUnit: async (u, p) => { orchCalls.push({ u, p }); return { success: true }; }
+    }
+  });
+  await orch.executeAction({ tool: 'controlHaierAc', args: { unit: 'salone', fanSpeed: 'max', quiet: false, swing: true } });
+  assert.equal(orchCalls.length, 1);
+  assert.equal(orchCalls[0].p.fanSpeed, 'max');
+  assert.equal(orchCalls[0].p.quiet, false);
+  assert.equal(orchCalls[0].p.swing, true);
+});
