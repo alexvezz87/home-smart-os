@@ -2077,6 +2077,7 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
   const mode = p.mode || 'cool';
   const fan = p.fanSpeed || 'auto';
   const swingOn = p.swing === 'vertical';
+  const quietOn = Boolean(p.quiet);
 
   const modes = [
     { id: 'cool', label: 'Freddo', icon: 'fa-snowflake', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
@@ -2141,7 +2142,7 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
 
       <div class="flex items-center justify-between gap-2">
         <div class="flex-1">
-          <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Ventola</div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Ventola${quietOn ? ' <span class="text-indigo-300 font-semibold normal-case">· Silenzioso attivo</span>' : ''}</div>
           <div class="grid grid-cols-4 gap-1.5">
             ${fans.map((f) => `
               <button onclick="controlHaierAcUi(${p.pin}, '${unitId}', { fanSpeed: '${f.id}' })"
@@ -2156,6 +2157,14 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
           <button onclick="controlHaierAcUi(${p.pin}, '${unitId}', { swing: ${!swingOn} })"
             class="px-3 py-1.5 rounded-lg border text-[11px] font-medium transition ${swingOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-200'}">
             ${swingOn ? 'Attivo' : 'Off'}
+          </button>
+        </div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Silenzioso</div>
+          <button onclick="controlHaierAcUi(${p.pin}, '${unitId}', { quiet: ${!quietOn} })"
+            class="px-3 py-1.5 rounded-lg border text-[11px] font-medium transition flex items-center gap-1 ${quietOn ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-200'}">
+            <i class="fa-solid fa-moon"></i>
+            <span>${quietOn ? 'Attivo' : 'Off'}</span>
           </button>
         </div>
       </div>
@@ -2202,13 +2211,20 @@ async function controlHaierAcUi(pinNum, unitId, payload) {
         if (unit.mode) pinObj.mode = unit.mode;
         if (unit.fanSpeed) pinObj.fanSpeed = unit.fanSpeed;
         if (unit.swing) pinObj.swing = unit.swing;
+        if (typeof unit.quiet === 'boolean') pinObj.quiet = unit.quiet;
         if (unit.statusLabel) pinObj.statusLabel = unit.statusLabel;
       } else {
         if (typeof payload.power === 'boolean') pinObj.isOn = payload.power;
-        else if (payload.mode || payload.targetTemperature != null || payload.fanSpeed) pinObj.isOn = true;
+        else if (payload.mode || payload.targetTemperature != null || payload.fanSpeed || typeof payload.quiet === 'boolean') pinObj.isOn = true;
         if (payload.targetTemperature != null) pinObj.targetTemperature = payload.targetTemperature;
         if (payload.mode) pinObj.mode = payload.mode;
         if (payload.fanSpeed) pinObj.fanSpeed = payload.fanSpeed;
+        if (typeof payload.quiet === 'boolean') {
+          pinObj.quiet = payload.quiet;
+          if (payload.quiet && !payload.fanSpeed) pinObj.fanSpeed = 'min';
+        } else if (payload.fanSpeed) {
+          pinObj.quiet = false;
+        }
         if (typeof payload.swing === 'boolean') pinObj.swing = payload.swing ? 'vertical' : 'off';
       }
       if (window.floorplan && typeof window.floorplan.render === 'function') {
