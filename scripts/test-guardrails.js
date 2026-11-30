@@ -6477,7 +6477,7 @@ test('Realtime SSE & App (#183): haier:state_changed su SSE, refresh drawer aper
   assert.ok(routesSrc.includes("'haier:state_changed'"), 'admin-system.routes.js deve inoltrare haier:state_changed su SSE');
   assert.ok(floorplanSrc.includes("addEventListener('haier:state_changed'"), 'floorplan.js deve ascoltare haier:state_changed');
   assert.ok(appSrc.includes('window.deviceSheet?.currentPin') && appSrc.includes('window.deviceSheet.open(freshPin)'), 'loadDashboard deve aggiornare il drawer aperto');
-  assert.ok(htmlSrc.includes('/js/device-sheet.js?v=183') && htmlSrc.includes('/js/floorplan.js?v=183'), 'index.html deve includere cache-busting ?v=183');
+  assert.ok(/\/js\/device-sheet\.js\?v=\d+/.test(htmlSrc) && /\/js\/floorplan\.js\?v=\d+/.test(htmlSrc), 'index.html deve includere cache-busting ?v=<ver>');
 });
 
 
@@ -8284,4 +8284,79 @@ test('#217 Controllo individuale singoli bulbi nei lampadari multi-luce (Giunone
     hueLocal.getLightStateByName = origGetLightStateByName;
     hueLocal.toggleLightByName = origToggleLightByName;
   }
+});
+
+test('#231 Velocizzazione caricamento planimetria: /api/home leggero, defer, instant-hydrate, avvio parallelo & SW SWR', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const registerHueAppliancesSpatialRoutes = require('../src/routes/hue-appliances-spatial.routes');
+
+  // 1. GET /api/home di default NON include avatars; GET /api/home?includeAvatars=1 li include
+  const getHandlers = {};
+  const mockApp = {
+    get: (routePath, handler) => {
+      const paths = Array.isArray(routePath) ? routePath : [routePath];
+      for (const p of paths) getHandlers[p] = handler;
+    },
+    post: () => {},
+    put: () => {},
+    delete: () => {},
+    patch: () => {}
+  };
+  let avatarsCalled = 0;
+  const mockServices = {
+    mcp: { getHomeSnapshot: async () => ({ devices: [], stats: {} }) },
+    merossEnergy: { enrichDevices: (d) => ({ devices: d, energySummary: {} }) },
+    securitySystem: { getStatus: () => ({}) },
+    evClimateHub: { getUnifiedStatus: () => ({}) },
+    spatialEngine: { getEnrichedMapState: () => ({ pins: [], microZones: [] }) },
+    climateOptimizer: { metrics: { weatherSummary: { outdoorTemp: 12, weatherCode: 0, updatedAt: Date.now() } } },
+    getHomeAvatars: async () => {
+      avatarsCalled += 1;
+      return { alex: 'data:image/png;base64,ALEX', cinzia: 'data:image/png;base64,CINZIA' };
+    }
+  };
+  registerHueAppliancesSpatialRoutes(mockApp, mockServices);
+  const homeHandler = getHandlers['/api/home'];
+  assert.equal(typeof homeHandler, 'function');
+
+  const callHome = async (query = {}) => {
+    let payload = null;
+    const res = {
+      status: () => res,
+      json: (body) => { payload = body; return res; }
+    };
+    await homeHandler({ query }, res);
+    return payload;
+  };
+
+  const lightRes = await callHome({});
+  assert.equal(lightRes.success, true);
+  assert.equal('avatars' in lightRes.data, false, 'GET /api/home di default non deve includere avatars');
+  assert.equal(avatarsCalled, 0, 'getHomeAvatars non deve essere invocato senza includeAvatars');
+
+  const fullRes = await callHome({ includeAvatars: '1' });
+  assert.equal(fullRes.success, true);
+  assert.deepEqual(fullRes.data.avatars, { alex: 'data:image/png;base64,ALEX', cinzia: 'data:image/png;base64,CINZIA' });
+  assert.equal(avatarsCalled, 1);
+
+  // 2. public/index.html: defer su chart.js e /jsmpeg.min.js + ?v=231 su script chiave
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>'));
+  assert.ok(indexHtml.includes('<script defer src="/jsmpeg.min.js"></script>'));
+  assert.ok(indexHtml.includes('/js/device-sheet.js?v=231'));
+  assert.ok(indexHtml.includes('/js/floorplan.js?v=231'));
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=231'));
+  assert.ok(indexHtml.includes('/js/app.js?v=231'));
+
+  // 3. public/js/app.js: HOME_SNAPSHOT_CACHE_KEY, avvio parallelo e loadHomeAvatarsOnce
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  assert.ok(appJs.includes('HOME_SNAPSHOT_CACHE_KEY'));
+  assert.ok(appJs.includes('Promise.all([checkAuth(), loadDashboard()])'));
+  assert.ok(appJs.includes('loadHomeAvatarsOnce'));
+
+  // 4. public/sw.js: home-os-shell-v3 e strategia stale-while-revalidate per asset statici
+  const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  assert.ok(swJs.includes("const CACHE_NAME = 'home-os-shell-v3';"));
+  assert.ok(swJs.includes('event.waitUntil(networkPromise)') && swJs.includes('return cached;'));
 });

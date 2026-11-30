@@ -106,6 +106,7 @@ module.exports = function registerAdminSystemRoutes(app, services) {
 
   app.get('/api/avatars', async (req, res) => {
     const avatars = await getHomeAvatars();
+    res.setHeader('Cache-Control', 'private, max-age=300');
     res.json({ success: true, data: avatars });
   });
 

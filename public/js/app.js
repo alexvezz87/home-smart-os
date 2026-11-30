@@ -8,14 +8,73 @@
 window.currentArea = 'home';
 window.homeData = null;
 let currentPinBuffer = '';
+const HOME_SNAPSHOT_CACHE_KEY = 'home_smart_os_snapshot_v1';
+const HOME_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
+
+function hydrateDashboardFromCache() {
+  try {
+    const raw = localStorage.getItem(HOME_SNAPSHOT_CACHE_KEY);
+    if (!raw) return false;
+    const cached = JSON.parse(raw);
+    if (!cached || !cached.data || !cached.ts) return false;
+    if ((Date.now() - Number(cached.ts)) > HOME_SNAPSHOT_MAX_AGE_MS) return false;
+    window.homeData = {
+      ...cached.data,
+      avatars: window._homeAvatarsCache || { alex: null, cinzia: null }
+    };
+    updateHeaderMetrics(window.homeData);
+    if (window.currentArea === 'home' && window.floorplan) {
+      window.floorplan.render();
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function saveDashboardCache(data) {
+  try {
+    if (!data || typeof data !== 'object') return;
+    const slimData = { ...data, avatars: undefined };
+    localStorage.setItem(HOME_SNAPSHOT_CACHE_KEY, JSON.stringify({
+      ts: Date.now(),
+      data: slimData
+    }));
+  } catch (_) {}
+}
+
+function loadHomeAvatarsOnce() {
+  if (window._homeAvatarsLoaded) return Promise.resolve(window._homeAvatarsCache || { alex: null, cinzia: null });
+  if (window._homeAvatarsPromise) return window._homeAvatarsPromise;
+  window._homeAvatarsPromise = fetch('/api/avatars')
+    .then((res) => (res.ok ? res.json() : null))
+    .then((json) => {
+      if (json && json.success && json.data) {
+        window._homeAvatarsCache = json.data;
+        window._homeAvatarsLoaded = true;
+        if (window.homeData) {
+          window.homeData.avatars = json.data;
+        }
+        if (window.currentArea === 'home' && window.floorplan) {
+          window.floorplan.render();
+        }
+      }
+      return window._homeAvatarsCache || { alex: null, cinzia: null };
+    })
+    .catch(() => window._homeAvatarsCache || { alex: null, cinzia: null })
+    .finally(() => {
+      window._homeAvatarsPromise = null;
+    });
+  return window._homeAvatarsPromise;
+}
 
 // Inizializzazione al caricamento della pagina
 document.addEventListener('DOMContentLoaded', async () => {
   setupNavigation();
   setupAssistantForm();
   initKioskWakeLock();
-  await checkAuth();
-  await loadDashboard();
+  hydrateDashboardFromCache();
+  await Promise.all([checkAuth(), loadDashboard()]);
 
   // Gestione deep-link post-callback OAuth (es. Google Drive sync)
   const urlParams = new URLSearchParams(window.location.search);
@@ -257,12 +316,16 @@ async function loadDashboard() {
   try {
     const res = await fetch('/api/home');
     if (res.status === 401) {
+      try { localStorage.removeItem(HOME_SNAPSHOT_CACHE_KEY); } catch (_) {}
       showAuthModal();
       return;
     }
     const json = await res.json();
     const data = json.data || json;
+    data.avatars = data.avatars || window._homeAvatarsCache || window.homeData?.avatars || { alex: null, cinzia: null };
     window.homeData = data;
+    saveDashboardCache(data);
+    loadHomeAvatarsOnce();
 
     updateHeaderMetrics(data);
 
