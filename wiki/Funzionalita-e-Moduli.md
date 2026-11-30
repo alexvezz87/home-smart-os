@@ -92,7 +92,7 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 2. 💡 **Luci & Hue (Philips Hue Bridge LAN)**:
    - Connessione locale REST Clip v2 su IP fisso `192.168.1.18` con latenza ultra-bassa (< 15ms).
    - Pulsante di accoppiamento bridge fisico (Link Button pairing).
-   - Gestione lampadari multi-bulbo sincronizzati: *Lampadario Salotto* (3 bulbi) e *Lampadario Camera* (4 bulbi).
+   - Gestione lampadari multi-bulbo sincronizzati e **controllo individuale dei singoli bulbi (`#217`)**: *Giunone* (6 bulbi `Giunone 1..6` in Salone), *Cucina* (3 bulbi `Cucina 1..3`) ed *Eglo* (3 bulbi `Eglo 1..3` in Cameretta). Nel drawer `public/js/device-sheet.js`, oltre ai controlli di gruppo (`ON/OFF`, luminosità, colore/temperatura, modalità `0 Bulbi / Soft / Eco / Max`), la sezione **Singole Luci** mostra lo stato live di ciascuna lampadina e consente l'accensione/spegnimento individuale (`toggleChandelierBulbUi` → `POST /api/spatial/chandelier/bulb` → `spatialEngine.toggleChandelierBulb()` con aggiornamento ottimistico e rollback su errore).
 3. ⚡ **Prese & Carichi (Meross Smart Plugs & Energy)**:
    - Monitoraggio carichi elettrici in tempo reale (Watt, Volt, Ampere) e potenza totale assorbita.
    - Focus dedicato e isolamento linee **Presa Cucina (Pin #32)**: alimenta esclusivamente l'angolo colazione/snack (tostapane, bollitore, microonde, friggitrice ad aria), escludendo forno e piano a induzione cablati su linee di potenza separate da 16A/25A.
@@ -127,7 +127,7 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 | `public/js/app.js` | Router delle 3 macro-aree, gestione sessione/PIN Kiosk, polling dashboard e toast notifications. |
 | `public/js/floorplan.js` | Geometria stanze `ARCHITECTURAL_ROOMS`, pan & zoom engine, rendering SVG e layer heatmap. |
 | `public/js/camera-theater.js` | Modal Teatro / Maxi-Player a schermo intero per telecamere Tapo (WebRTC go2rtc, D-Pad PTZ, preset, snapshot e privacy). |
-| `public/js/device-sheet.js` | Rendering drawer/bottom sheet per tutti i dispositivi supportati (incluso selettore RGB/spettro continuo per Philips Hue Multicolor `#147`) e player streaming JSMpeg. |
+| `public/js/device-sheet.js` | Rendering drawer/bottom sheet per tutti i dispositivi supportati (incluso selettore RGB/spettro continuo per Philips Hue Multicolor `#147` e controllo individuale dei singoli bulbi dei lampadari multi-luce `#217`) e player streaming JSMpeg. |
 | `public/js/drag-editor.js` | Logica drag & drop mouse/touch, rilevamento coordinate SVG, cassetto non collocati e persistenza. |
 | `public/js/energy.js` | Cruscotto energetico, grafici Chart.js per Bosch e simulatori di risparmio ARERA/EV. |
 | `public/js/mobility.js` | Centro Diagnostico Volvo EX30 & Wallbox ABB Terra AC (wireframe pneumatici, manutenzione, liquidi, porte/finestrini, comandi remoti e ricarica). |

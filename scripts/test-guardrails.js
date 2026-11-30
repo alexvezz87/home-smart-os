@@ -8185,3 +8185,103 @@ test('TEST 87: Fix velocità ventola Haier SmartAir2: sblocco Quiet, coda TCP e 
   assert.equal(orchCalls[0].p.quiet, false);
   assert.equal(orchCalls[0].p.swing, true);
 });
+
+test('#217 Controllo individuale singoli bulbi nei lampadari multi-luce (Giunone, Cucina, Eglo)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const spatialEngine = require('../src/spatial-engine');
+  const hueLocal = require('../src/hue-local');
+
+  const origGetLightStateByName = hueLocal.getLightStateByName;
+  const origToggleLightByName = hueLocal.toggleLightByName;
+
+  const mockLights = {
+    'Giunone 1': { isOn: true, brightness: 80, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 2': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 3': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 4': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 5': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 6': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Cucina 1': { isOn: true, brightness: 70, supportsColor: false },
+    'Cucina 2': { isOn: false, brightness: 0, supportsColor: false },
+    'Cucina 3': { isOn: true, brightness: 90, supportsColor: false },
+    'Eglo 1': { isOn: false, brightness: 0, supportsColor: false },
+    'Eglo 2': { isOn: true, brightness: 60, supportsColor: false },
+    'Eglo 3': { isOn: false, brightness: 0, supportsColor: false }
+  };
+
+  hueLocal.getLightStateByName = (name) => {
+    const key = Object.keys(mockLights).find((k) => k.toLowerCase() === String(name || '').trim().toLowerCase());
+    return key ? mockLights[key] : null;
+  };
+  hueLocal.toggleLightByName = async (name, targetState) => {
+    const key = Object.keys(mockLights).find((k) => k.toLowerCase() === String(name || '').trim().toLowerCase());
+    if (!key) return { handled: false, reason: 'LIGHT_NOT_FOUND_ON_HUE' };
+    const nextOn = typeof targetState === 'boolean' ? targetState : !mockLights[key].isOn;
+    mockLights[key].isOn = nextOn;
+    mockLights[key].brightness = nextOn ? (mockLights[key].brightness || 100) : 0;
+    return {
+      handled: true,
+      name: key,
+      isOn: nextOn,
+      brightness: mockLights[key].brightness
+    };
+  };
+
+  try {
+    // 1. Idratazione bulbs in getEnrichedMapState per giunone (6), cucina (3), eglo (3)
+    const snap = spatialEngine.getEnrichedMapState({ devices: [] });
+    const giunone = snap.pins.find((p) => p.category === 'chandelier' && p.chandelierId === 'giunone');
+    const cucina = snap.pins.find((p) => p.category === 'chandelier' && p.chandelierId === 'cucina');
+    const eglo = snap.pins.find((p) => p.category === 'chandelier' && p.chandelierId === 'eglo');
+
+    assert.ok(giunone && Array.isArray(giunone.bulbs) && giunone.bulbs.length === 6, 'Giunone deve avere 6 bulbi');
+    assert.ok(cucina && Array.isArray(cucina.bulbs) && cucina.bulbs.length === 3, 'Cucina deve avere 3 bulbi');
+    assert.ok(eglo && Array.isArray(eglo.bulbs) && eglo.bulbs.length === 3, 'Eglo deve avere 3 bulbi');
+    assert.equal(giunone.activeBulbs, 1);
+    assert.equal(cucina.activeBulbs, 2);
+    assert.equal(eglo.activeBulbs, 1);
+
+    // 2. toggleChandelierBulb ON e OFF + validazione errori
+    const onRes = await spatialEngine.toggleChandelierBulb('giunone', 'Giunone 2', true);
+    assert.equal(onRes.success, true);
+    assert.equal(onRes.chandelierId, 'giunone');
+    assert.equal(onRes.bulbName, 'Giunone 2');
+    assert.equal(onRes.isOn, true);
+    assert.equal(onRes.activeBulbs, 2);
+    assert.equal(onRes.totalBulbs, 6);
+    assert.equal(onRes.chandelierOn, true);
+    assert.equal(onRes.bulbs.find((b) => b.name === 'Giunone 2')?.isOn, true);
+
+    const offRes = await spatialEngine.toggleChandelierBulb('giunone', 'Giunone 2', false);
+    assert.equal(offRes.success, true);
+    assert.equal(offRes.isOn, false);
+    assert.equal(offRes.activeBulbs, 1);
+    assert.equal(offRes.chandelierOn, true);
+    assert.equal(offRes.bulbs.find((b) => b.name === 'Giunone 2')?.isOn, false);
+
+    await assert.rejects(
+      () => spatialEngine.toggleChandelierBulb('inesistente', 'Giunone 1', true),
+      /non trovato/
+    );
+    await assert.rejects(
+      () => spatialEngine.toggleChandelierBulb('giunone', 'Cucina 1', true),
+      /non appartiene/
+    );
+
+    // 3. Rotta POST /api/spatial/chandelier/bulb esposta
+    const routeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+    assert.ok(routeSrc.includes("app.post('/api/spatial/chandelier/bulb'"), 'Deve esporre POST /api/spatial/chandelier/bulb');
+
+    // 4. UI device-sheet.js: lista singoli bulbi, toggleChandelierBulbUi e preservazione controlli di gruppo
+    const sheetSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+    assert.ok(sheetSrc.includes('p.bulbs'), 'device-sheet.js deve renderizzare i singoli bulbi da p.bulbs');
+    assert.ok(sheetSrc.includes('toggleChandelierBulbUi'), 'device-sheet.js deve esporre toggleChandelierBulbUi');
+    assert.ok(sheetSrc.includes('window.toggleChandelierBulbUi = toggleChandelierBulbUi'), 'toggleChandelierBulbUi deve essere registrata su window');
+    assert.ok(sheetSrc.includes('setChandelierModeUi'), 'Controllo gruppo setChandelierModeUi deve restare intatto');
+    assert.ok(sheetSrc.includes('0 Bulbi') && sheetSrc.includes('Soft') && sheetSrc.includes('Eco') && sheetSrc.includes('Max'), 'Pulsanti modalità gruppo 0 Bulbi / Soft / Eco / Max devono restare intatti');
+  } finally {
+    hueLocal.getLightStateByName = origGetLightStateByName;
+    hueLocal.toggleLightByName = origToggleLightByName;
+  }
+});
