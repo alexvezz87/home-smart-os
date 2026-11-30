@@ -389,7 +389,10 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       snapshot.evClimate = evClimateHub.getUnifiedStatus(snapshot);
       snapshot.spatial = spatialEngine.getEnrichedMapState(snapshot);
       snapshot.presence = iliadboxClient ? iliadboxClient.getPresenceState() : null;
-      snapshot.avatars = typeof getHomeAvatars === 'function' ? await getHomeAvatars() : { alex: null, cinzia: null };
+      const includeAvatars = req.query?.includeAvatars === '1' || req.query?.includeAvatars === 'true';
+      if (includeAvatars) {
+        snapshot.avatars = typeof getHomeAvatars === 'function' ? await getHomeAvatars() : { alex: null, cinzia: null };
+      }
 
       const ws = climateOptimizer?.metrics?.weatherSummary || {};
       if (climateOptimizer && typeof climateOptimizer.fetchWeatherForecast === 'function') {

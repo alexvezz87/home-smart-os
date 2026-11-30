@@ -1179,6 +1179,7 @@ AdminManager.prototype.uploadAvatarFile = async function(person, inputEl) {
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error(json.error || 'Errore salvataggio avatar');
 
+    window._homeAvatarsCache = json.data;
     if (window.homeData) window.homeData.avatars = json.data;
     if (typeof showToast === 'function') showToast(`✅ Avatar ${person === 'alex' ? 'Alex' : 'Cinzia'} aggiornato!`, 'success');
     this.renderView();
@@ -1199,6 +1200,7 @@ AdminManager.prototype.removeAvatar = async function(person) {
     });
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error(json.error || 'Errore rimozione avatar');
+    window._homeAvatarsCache = json.data;
     if (window.homeData) window.homeData.avatars = json.data;
     if (typeof showToast === 'function') showToast(`Avatar ${person === 'alex' ? 'Alex' : 'Cinzia'} rimosso`, 'info');
     this.renderView();

@@ -123,8 +123,8 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 ### Struttura Modulare (`public/js/`)
 | File | Scopo & Funzionalità |
 | :--- | :--- |
-| `public/index.html` | Template scheletro snello (~260 righe) con viewport mobile, topbar, bottom nav e modali. |
-| `public/js/app.js` | Router delle 3 macro-aree, gestione sessione/PIN Kiosk, polling dashboard e toast notifications. |
+| `public/index.html` | Template scheletro snello con viewport mobile, topbar, bottom nav, modali, script `<head>` non bloccanti (`defer` su `chart.js` e `jsmpeg.min.js`) e cache-busting `?v=231` (`#231`). |
+| `public/js/app.js` | Router delle 3 macro-aree, gestione sessione/PIN Kiosk, instant-hydrate da `localStorage` (`HOME_SNAPSHOT_CACHE_KEY`), avvio parallelo `Promise.all([checkAuth(), loadDashboard()])`, caricamento asincrono `/api/avatars` (`loadHomeAvatarsOnce`), polling dashboard leggero (`/api/home` senza avatar inline) e toast notifications (`#231`). |
 | `public/js/floorplan.js` | Geometria stanze `ARCHITECTURAL_ROOMS`, pan & zoom engine, rendering SVG e layer heatmap. |
 | `public/js/camera-theater.js` | Modal Teatro / Maxi-Player a schermo intero per telecamere Tapo (WebRTC go2rtc, D-Pad PTZ, preset, snapshot e privacy). |
 | `public/js/device-sheet.js` | Rendering drawer/bottom sheet per tutti i dispositivi supportati (incluso selettore RGB/spettro continuo per Philips Hue Multicolor `#147` e controllo individuale dei singoli bulbi dei lampadari multi-luce `#217`) e player streaming JSMpeg. |
@@ -132,6 +132,7 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 | `public/js/energy.js` | Cruscotto energetico, grafici Chart.js per Bosch e simulatori di risparmio ARERA/EV. |
 | `public/js/mobility.js` | Centro Diagnostico Volvo EX30 & Wallbox ABB Terra AC (wireframe pneumatici, manutenzione, liquidi, porte/finestrini, comandi remoti e ricarica). |
 | `public/js/admin.js` | Hub diagnostico, stato integrazioni, controlli editor e audit log. |
+- **Ottimizzazione Caricamento Planimetria (`#231`)**: `GET /api/home` omette di default gli avatar base64 inline (~276 KB risparmiati a ogni avvio e polling 30s, includendoli solo con `?includeAvatars=1`), `GET /api/avatars` espone `Cache-Control: private, max-age=300`, `public/js/app.js` idrata immediatamente la planimetria da `localStorage` prima della rete e avvia in parallelo auth + dashboard, mentre `public/sw.js` (`home-os-shell-v3`) adotta *stale-while-revalidate* per gli asset statici mantenendo *network-first* sulle navigazioni HTML.
 
 ---
 
