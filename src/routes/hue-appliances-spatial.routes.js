@@ -426,6 +426,39 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     }
   });
 
+  app.post('/api/spatial/chandelier/bulb', async (req, res) => {
+    try {
+      const { chandelierId, bulbName, targetState, on, state } = req.body || {};
+      const cleanChandelierId = String(chandelierId || '').trim();
+      const cleanBulbName = String(bulbName || '').trim();
+      if (!cleanChandelierId || !cleanBulbName) {
+        return res.status(400).json({
+          success: false,
+          error: 'Parametri chandelierId e bulbName obbligatori.'
+        });
+      }
+      let parsedTargetState;
+      const rawState = targetState !== undefined ? targetState : (on !== undefined ? on : state);
+      if (typeof rawState === 'boolean') {
+        parsedTargetState = rawState;
+      } else if (rawState === 'true' || rawState === 1 || rawState === '1') {
+        parsedTargetState = true;
+      } else if (rawState === 'false' || rawState === 0 || rawState === '0') {
+        parsedTargetState = false;
+      }
+
+      const result = await services.spatialEngine.toggleChandelierBulb(
+        cleanChandelierId,
+        cleanBulbName,
+        parsedTargetState,
+        { mcp: services.mcp }
+      );
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
   app.post('/api/spatial/micro-zone', async (req, res) => {
     try {
       const { zoneId } = req.body;

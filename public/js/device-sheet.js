@@ -340,6 +340,62 @@ class DeviceSheetManager {
         </div>
       ` : ''}
 
+      ${isChandelier ? (() => {
+        const bulbs = Array.isArray(p.bulbs) && p.bulbs.length
+          ? p.bulbs
+          : (p.hueNames || []).map((name) => ({ name, isOn: false, brightness: 0 }));
+        const activeBulbs = bulbs.filter((b) => Boolean(b.isOn)).length;
+        const totalBulbs = bulbs.length;
+        const safeChandelierId = this.escapeHtml(String(p.chandelierId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        const rowsHtml = bulbs.map((b) => {
+          const isBulbOn = Boolean(b.isOn);
+          const bulbBri = Math.max(0, Math.min(100, Number(b.brightness || (isBulbOn ? 100 : 0))));
+          const hasHex = isBulbOn && b.colorHex && /^#[0-9a-f]{6}$/i.test(String(b.colorHex).trim());
+          const iconStyle = hasHex
+            ? `style="background-color: ${b.colorHex}26; color: ${b.colorHex}; border-color: ${b.colorHex}66;"`
+            : '';
+          const iconCls = isBulbOn
+            ? (hasHex ? 'border' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40')
+            : 'bg-slate-800 text-slate-500 border border-slate-700/60';
+          const safeBulbName = this.escapeHtml(String(b.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          return `
+            <div class="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl bg-slate-950/70 border border-slate-800/90">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div ${iconStyle} class="w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0 transition-colors ${iconCls}">
+                  <i class="fa-solid fa-lightbulb"></i>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-slate-100 truncate">${this.escapeHtml(b.name)}</div>
+                  <div class="text-[10px] ${isBulbOn ? 'text-amber-300/90' : 'text-slate-500'} font-medium">
+                    ${isBulbOn ? `Accesa · ${bulbBri}%` : 'Spenta'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-pressed="${isBulbOn ? 'true' : 'false'}"
+                onclick="toggleChandelierBulbUi(${p.pin}, '${safeChandelierId}', '${safeBulbName}', ${!isBulbOn})"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-black tracking-wide transition-all active:scale-95 shrink-0 ${isBulbOn ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm' : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'}"
+              >
+                ${isBulbOn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-slate-200 flex items-center gap-1.5">
+                <i class="fa-regular fa-lightbulb text-amber-400"></i> Singole Luci (${activeBulbs}/${totalBulbs} accese)
+              </span>
+            </div>
+            <div class="space-y-1.5">
+              ${rowsHtml}
+            </div>
+          </div>
+        `;
+      })() : ''}
+
       ${isColorCapable ? `
         <!-- Selettore Colore & Palette RGB (Philips Hue Multicolor) -->
         <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2.5">
@@ -1570,6 +1626,97 @@ async function setChandelierModeUi(chandelierId, mode, brightness = 85) {
   }
 }
 
+async function toggleChandelierBulbUi(pinNum, chandelierId, bulbName, targetState) {
+  const pins = window.homeData?.spatial?.pins || [];
+  const p = pins.find((item) => item.pin === Number(pinNum));
+  const nextOn = Boolean(targetState);
+  const snapshot = p ? {
+    bulbs: Array.isArray(p.bulbs) ? p.bulbs.map((b) => ({ ...b })) : null,
+    isOn: p.isOn,
+    activeBulbs: p.activeBulbs,
+    totalBulbs: p.totalBulbs,
+    brightness: p.brightness
+  } : null;
+
+  const refreshUi = () => {
+    if (window.floorplan && typeof window.floorplan.render === 'function') {
+      window.floorplan.render();
+    }
+    if (p && window.deviceSheet?.currentPin?.pin === Number(pinNum)) {
+      window.deviceSheet.open(p);
+    }
+  };
+
+  if (p) {
+    const baseBulbs = Array.isArray(p.bulbs) && p.bulbs.length
+      ? p.bulbs.map((b) => ({ ...b }))
+      : (p.hueNames || []).map((name) => ({ name, isOn: false, brightness: 0 }));
+    const needle = String(bulbName || '').trim().toLowerCase();
+    p.bulbs = baseBulbs.map((b) => {
+      if (String(b.name || '').trim().toLowerCase() !== needle) return b;
+      return {
+        ...b,
+        isOn: nextOn,
+        brightness: nextOn ? (Number(b.brightness) > 0 ? Number(b.brightness) : 100) : 0
+      };
+    });
+    const onBulbs = p.bulbs.filter((b) => Boolean(b.isOn));
+    p.totalBulbs = p.bulbs.length;
+    p.activeBulbs = onBulbs.length;
+    p.isOn = onBulbs.length > 0;
+    p.brightness = onBulbs.length > 0
+      ? Math.round(onBulbs.reduce((s, b) => s + Number(b.brightness || 0), 0) / onBulbs.length)
+      : 0;
+    refreshUi();
+  }
+
+  try {
+    const res = await fetch('/api/spatial/chandelier/bulb', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chandelierId, bulbName, targetState: nextOn })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || `HTTP ${res.status}`);
+    }
+
+    if (p) {
+      if (Array.isArray(json.bulbs)) p.bulbs = json.bulbs;
+      if (json.activeBulbs !== undefined) p.activeBulbs = json.activeBulbs;
+      if (json.totalBulbs !== undefined) p.totalBulbs = json.totalBulbs;
+      if (json.chandelierOn !== undefined) p.isOn = Boolean(json.chandelierOn);
+      else if (json.activeBulbs !== undefined) p.isOn = Number(json.activeBulbs) > 0;
+      if (json.brightness !== undefined) p.brightness = json.brightness;
+      refreshUi();
+    }
+
+    if (typeof showToast === 'function') {
+      showToast(`${bulbName}: ${nextOn ? 'Accesa' : 'Spenta'}`, 'success');
+    }
+
+    if (typeof loadDashboard === 'function') {
+      await loadDashboard();
+      if (window.deviceSheet?.currentPin?.pin === Number(pinNum)) {
+        const updatedPin = window.homeData?.spatial?.pins?.find((item) => item.pin === Number(pinNum));
+        if (updatedPin) window.deviceSheet.open(updatedPin);
+      }
+    }
+  } catch (e) {
+    if (p && snapshot) {
+      p.bulbs = snapshot.bulbs;
+      p.isOn = snapshot.isOn;
+      p.activeBulbs = snapshot.activeBulbs;
+      p.totalBulbs = snapshot.totalBulbs;
+      p.brightness = snapshot.brightness;
+      refreshUi();
+    }
+    if (typeof showToast === 'function') {
+      showToast('Errore lampadina: ' + e.message, 'error');
+    }
+  }
+}
+
 async function togglePlugPin(pinNum, turnOn) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find(item => item.pin === Number(pinNum));
@@ -2537,6 +2684,7 @@ window.setLightHexColor = setLightHexColor;
 window.previewHueColorUi = previewHueColorUi;
 window.flushHueColorUi = flushHueColorUi;
 window.setChandelierModeUi = setChandelierModeUi;
+window.toggleChandelierBulbUi = toggleChandelierBulbUi;
 window.togglePlugPin = togglePlugPin;
 window.roomOff = roomOff;
 window.ptzMove = ptzMove;

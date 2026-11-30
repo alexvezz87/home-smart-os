@@ -1480,6 +1480,72 @@ class SpatialEngine {
     };
   }
 
+  /**
+   * Accende o spegne una singola lampadina di un lampadario multi-bulbo
+   */
+  async toggleChandelierBulb(chandelierId, bulbName, targetState, deps = {}) {
+    const chPin = this.pins.find(p => p.category === 'chandelier' && p.chandelierId === chandelierId);
+    if (!chPin) throw new Error(`Lampadario "${chandelierId}" non trovato.`);
+
+    const needle = String(bulbName || '').trim().toLowerCase();
+    const canonicalName = (chPin.hueNames || []).find(n => n.toLowerCase() === needle);
+    if (!canonicalName) {
+      throw new Error(`Lampadina "${bulbName}" non appartiene al lampadario "${chandelierId}".`);
+    }
+
+    const currentOn = Boolean(hueLocal.getLightStateByName(canonicalName)?.isOn);
+    const nextOn = typeof targetState === 'boolean' ? targetState : !currentOn;
+
+    const hRes = await hueLocal.toggleLightByName(canonicalName, nextOn);
+    let handled = Boolean(hRes?.handled);
+    if (!handled && deps.mcp && typeof deps.mcp.toggleDevice === 'function') {
+      const mcpRes = await deps.mcp.toggleDevice(canonicalName, nextOn);
+      if (mcpRes && mcpRes.success !== false) {
+        handled = true;
+      }
+    }
+    if (!handled) {
+      throw new Error(`Impossibile controllare la lampadina "${canonicalName}" (${hRes?.reason || 'dispositivo non disponibile'}).`);
+    }
+
+    const bulbs = (chPin.hueNames || []).map((name) => {
+      const hSt = hueLocal.getLightStateByName(name);
+      const isTarget = name === canonicalName;
+      const isOn = isTarget ? nextOn : Boolean(hSt?.isOn);
+      const rawBri = Number(hSt?.brightness ?? (isTarget ? hRes?.brightness : 0) ?? 0);
+      const brightness = isOn ? (rawBri > 0 ? rawBri : 100) : 0;
+      return {
+        name,
+        id: name,
+        isOn,
+        brightness,
+        supportsColor: Boolean(hSt?.supportsColor ?? hSt?.capabilities?.color),
+        colorHex: hSt?.colorHex || null
+      };
+    });
+
+    const onBulbs = bulbs.filter(b => b.isOn);
+    const activeBulbs = onBulbs.length;
+    const totalBulbs = bulbs.length;
+    const chandelierOn = activeBulbs > 0;
+    const brightness = activeBulbs > 0
+      ? Math.round(onBulbs.reduce((s, b) => s + b.brightness, 0) / activeBulbs)
+      : 0;
+
+    eventLogger.log('chandelier', `💡 ${chPin.name} · ${canonicalName}: ${nextOn ? 'ACCESA' : 'SPENTA'} (${activeBulbs}/${totalBulbs} accese)`);
+    return {
+      success: true,
+      chandelierId,
+      bulbName: canonicalName,
+      isOn: nextOn,
+      activeBulbs,
+      totalBulbs,
+      chandelierOn,
+      brightness,
+      bulbs
+    };
+  }
+
   async deactivateCinemaMode() {
     let stopped = false;
     if (hueSyncBox.getState()?.configured) {
