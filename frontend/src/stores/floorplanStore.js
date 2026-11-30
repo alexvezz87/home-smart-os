@@ -131,15 +131,43 @@ export const useFloorplanStore = defineStore('floorplan', {
         return acc;
       }, 0);
 
-      let tempSum = 0;
-      let tempCount = 0;
+      const extractTemp = (p) => {
+        const raw = p.temperature ?? p.temperatureC;
+        if (raw === null || raw === undefined || raw === '') return null;
+        const num = Number(raw);
+        return Number.isNaN(num) ? null : num;
+      };
+
+      // Gerarchia temperatura ambiente:
+      // 1. Termovalvole Bosch (valve) -> 2. Sensori dedicati / Dyson -> 3. Altri -> 4. Split Haier AC (ultimo fallback)
+      const valveTemps = [];
+      const sensorTemps = [];
+      const haierTemps = [];
+      const otherTemps = [];
+
       for (const p of scopedPins) {
-        if (p.temperature !== null && p.temperature !== undefined && !Number.isNaN(Number(p.temperature))) {
-          tempSum += Number(p.temperature);
-          tempCount += 1;
+        const t = extractTemp(p);
+        if (t === null) continue;
+        if (p.category === 'valve') {
+          valveTemps.push(t);
+        } else if (p.category === 'sensor' || p.isDyson) {
+          sensorTemps.push(t);
+        } else if (p.isHaierAc || (p.category === 'climate' && !p.isDyson)) {
+          haierTemps.push(t);
+        } else {
+          otherTemps.push(t);
         }
       }
-      const avgTemp = tempCount > 0 ? (tempSum / tempCount).toFixed(1) : null;
+
+      const activeTemps =
+        valveTemps.length > 0 ? valveTemps :
+        sensorTemps.length > 0 ? sensorTemps :
+        otherTemps.length > 0 ? otherTemps :
+        haierTemps;
+
+      const avgTemp = activeTemps.length > 0
+        ? (activeTemps.reduce((acc, t) => acc + t, 0) / activeTemps.length).toFixed(1)
+        : null;
 
       return { lightsOn, totalPowerW, avgTemp };
     },
