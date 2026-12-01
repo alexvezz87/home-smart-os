@@ -17,6 +17,7 @@ class SamsungSoundbarManager {
       ? options.castClientFactory
       : defaultCastClientFactory;
     this._eventBus = options.eventBus || null;
+    this._smartthings = options.smartthings !== undefined ? options.smartthings : undefined;
     this.pollIntervalMs = Number.isFinite(Number(options.pollIntervalMs)) ? Number(options.pollIntervalMs) : 30000;
     this.timeoutMs = Number.isFinite(Number(options.timeoutMs)) ? Number(options.timeoutMs) : 3000;
     this._pollTimer = null;
@@ -230,23 +231,82 @@ class SamsungSoundbarManager {
     return this.getState();
   }
 
-  getState() {
-    return { ...this.state };
+  get smartthings() {
+    if (this._smartthings !== undefined) return this._smartthings;
+    try {
+      return require('./smartthings');
+    } catch (_) {
+      return null;
+    }
   }
 
-  async control({ volumePct, muted, stopCast } = {}) {
-    const ip = this._getIp();
-    if (!ip) {
-      const err = new Error('Samsung Soundbar non configurata');
-      err.statusCode = 503;
-      throw err;
+  getState() {
+    const base = { ...this.state };
+    const stMgr = this.smartthings;
+    if (!stMgr || typeof stMgr.getPublicStatus !== 'function') return base;
+    try {
+      const stPub = stMgr.getPublicStatus();
+      const stSb = stPub?.soundbar || {};
+      const stConfigured = Boolean(stSb.configured && stPub.authMode && stPub.authMode !== 'none');
+      if (!stConfigured && !base.configured) return base;
+      const merged = {
+        ...base,
+        smartthingsConfigured: stConfigured,
+        smartthingsConnected: Boolean(stPub.connected && stSb.online),
+        soundMode: stSb.soundMode || base.soundMode || null,
+        supportedSoundModes: Array.isArray(stSb.supportedSoundModes) ? stSb.supportedSoundModes : [],
+        inputSource: stSb.inputSource || base.inputSource || null,
+        supportedInputSources: Array.isArray(stSb.supportedInputSources) ? stSb.supportedInputSources : [],
+        nightMode: stSb.nightMode !== undefined ? stSb.nightMode : null,
+        voiceEnhancement: stSb.voiceEnhancement !== undefined ? stSb.voiceEnhancement : null,
+        wooferLevel: stSb.wooferLevel !== undefined ? stSb.wooferLevel : null,
+        autoNightModeEnabled: Boolean(stPub.preferences?.autoNightModeEnabled),
+        cinemaSoundMode: stPub.preferences?.cinemaSoundMode || 'surround',
+        cinemaVolumePct: stPub.preferences?.cinemaVolumePct ?? null,
+        capabilities: Array.isArray(stSb.capabilities) ? stSb.capabilities : []
+      };
+      if (!base.online && stSb.online) {
+        merged.online = true;
+        merged.isOn = Boolean(stSb.isOn);
+        if (stSb.volumePct != null) merged.volumePct = stSb.volumePct;
+        if (stSb.muted !== undefined) merged.muted = Boolean(stSb.muted);
+      }
+      return merged;
+    } catch (_) {
+      return base;
     }
+  }
 
+  async control(payload = {}) {
+    const {
+      volumePct, muted, stopCast,
+      power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
+      cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
+    } = payload || {};
+
+    const ip = this._getIp();
     const hasVol = volumePct !== undefined;
     const hasMuted = muted !== undefined;
     const hasStop = stopCast === true;
+    const hasCastParams = hasVol || hasMuted || hasStop;
 
-    if (!hasVol && !hasMuted && !hasStop) {
+    const stPatch = {};
+    if (typeof power === 'boolean') stPatch.power = power;
+    if (typeof soundMode === 'string' && soundMode.trim()) stPatch.soundMode = soundMode.trim();
+    if (typeof inputSource === 'string' && inputSource.trim()) stPatch.inputSource = inputSource.trim();
+    if (typeof nightMode === 'boolean') stPatch.nightMode = nightMode;
+    if (typeof voiceEnhancement === 'boolean') stPatch.voiceEnhancement = voiceEnhancement;
+    if (wooferLevel !== undefined && wooferLevel !== null) stPatch.wooferLevel = Number(wooferLevel);
+    if (typeof profile === 'string' && profile.trim()) stPatch.profile = profile.trim();
+    const hasStParams = Object.keys(stPatch).length > 0;
+
+    const prefPatch = {};
+    if (typeof cinemaSoundMode === 'string' && cinemaSoundMode.trim()) prefPatch.cinemaSoundMode = cinemaSoundMode.trim();
+    if (cinemaVolumePct !== undefined) prefPatch.cinemaVolumePct = cinemaVolumePct;
+    if (typeof autoNightModeEnabled === 'boolean') prefPatch.autoNightModeEnabled = autoNightModeEnabled;
+    const hasPrefParams = Object.keys(prefPatch).length > 0;
+
+    if (!hasCastParams && !hasStParams && !hasPrefParams) {
       const err = new Error('Nessun parametro di controllo valido specificato');
       err.statusCode = 400;
       throw err;
@@ -269,53 +329,90 @@ class SamsungSoundbarManager {
       throw err;
     }
 
-    try {
-      await this._withCastClient(async (client) => {
-        if (cleanVol !== null) {
-          await new Promise((resolve, reject) => {
-            client.setVolume({ level: cleanVol / 100 }, (err) => (err ? reject(err) : resolve()));
-          });
-        }
-        if (hasMuted) {
-          await new Promise((resolve, reject) => {
-            client.setVolume({ muted: Boolean(muted) }, (err) => (err ? reject(err) : resolve()));
-          });
-        }
-        if (hasStop) {
-          await new Promise((resolve) => {
-            client.getSessions((err, sessions) => {
-              if (err || !Array.isArray(sessions) || sessions.length === 0) return resolve();
-              const session = sessions[0];
-              if (typeof client.stop === 'function') {
-                client.stop(session, () => resolve());
-              } else {
-                resolve();
-              }
+    const stMgr = this.smartthings;
+    const stReady = Boolean(stMgr?.getPublicStatus?.()?.soundbar?.configured);
+
+    if (!ip && !stReady) {
+      const err = new Error('Samsung Soundbar non configurata');
+      err.statusCode = 503;
+      throw err;
+    }
+
+    if (hasPrefParams && stMgr && typeof stMgr.saveConfig === 'function') {
+      await stMgr.saveConfig({ preferences: prefPatch });
+    }
+
+    let castHandled = false;
+    let castErr = null;
+    if (hasCastParams && ip) {
+      try {
+        await this._withCastClient(async (client) => {
+          if (cleanVol !== null) {
+            await new Promise((resolve, reject) => {
+              client.setVolume({ level: cleanVol / 100 }, (err) => (err ? reject(err) : resolve()));
             });
-          });
-        }
-      });
-    } catch (err) {
-      const wrapped = new Error(sanitizeError(err));
+          }
+          if (hasMuted) {
+            await new Promise((resolve, reject) => {
+              client.setVolume({ muted: Boolean(muted) }, (err) => (err ? reject(err) : resolve()));
+            });
+          }
+          if (hasStop) {
+            await new Promise((resolve) => {
+              client.getSessions((err, sessions) => {
+                if (err || !Array.isArray(sessions) || sessions.length === 0) return resolve();
+                const session = sessions[0];
+                if (typeof client.stop === 'function') {
+                  client.stop(session, () => resolve());
+                } else {
+                  resolve();
+                }
+              });
+            });
+          }
+        });
+        castHandled = true;
+      } catch (err) {
+        castErr = err;
+      }
+    }
+
+    if (castErr && (!stReady || hasStop || (!hasVol && !hasMuted))) {
+      const wrapped = new Error(sanitizeError(castErr));
       wrapped.statusCode = 503;
       throw wrapped;
     }
 
-    const prev = { ...this.state };
-    const next = {
-      ...this.state,
-      configured: true,
-      online: true,
-      ...(cleanVol !== null ? { volumePct: cleanVol } : {}),
-      ...(hasMuted ? { muted: Boolean(muted) } : {}),
-      ...(hasStop ? { castingApp: null } : {}),
-      lastUpdatedAt: new Date().toISOString(),
-      lastError: null
-    };
-    this.state = next;
-    if (this._hasStateChanged(prev, next)) {
-      this.eventBus?.publish?.('soundbar:state_changed', this.getState());
+    if (hasStParams || (!castHandled && (hasVol || hasMuted) && stReady)) {
+      if (!stReady) {
+        const err = new Error('Controlli DSP avanzati disponibili solo con SmartThings configurato');
+        err.statusCode = 503;
+        throw err;
+      }
+      const stPayload = { ...stPatch };
+      if (!castHandled && cleanVol !== null) stPayload.volumePct = cleanVol;
+      if (!castHandled && hasMuted) stPayload.muted = Boolean(muted);
+      await stMgr.controlSoundbar(stPayload);
     }
+
+    if (castHandled) {
+      const prev = { ...this.state };
+      const next = {
+        ...this.state,
+        configured: true,
+        online: true,
+        ...(cleanVol !== null ? { volumePct: cleanVol } : {}),
+        ...(hasMuted ? { muted: Boolean(muted) } : {}),
+        ...(hasStop ? { castingApp: null } : {}),
+        lastUpdatedAt: new Date().toISOString(),
+        lastError: null
+      };
+      this.state = next;
+      if (this._hasStateChanged(prev, next)) {
+        this.eventBus?.publish?.('soundbar:state_changed', this.getState());
+      }
+    }
+
     return { success: true, state: this.getState() };
   }
 

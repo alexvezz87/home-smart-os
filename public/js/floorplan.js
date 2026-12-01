@@ -360,6 +360,49 @@ class FloorplanEngine {
           }
         } catch (_) {}
       });
+      es.addEventListener('smartthings:tv_state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.smartthingsTvId));
+          if (!pin) return;
+          pin.tv = d;
+          pin.isOn = Boolean(d.isOn);
+          pin.online = Boolean(d.online);
+          pin.pictureMode = d.pictureMode || null;
+          pin.inputSource = d.inputSource || null;
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
+      es.addEventListener('smartthings:soundbar_state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.soundbarId));
+          if (!pin) return;
+          pin.soundbar = { ...(pin.soundbar || {}), ...d, smartthingsConfigured: true };
+          if (d.soundMode !== undefined) pin.soundbar.soundMode = d.soundMode;
+          if (d.nightMode !== undefined) pin.soundbar.nightMode = d.nightMode;
+          if (d.voiceEnhancement !== undefined) pin.soundbar.voiceEnhancement = d.voiceEnhancement;
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
       es.addEventListener('twinkly:state_changed', (ev) => {
         try {
           const msg = JSON.parse(ev.data);
@@ -1662,6 +1705,8 @@ class FloorplanEngine {
       stroke = isSelected ? '#22d3ee' : '#c084fc';
       if (p.soundbarId) {
         subBadge = p.muted ? 'MUTO' : (p.volumePct != null ? `${p.volumePct}%` : (p.isOn ? 'ON' : 'STBY'));
+      } else if (p.smartthingsTvId) {
+        subBadge = p.isOn ? (p.inputSource ? String(p.inputSource).slice(0, 5).toUpperCase() : 'ON') : 'OFF';
       } else {
         subBadge = p.syncBoxId
           ? (p.isOn ? (p.syncBox?.mode ? String(p.syncBox.mode).toUpperCase().slice(0, 4) : 'SYNC') : 'SYNC')

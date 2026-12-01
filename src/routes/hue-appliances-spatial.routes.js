@@ -357,15 +357,91 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const sb = services.samsungSoundbar || require('../samsung-soundbar');
       const cur = sb.getState();
-      if (!cur.configured) {
+      if (!cur.configured && !cur.smartthingsConfigured) {
         return res.status(503).json({ success: false, error: 'Samsung Soundbar non configurata' });
       }
-      const { volumePct, muted, stopCast } = req.body || {};
-      const result = await sb.control({ volumePct, muted, stopCast });
+      const {
+        volumePct, muted, stopCast,
+        power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
+        cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
+      } = req.body || {};
+      const result = await sb.control({
+        volumePct, muted, stopCast,
+        power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
+        cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
+      });
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
       return res.status(code).json({ success: false, error: String(error?.message || 'Errore controllo Soundbar') });
+    }
+  });
+
+  // 0k-bis. Samsung SmartThings API (OAuth2 + Discovery + Samsung TV #52 + Spegnimento Coordinato)
+  app.get('/api/smartthings/status', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      if (String(req.query?.refresh || '') === '1') {
+        const status = await st.refreshState();
+        return res.json({ success: true, ...status });
+      }
+      return res.json({ success: true, ...st.getPublicStatus() });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore stato SmartThings') });
+    }
+  });
+
+  app.get('/api/smartthings/discover', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const result = await st.discoverDevices();
+      return res.json({ success: true, ...result, status: st.getPublicStatus() });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 500;
+      return res.status(code).json({ success: false, error: String(error?.message || 'Errore discovery SmartThings') });
+    }
+  });
+
+  app.get('/api/smartthings/oauth/url', (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const base = typeof services.getRequestBaseUrl === 'function' ? services.getRequestBaseUrl(req) : '';
+      const url = st.getOAuthUrl(base);
+      return res.json({ success: true, url });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: String(error?.message || 'Errore URL OAuth2 SmartThings') });
+    }
+  });
+
+  app.post('/api/smartthings/config', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const status = await st.saveConfig(req.body || {});
+      return res.json({ success: true, status });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: String(error?.message || 'Errore configurazione SmartThings') });
+    }
+  });
+
+  app.post('/api/smartthings/tv/control', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const result = await st.controlTv(req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 503;
+      return res.status(code).json({ success: false, error: String(error?.message || 'Errore controllo Samsung TV') });
+    }
+  });
+
+  app.post('/api/smartthings/shutdown', async (req, res) => {
+    try {
+      const se = services.spatialEngine || require('../spatial-engine');
+      const reason = String(req.body?.reason || 'manual');
+      const result = await se.shutdownEntertainmentArea(reason);
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore spegnimento coordinato') });
     }
   });
 
@@ -402,7 +478,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const {
         mcp, merossEnergy, securitySystem, pantumPrinter,
-        lgThinq, dysonPurifier, haierAc, spatialEngine, evClimateHub,
+        lgThinq, dysonPurifier, haierAc, smartthings, spatialEngine, evClimateHub,
         climateOptimizer, iliadboxClient, getHomeAvatars
       } = services;
       const snapshot = await mcp.getHomeSnapshot();
@@ -414,6 +490,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       snapshot.thinq = lgThinq ? lgThinq.getStatus() : null;
       snapshot.dyson = dysonPurifier ? dysonPurifier.getStatus() : null;
       snapshot.haierAc = haierAc ? haierAc.getStatus() : null;
+      snapshot.smartthings = smartthings ? smartthings.getPublicStatus() : null;
       snapshot.evClimate = evClimateHub.getUnifiedStatus(snapshot);
       snapshot.spatial = spatialEngine.getEnrichedMapState(snapshot);
       snapshot.presence = iliadboxClient ? iliadboxClient.getPresenceState() : null;

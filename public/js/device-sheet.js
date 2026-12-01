@@ -184,7 +184,9 @@ class DeviceSheetManager {
         categoryIcon = p.soundbarId ? 'fa-volume-high' : 'fa-tv';
         categoryLabel = p.soundbarId
           ? 'Samsung Soundbar 5.1.2'
-          : (p.syncBoxId ? 'Philips Hue Play HDMI Sync Box 4K' : 'TV / Intrattenimento');
+          : (p.syncBoxId
+            ? 'Philips Hue Play HDMI Sync Box 4K'
+            : (p.smartthingsTvId ? 'Samsung Smart TV (SmartThings)' : 'TV / Intrattenimento'));
         badgeColor = p.isOn
           ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
           : 'bg-slate-800 text-slate-400';
@@ -192,7 +194,9 @@ class DeviceSheetManager {
           ? this.renderSoundbarControls(p)
           : (p.syncBoxId
             ? this.renderHueSyncBoxControls(p)
-            : `${p.poweredOffByPlug ? `<div class="mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">🔌 Presa televisione spenta (#22) — nessuna alimentazione</div>` : ''}<div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-center text-xs text-slate-400">Nessun controllo specifico per questa TV.</div>`);
+            : (p.smartthingsTvId
+              ? this.renderSamsungTvControls(p)
+              : `${p.poweredOffByPlug ? `<div class="mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">🔌 Presa televisione spenta (#22) — nessuna alimentazione</div>` : ''}<div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-center text-xs text-slate-400">Nessun controllo specifico per questa TV.</div>`));
         break;
 
       default:
@@ -2550,12 +2554,24 @@ window.controlHueSyncBoxUi = controlHueSyncBoxUi;
 
 DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
   const sb = p.soundbar || {};
-  const configured = Boolean(sb.configured);
+  const configured = Boolean(sb.configured || sb.smartthingsConfigured);
   const online = Boolean(sb.online ?? p.online);
   const isOn = Boolean(sb.isOn ?? p.isOn);
   const vol = Number.isFinite(Number(sb.volumePct ?? p.volumePct)) ? Number(sb.volumePct ?? p.volumePct) : 15;
   const muted = Boolean(sb.muted ?? p.muted);
   const castingApp = sb.castingApp || null;
+  const stConfigured = Boolean(sb.smartthingsConfigured);
+  const soundMode = sb.soundMode || '';
+  const soundModes = Array.isArray(sb.supportedSoundModes) && sb.supportedSoundModes.length > 0
+    ? sb.supportedSoundModes
+    : ['standard', 'surround', 'adaptive sound', 'game'];
+  const inputSource = sb.inputSource || '';
+  const inputSources = Array.isArray(sb.supportedInputSources) && sb.supportedInputSources.length > 0
+    ? sb.supportedInputSources
+    : ['digital', 'hdmi1', 'hdmi2', 'bluetooth', 'wifi'];
+  const nightMode = Boolean(sb.nightMode);
+  const voiceEnh = Boolean(sb.voiceEnhancement);
+  const autoNight = sb.autoNightModeEnabled !== false;
 
   return `
     <div class="space-y-3">
@@ -2569,13 +2585,20 @@ DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
           <div class="text-xs font-bold text-white">${sb.friendlyName || 'Q-Series Soundbar'}</div>
           <div class="text-[11px] ${!configured ? 'text-amber-300' : (online ? (isOn ? 'text-emerald-300' : 'text-slate-400') : 'text-rose-400')}">
             ${!configured ? 'Non configurata (.env)' : (online ? (isOn ? 'ON' : 'Standby') : 'Offline')}
+            ${soundMode ? ` · ${soundMode}` : ''}
             ${castingApp ? ` · Cast: ${castingApp}` : ''}
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1.5">
           <button onclick="refreshSoundbarUi(${p.pin})" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Aggiorna stato">
             <i class="fa-solid fa-rotate"></i>
           </button>
+          ${stConfigured ? `
+            <button onclick="controlSoundbarUi(${p.pin}, { power: ${!isOn} })"
+                    class="px-2.5 py-2 rounded-lg text-xs font-bold border transition-all ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'}">
+              ${isOn ? 'Spegni' : 'Accendi'}
+            </button>
+          ` : ''}
           <button onclick="controlSoundbarUi(${p.pin}, { muted: ${!muted} })"
                   class="px-3 py-2 rounded-lg text-xs font-bold border transition-all ${muted ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'}">
             ${muted ? 'Unmute' : 'Mute'}
@@ -2605,6 +2628,131 @@ DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
           </button>
         ` : ''}
       </div>
+
+      ${stConfigured ? `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-purple-300"><i class="fa-solid fa-sliders mr-1"></i>Profili DSP SmartThings</span>
+            <button onclick="controlSoundbarUi(${p.pin}, { profile: 'cinema' })"
+                    class="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-400/40 text-[11px] font-bold">
+              🎬 Profilo Cinema
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Sound Mode</label>
+              <select onchange="controlSoundbarUi(${p.pin}, { soundMode: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${soundModes.map((m) => `<option value="${m}" ${String(soundMode).toLowerCase() === String(m).toLowerCase() ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Sorgente Audio</label>
+              <select onchange="controlSoundbarUi(${p.pin}, { inputSource: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${inputSources.map((s) => `<option value="${s}" ${String(inputSource).toLowerCase() === String(s).toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="controlSoundbarUi(${p.pin}, { nightMode: ${!nightMode} })"
+                    class="py-2 px-2.5 rounded-lg text-xs font-bold border transition-all ${nightMode ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/50' : 'bg-slate-800 text-slate-300 border-slate-700'}">
+              🌙 Night Mode: ${nightMode ? 'ON' : 'OFF'}
+            </button>
+            <button onclick="controlSoundbarUi(${p.pin}, { voiceEnhancement: ${!voiceEnh} })"
+                    class="py-2 px-2.5 rounded-lg text-xs font-bold border transition-all ${voiceEnh ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50' : 'bg-slate-800 text-slate-300 border-slate-700'}">
+              🗣️ Dialoghi: ${voiceEnh ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          <label class="flex items-center justify-between text-[11px] text-slate-300 pt-1 border-t border-slate-800 cursor-pointer">
+            <span>Auto Night Mode serale (dopo le 22:30)</span>
+            <input type="checkbox" ${autoNight ? 'checked' : ''} onchange="controlSoundbarUi(${p.pin}, { autoNightModeEnabled: this.checked })" class="accent-indigo-400" />
+          </label>
+        </div>
+      ` : `
+        <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400">
+          Collega SmartThings in <span class="text-cyan-300 font-semibold">Sistema &amp; DB</span> per sbloccare Sound Mode, Night Mode, Voice Enhancement e sorgenti HDMI/eARC.
+        </div>
+      `}
+    </div>
+  `;
+};
+
+DeviceSheetManager.prototype.renderSamsungTvControls = function (p) {
+  const tv = p.tv || {};
+  const configured = Boolean(p.smartthingsConfigured || tv.configured);
+  const online = Boolean(tv.online ?? p.online);
+  const isOn = Boolean(tv.isOn ?? p.isOn);
+  const pictureMode = tv.pictureMode || p.pictureMode || '';
+  const picModes = Array.isArray(tv.supportedPictureModes) && tv.supportedPictureModes.length > 0
+    ? tv.supportedPictureModes
+    : ['Filmmaker Mode', 'Movie', 'Standard', 'Natural', 'Dynamic'];
+  const inputSource = tv.inputSource || p.inputSource || '';
+  const inputSources = Array.isArray(tv.supportedInputSources) && tv.supportedInputSources.length > 0
+    ? tv.supportedInputSources
+    : ['HDMI1', 'HDMI2', 'HDMI3', 'HDMI4', 'digitalTv'];
+
+  return `
+    <div class="space-y-3">
+      ${p.poweredOffByPlug ? `
+        <div class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
+          🔌 Presa televisione spenta (#22) — nessuna alimentazione
+        </div>
+      ` : ''}
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-bold text-white">${tv.name || 'Samsung Smart TV'}</div>
+          <div class="text-[11px] ${!configured ? 'text-amber-300' : (online ? (isOn ? 'text-emerald-300' : 'text-slate-400') : 'text-rose-400')}">
+            ${!configured ? 'SmartThings non collegato' : (online ? (isOn ? 'Accesa' : 'Standby') : 'Offline')}
+            ${pictureMode ? ` · ${pictureMode}` : ''}
+            ${inputSource ? ` · ${inputSource}` : ''}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="refreshSamsungTvUi(${p.pin})" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Aggiorna stato">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+          <button onclick="controlSamsungTvUi(${p.pin}, { power: ${!isOn} })"
+                  class="px-3 py-2 rounded-lg text-xs font-bold border transition-all ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'}">
+            ${isOn ? 'Spegni TV' : 'Accendi TV'}
+          </button>
+        </div>
+      </div>
+
+      ${configured ? `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Picture Mode ${tv.pictureModeWritable === false ? '(Sola lettura)' : ''}</label>
+              <select onchange="controlSamsungTvUi(${p.pin}, { pictureMode: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${picModes.map((m) => `<option value="${m}" ${String(pictureMode).toLowerCase() === String(m).toLowerCase() ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Sorgente HDMI</label>
+              <select onchange="controlSamsungTvUi(${p.pin}, { inputSource: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${inputSources.map((s) => `<option value="${s}" ${String(inputSource).toLowerCase() === String(s).toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="controlSamsungTvUi(${p.pin}, { pictureMode: 'Filmmaker Mode' })"
+                    class="py-2 px-2.5 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-400/40 text-xs font-bold">
+              🎬 Filmmaker Mode
+            </button>
+            <button onclick="coordinatedShutdownTvUi(${p.pin})"
+                    class="py-2 px-2.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-200 border border-rose-500/40 text-xs font-bold">
+              🌙 Spegni Tutto Cinema
+            </button>
+          </div>
+        </div>
+      ` : `
+        <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400">
+          Collega l'account Samsung SmartThings nella scheda <span class="text-cyan-300 font-semibold">Sistema &amp; DB</span> per controllare accensione, Picture Mode e sorgenti HDMI della TV.
+        </div>
+      `}
     </div>
   `;
 };
@@ -2655,8 +2803,77 @@ async function controlSoundbarUi(pinNum, payload) {
   }
 }
 
+async function refreshSamsungTvUi(pinNum) {
+  try {
+    const res = await fetch('/api/smartthings/status?refresh=1').then((r) => r.json());
+    if (!res.success || !res.tv) return;
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    if (pin) {
+      pin.tv = res.tv;
+      pin.isOn = Boolean(res.tv.isOn);
+      pin.online = Boolean(res.tv.online);
+      pin.pictureMode = res.tv.pictureMode || null;
+      pin.inputSource = res.tv.inputSource || null;
+      pin.smartthingsConfigured = Boolean(res.tv.configured && res.authMode && res.authMode !== 'none');
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+  } catch (_) {}
+}
+
+async function controlSamsungTvUi(pinNum, payload) {
+  try {
+    const res = await fetch('/api/smartthings/tv/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then((r) => r.json());
+    if (!res.success) {
+      if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Samsung TV', 'error');
+      return;
+    }
+    const tv = res.state || res;
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    if (pin) {
+      pin.tv = tv;
+      pin.isOn = Boolean(tv.isOn);
+      pin.online = Boolean(tv.online);
+      pin.pictureMode = tv.pictureMode || null;
+      pin.inputSource = tv.inputSource || null;
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+    if (Array.isArray(res.warnings) && res.warnings.length > 0 && typeof showToast === 'function') {
+      showToast(res.warnings[0], 'warning');
+    }
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore Samsung TV: ' + e.message, 'error');
+  }
+}
+
+async function coordinatedShutdownTvUi(pinNum) {
+  try {
+    const res = await fetch('/api/smartthings/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'ui_manual' })
+    }).then((r) => r.json());
+    if (res.success && typeof showToast === 'function') {
+      showToast('Spegnimento coordinato TV + Soundbar + Sync Box eseguito', 'success');
+    }
+    await refreshSamsungTvUi(pinNum);
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore spegnimento coordinato: ' + e.message, 'error');
+  }
+}
+
 window.refreshSoundbarUi = refreshSoundbarUi;
 window.controlSoundbarUi = controlSoundbarUi;
+window.refreshSamsungTvUi = refreshSamsungTvUi;
+window.controlSamsungTvUi = controlSamsungTvUi;
+window.coordinatedShutdownTvUi = coordinatedShutdownTvUi;
 window.refreshThinqUi = refreshThinqUi;
 window.controlThinqDryerUi = controlThinqDryerUi;
 window.refreshPantumPrinterUi = refreshPantumPrinterUi;

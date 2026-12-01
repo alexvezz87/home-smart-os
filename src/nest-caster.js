@@ -638,7 +638,12 @@ class NestCaster {
       if (!syncBox) {
         try { syncBox = require('./hue-sync-box'); } catch (_) { syncBox = null; }
       }
-      const isCinemaOrTvActive = Boolean(spEngine?.lastTvState) || Boolean(syncBox?.getState?.()?.syncActive);
+      let smartthings = null;
+      try { smartthings = require('./smartthings'); } catch (_) { smartthings = null; }
+      const isCinemaOrTvActive =
+        Boolean(spEngine?.lastTvState) ||
+        Boolean(syncBox?.getState?.()?.syncActive) ||
+        Boolean(smartthings?.getTvState?.()?.isOn);
       if (isCinemaOrTvActive) {
         targetRoom = 'Salone';
         targetIp = this.securitySystem.resolveNestIp('Salone');

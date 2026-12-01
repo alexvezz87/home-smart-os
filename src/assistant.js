@@ -1222,11 +1222,15 @@ async function processAssistantCommand(input, options = {}) {
     text === 'esco'
   ) {
     const res = await mcp.turnOffAllLights();
-    const reply = res.count > 0 
-      ? `Ho spento ${res.count} luci accese. Buonanotte!` 
-      : 'Tutte le luci erano già spente.';
+    const spatialEngine = require('./spatial-engine');
+    const entRes = await spatialEngine.shutdownEntertainmentArea('buonanotte').catch(() => null);
+    const entActions = Array.isArray(entRes?.actions) ? entRes.actions : [];
+    const entNote = entActions.length > 0 ? ' Ho spento anche TV, Soundbar e Sync Box.' : '';
+    const reply = res.count > 0
+      ? `Ho spento ${res.count} luci accese.${entNote} Buonanotte!`
+      : `Tutte le luci erano già spente.${entNote} Buonanotte!`;
     eventLogger.log('assistant', reply, { source: 'Assistente AI' });
-    return { success: true, action: 'all_off', reply };
+    return { success: true, action: 'all_off', entertainmentShutdown: entRes, reply };
   }
 
   // 5. Modalità Relax / Cinema

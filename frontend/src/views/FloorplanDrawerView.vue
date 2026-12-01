@@ -39,6 +39,12 @@ function toggleSoundbarMute(pin) {
     window.controlSoundbarUi(pin.pin, { muted: !pin.muted });
   }
 }
+
+function toggleSamsungTvPower(pin) {
+  if (typeof window !== 'undefined' && typeof window.controlSamsungTvUi === 'function') {
+    window.controlSamsungTvUi(pin.pin, { power: !pin.isOn });
+  }
+}
 </script>
 
 <template>
@@ -279,7 +285,8 @@ function toggleSoundbarMute(pin) {
                   <span v-if="p.temperature != null"> · {{ p.temperature }}°C</span>
                   <span v-if="p.category === 'plug' && p.powerW != null" class="font-mono text-cyan-300"> · {{ Math.round(p.powerW) }}W</span>
                   <span v-if="p.syncBoxId" class="text-purple-300"> · {{ p.isOn ? `Sync (${p.syncBox?.mode || 'video'})` : 'Standby' }}</span>
-                  <span v-if="p.soundbarId" class="text-cyan-300"> · {{ p.muted ? 'Muto' : (p.volumePct != null ? `Vol ${p.volumePct}%` : (p.isOn ? 'ON' : 'Standby')) }}</span>
+                  <span v-if="p.soundbarId" class="text-cyan-300"> · {{ p.muted ? 'Muto' : (p.volumePct != null ? `Vol ${p.volumePct}%` : (p.isOn ? 'ON' : 'Standby')) }}{{ p.soundbar?.soundMode ? ` · ${p.soundbar.soundMode}` : '' }}{{ p.soundbar?.nightMode ? ' 🌙' : '' }}</span>
+                  <span v-if="p.smartthingsTvId" class="text-purple-300"> · {{ p.isOn ? `ON${p.inputSource ? ` · ${p.inputSource}` : ''}` : 'Standby' }}</span>
                 </div>
               </div>
             </button>
@@ -306,6 +313,17 @@ function toggleSoundbarMute(pin) {
                 : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'"
             >
               {{ p.isOn ? 'Sync ON' : 'Sync OFF' }}
+            </button>
+            <button
+              v-else-if="p.smartthingsTvId"
+              type="button"
+              @click="toggleSamsungTvPower(p)"
+              class="px-2 py-1 rounded-lg text-[10px] font-bold border shrink-0 transition-all"
+              :class="p.isOn
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'"
+            >
+              {{ p.isOn ? 'ON' : 'OFF' }}
             </button>
             <div v-else-if="p.category === 'valve'" class="flex items-center gap-1 shrink-0">
               <button
