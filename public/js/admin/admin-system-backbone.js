@@ -20,7 +20,7 @@ const ADMIN_SEARCH_INDEX = [
   { id: 'sys-dyson', title: 'Purificatore Dyson HP11 (MQTT)', subtitle: 'OTP MyDyson, configurazione Wi-Fi locale e MQTT :1883', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="dyson"]', icon: 'fa-fan', keywords: 'dyson hp11 purificatore mqtt otp mydyson ssid wifi' },
   { id: 'sys-smartthings', title: 'Samsung SmartThings (TV & Soundbar)', subtitle: 'OAuth2 auto-refresh, discovery capability, Cinema & Night Mode', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="smartthings"]', icon: 'fa-tv', keywords: 'smartthings samsung tv soundbar hw-qs750f oauth2 pat filmmaker night mode' },
   { id: 'sys-twinkly-cinema', title: 'Albero di Natale in Modalità Cinema', subtitle: 'Includi o escludi l\'albero Twinkly dal Cinema', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="twinkly-cinema"]', icon: 'fa-tree', keywords: 'twinkly albero di natale modalita cinema includi escludi opzione' },
-  { id: 'sys-logs', title: 'Registro Eventi & Audit Log', subtitle: 'Log live RAM, TiDB 2gg e archivi giornalieri', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'logs', targetSelector: '[data-sys-card="logs"]', icon: 'fa-clock-rotate-left', keywords: 'log audit eventi registro archivio scarica svuota' }
+  { id: 'sys-logs', title: 'Log & Diagnostica', subtitle: 'Live tail SSE, filtro modulo, TiDB 2gg e archivi giornalieri', tab: 'logs', tabLabel: 'Log & Diagnostica', icon: 'fa-terminal', keywords: 'log audit eventi registro archivio scarica svuota live sse diagnostica' }
 ];
 
 Object.assign(window.AdminManager.prototype, {
@@ -128,6 +128,11 @@ Object.assign(window.AdminManager.prototype, {
     const root = document.getElementById('admin-system-pane');
     if (!root) return;
 
+    if (this.systemCategory === 'logs') {
+      this.systemCategory = 'all';
+      localStorage.setItem('admin_sys_category', 'all');
+    }
+
     const activeCat = this.systemCategory || 'all';
     const q = String(this.systemSearchQuery || '').trim().toLowerCase();
     const tokens = q ? q.split(/\s+/) : [];
@@ -169,12 +174,11 @@ Object.assign(window.AdminManager.prototype, {
 
   renderSystemPane(data, tidbConnected) {
     const categories = [
-      { id: 'all', label: 'Tutte', count: 11, icon: 'fa-border-all' },
+      { id: 'all', label: 'Tutte', count: 13, icon: 'fa-border-all' },
       { id: 'infra', label: 'Database & Ambiente', count: 2, icon: 'fa-database' },
       { id: 'presence', label: 'Presenza & Profili', count: 2, icon: 'fa-users' },
-      { id: 'comms', label: 'AI, Telegram & Mail', count: 3, icon: 'fa-robot' },
-      { id: 'devices', label: 'Dispositivi & Elettrodomestici', count: 3, icon: 'fa-microchip' },
-      { id: 'logs', label: 'Log & Audit', count: 1, icon: 'fa-clock-rotate-left' }
+      { id: 'comms', label: 'AI, Telegram & Mail', count: 4, icon: 'fa-robot' },
+      { id: 'devices', label: 'Dispositivi & Elettrodomestici', count: 5, icon: 'fa-microchip' }
     ];
 
     return `
@@ -215,7 +219,7 @@ Object.assign(window.AdminManager.prototype, {
                   <i class="fa-solid fa-xmark"></i>
                 </button>
               </div>
-              <span id="admin-sys-match-count" class="px-2.5 py-1.5 rounded-xl text-[10.5px] font-mono bg-slate-900 border border-slate-800 text-cyan-300 shrink-0">11/11 sezioni</span>
+              <span id="admin-sys-match-count" class="px-2.5 py-1.5 rounded-xl text-[10.5px] font-mono bg-slate-900 border border-slate-800 text-cyan-300 shrink-0">13/13 sezioni</span>
             </div>
           </div>
 
@@ -620,69 +624,6 @@ Object.assign(window.AdminManager.prototype, {
                         onchange="(async()=>{ const r=await fetch('/api/twinkly/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cinemaPolicy:this.value})}).then(x=>x.json()).catch(()=>({success:false})); if(window.showToast) window.showToast(r.success?'Comportamento Cinema aggiornato':(r.error||'Errore salvataggio'), r.success?'success':'error'); })()">
                   ${[['dim_15','Dimming 15%'],['warm_15','Bianco Caldo 15%'],['off','Spegni'],['ignore','Ignora']].map(([v,l]) => `<option value="${v}" ${(data?.twinkly?.cinemaPolicy || 'dim_15') === v ? 'selected' : ''}>${l}</option>`).join('')}
                 </select>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- GRUPPO 5: DIAGNOSTICA, LOG & AUDIT -->
-        <section data-sys-group="logs" class="space-y-3">
-          <div class="flex items-center gap-2 px-1">
-            <i class="fa-solid fa-clock-rotate-left text-purple-400 text-xs"></i>
-            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">Diagnostica, Log &amp; Audit</h4>
-            <span class="text-[10.5px] text-slate-500">· Cronologia eventi RAM, TiDB e archivi scaricabili</span>
-          </div>
-
-          <div data-sys-card="logs" data-sys-cat="logs" data-sys-keywords="registro eventi audit log ram archive archivia scarica svuota"
-               class="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all">
-            <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
-              <div class="space-y-0.5">
-                <div class="flex items-center gap-2">
-                  <i class="fa-solid fa-clock-rotate-left text-purple-400"></i>
-                  <h4 class="text-xs font-bold text-white uppercase tracking-wider">Registro Eventi &amp; Audit Log</h4>
-                </div>
-                <div id="admin-logs-archive-status" class="text-[10px] text-slate-400 font-mono">Backup 01:00 · Retention DB: 2 giorni</div>
-              </div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <select id="admin-logs-source" onchange="window.adminManager.loadHistory()" class="px-2 py-1 rounded-lg text-[11px] bg-slate-950 border border-slate-700 text-slate-200">
-                  <option value="all">Live (RAM)</option>
-                  <option value="db">Database TiDB (Ultimi 2gg)</option>
-                  <option value="archive">Archivio Giornaliero (.log)</option>
-                </select>
-                <select id="admin-logs-level" onchange="window.adminManager.loadHistory()" class="px-2 py-1 rounded-lg text-[11px] bg-slate-950 border border-slate-700 text-slate-200">
-                  <option value="all">Tutti i livelli</option>
-                  <option value="action">Azioni</option>
-                  <option value="warn">Warning</option>
-                  <option value="error">Errori</option>
-                </select>
-                <input id="admin-logs-search" type="text" placeholder="Cerca nei log..." onkeyup="if(event.key==='Enter') window.adminManager.loadHistory()"
-                       class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-950 border border-slate-700 text-white w-36 focus:outline-none focus:border-indigo-500" />
-                <button onclick="window.adminManager.loadHistory()" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">
-                  Filtra
-                </button>
-                <button onclick="window.adminManager.runLogArchiveNow()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30">
-                  🗄️ Archivia Ora
-                </button>
-                <button onclick="window.adminManager.clearHistory()" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-all flex items-center gap-1 active:scale-95">
-                  <i class="fa-solid fa-trash-can text-[10px]"></i> Svuota Log
-                </button>
-              </div>
-            </div>
-
-            <div id="admin-logs-archive-bar" class="hidden flex items-center gap-2 flex-wrap p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs">
-              <span class="text-[11px] text-slate-400 font-semibold">File archivio:</span>
-              <select id="admin-logs-archive-file" onchange="window.adminManager.loadHistory()" class="px-2 py-1 rounded-lg text-[11px] bg-slate-900 border border-slate-700 text-slate-200"></select>
-              <button onclick="window.adminManager.downloadLogArchive('log')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">
-                📥 Scarica .log
-              </button>
-              <button onclick="window.adminManager.downloadLogArchive('txt')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">
-                📄 Scarica .txt
-              </button>
-            </div>
-
-            <div id="admin-history-feed" class="space-y-2 max-h-96 overflow-y-auto pr-1">
-              <div class="flex items-center justify-center py-6 text-slate-500 text-xs">
-                <i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Caricamento registro eventi...
               </div>
             </div>
           </div>

@@ -2542,14 +2542,17 @@ test('AdminManager Modular Frontend Split & VM Prototype Verification (#101)', (
     'public/js/admin/admin-system-backbone.js'
   ];
   const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
-  const mainIdx = indexHtml.indexOf('<script src="/js/admin.js"></script>');
+  const mainMatch = indexHtml.match(/<script src="\/js\/admin\.js(?:\?v=[^"]+)?"><\/script>/);
+  const mainIdx = mainMatch ? mainMatch.index : -1;
   assert.ok(mainIdx !== -1, 'index.html deve includere /js/admin.js');
 
   for (const rel of moduleFiles) {
     const abs = path.join(rootDir, rel);
     assert.ok(fs.existsSync(abs), `${rel} deve esistere`);
     const webPath = '/' + rel.replace(/^public\//, '');
-    const modIdx = indexHtml.indexOf(`<script src="${webPath}"></script>`);
+    const escaped = webPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const modMatch = indexHtml.match(new RegExp(`<script src="${escaped}(?:\\?v=[^"]+)?"><\\/script>`));
+    const modIdx = modMatch ? modMatch.index : -1;
     assert.ok(modIdx > mainIdx, `index.html deve includere ${webPath} dopo /js/admin.js`);
   }
 
@@ -9294,4 +9297,82 @@ test('#240 Albero Twinkly opzionale in Modalità Cinema: toggle Admin, persisten
   assert.ok(adminSrc.includes('data-sys-card="twinkly-cinema"') && adminSrc.includes('cinemaIncluded'));
   const routesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
   assert.ok(routesSrc.includes('snapshot.twinkly'));
+});
+
+test('#221 Sezione dedicata Log & Diagnostica: extractModule, subscribe SSE, filtro module, clearMemoryLogs e UI Vue 3', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const os = require('os');
+  const { UnifiedLogger } = require('../src/logger');
+  const tmpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hso-logger-221-'));
+  const lgr = new UnifiedLogger({ logDir: tmpLogDir });
+
+  try {
+    assert.equal(lgr.extractModule('[01/12/2026 22:00:00.000] [INF] [Bosch] Fiamma attiva', 'console'), 'Bosch');
+    assert.equal(lgr.extractModule('[Volvo] Batteria 80%', 'console'), 'Volvo');
+    assert.equal(lgr.extractModule('Messaggio generico', 'console'), 'console');
+
+    const received = [];
+    const unsubscribe = lgr.subscribe((entry) => received.push(entry));
+
+    const e1 = {
+      id: 'log-1',
+      timestamp: new Date().toISOString(),
+      formattedTimestamp: '01/12/2026 22:00:00.000',
+      level: 'info',
+      source: 'console',
+      module: lgr.extractModule('[Bosch] Caldaia online', 'console'),
+      message: '[Bosch] Caldaia online'
+    };
+    const e2 = {
+      id: 'log-2',
+      timestamp: new Date().toISOString(),
+      formattedTimestamp: '01/12/2026 22:00:01.000',
+      level: 'warn',
+      source: 'console',
+      module: lgr.extractModule('[Volvo] Connessione lenta', 'console'),
+      message: '[Volvo] Connessione lenta'
+    };
+
+    lgr.pushMemoryEntry(e1);
+    lgr.pushMemoryEntry(e2);
+    assert.equal(received.length, 2, 'subscribe deve ricevere entrambe le entry');
+
+    unsubscribe();
+    lgr.pushMemoryEntry({ ...e1, id: 'log-3' });
+    assert.equal(received.length, 2, 'dopo unsubscribe non deve ricevere altri eventi');
+
+    assert.deepEqual(lgr.getAvailableModules(), ['Bosch', 'Volvo']);
+    const boschOnly = lgr.getRecentLogs({ module: 'bosch' });
+    assert.equal(boschOnly.length, 2);
+    assert.ok(boschOnly.every((item) => item.module === 'Bosch'));
+
+    const cleared = lgr.clearMemoryLogs();
+    assert.equal(cleared.clearedCount, 3);
+    assert.equal(lgr.getRecentLogs({}).length, 0);
+
+    const adminSysRoutes = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'admin-system.routes.js'), 'utf8');
+    assert.ok(adminSysRoutes.includes('/api/admin/logs/stream'));
+    assert.ok(adminSysRoutes.includes('/api/admin/logs/clear'));
+
+    const hueRoutes = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+    assert.ok(hueRoutes.includes('snapshot.logSummary'));
+
+    const panelPath = path.join(__dirname, '..', 'frontend', 'src', 'components', 'AdminLogsPanel.vue');
+    assert.ok(fs.existsSync(panelPath), 'AdminLogsPanel.vue deve esistere');
+    const panelSrc = fs.readFileSync(panelPath, 'utf8');
+    assert.ok(panelSrc.includes('/api/admin/logs/stream'));
+    assert.ok(panelSrc.includes('exportVisible'));
+
+    const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'adminStore.js'), 'utf8');
+    assert.ok(storeSrc.includes("'logs'") && storeSrc.includes('Log & Diagnostica'));
+
+    const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'views', 'AdminView.vue'), 'utf8');
+    assert.ok(viewSrc.includes('AdminLogsPanel'));
+
+    const backboneSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-system-backbone.js'), 'utf8');
+    assert.ok(!backboneSrc.includes('data-sys-group="logs"'), 'data-sys-group="logs" deve essere rimosso da Sistema & DB');
+  } finally {
+    fs.rmSync(tmpLogDir, { recursive: true, force: true });
+  }
 });

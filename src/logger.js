@@ -8,6 +8,24 @@ const MAX_MEMORY_ENTRIES = 500;
 
 const SENSITIVE_KEY_RE = /^(password|pass|pwd|api_?key|token|access_?token|refresh_?token|secret|client_?secret|app_?token|cloud_?password|authorization|cookie|set-cookie|encryption_?key)$/i;
 const PREFIX_ALREADY_PRESENT_RE = /^\[\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}\.\d{3}\]/;
+const IGNORED_LOG_PREFIX_RE = /^(?:\[\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}\.\d{3}\]|\[(?:INF|WRN|ERR|ACT)\]|\[#\d+\])\s*/i;
+
+/**
+ * Estrae il nome del modulo dal prefisso iniziale [Modulo] del messaggio,
+ * ignorando timestamp e tag livello ([INF], [WRN], [ERR], [ACT]).
+ */
+function extractModule(message, fallbackSource = 'system') {
+  let text = String(message || '').trim();
+  while (IGNORED_LOG_PREFIX_RE.test(text)) {
+    text = text.replace(IGNORED_LOG_PREFIX_RE, '').trim();
+  }
+  const match = text.match(/^\[([^\]]+)\]/);
+  if (match && match[1]) {
+    const candidate = match[1].trim();
+    if (candidate) return candidate;
+  }
+  return String(fallbackSource || 'system').trim() || 'system';
+}
 
 const romeFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Rome',
@@ -100,6 +118,7 @@ class UnifiedLogger {
     this.logDir = options.logDir || DEFAULT_LOG_DIR;
     this.retentionDays = Number(options.retentionDays || DEFAULT_RETENTION_DAYS);
     this.memoryEntries = [];
+    this.subscribers = new Set();
     this.isIntercepted = false;
     this.isWriting = false;
     this.lastRetentionDate = null;
@@ -110,6 +129,18 @@ class UnifiedLogger {
       info: console.info.bind(console),
       warn: console.warn.bind(console),
       error: console.error.bind(console)
+    };
+  }
+
+  extractModule(message, fallbackSource = 'system') {
+    return extractModule(message, fallbackSource);
+  }
+
+  subscribe(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this.subscribers.add(fn);
+    return () => {
+      this.subscribers.delete(fn);
     };
   }
 
@@ -165,6 +196,11 @@ class UnifiedLogger {
     if (this.memoryEntries.length > MAX_MEMORY_ENTRIES) {
       this.memoryEntries.length = MAX_MEMORY_ENTRIES;
     }
+    for (const fn of this.subscribers) {
+      try {
+        fn(entry);
+      } catch (_) {}
+    }
   }
 
   initConsoleInterceptor() {
@@ -196,6 +232,7 @@ class UnifiedLogger {
           formattedTimestamp: ts,
           level,
           source: 'console',
+          module: extractModule(cleanText, 'console'),
           message: cleanText
         });
       } finally {
@@ -225,6 +262,7 @@ class UnifiedLogger {
       formattedTimestamp: ts,
       level,
       source,
+      module: extractModule(cleanMsg, source || action || 'audit'),
       action,
       message: cleanMsg,
       meta: cleanMeta
@@ -259,21 +297,41 @@ class UnifiedLogger {
     console.error(`[${source}] ${message}${meta ? ' ' + JSON.stringify(sanitizeForLog(meta)) : ''}`);
   }
 
-  getRecentLogs({ level = 'all', source = 'all', search = '', limit = 100 } = {}) {
+  getRecentLogs({ level = 'all', source = 'all', module = 'all', search = '', limit = 100 } = {}) {
     const max = Math.max(1, Math.min(Number(limit) || 100, 300));
     const q = String(search || '').trim().toLowerCase();
+    const modFilter = String(module || 'all').trim().toLowerCase();
 
     return this.memoryEntries
       .filter((entry) => {
         if (level !== 'all' && entry.level !== level) return false;
         if (source !== 'all' && entry.source !== source) return false;
+        if (modFilter !== 'all') {
+          const entryMod = String(entry.module || extractModule(entry.message, entry.source)).toLowerCase();
+          if (entryMod !== modFilter) return false;
+        }
         if (q) {
-          const haystack = `${entry.message || ''} ${entry.action || ''} ${entry.source || ''}`.toLowerCase();
+          const haystack = `${entry.message || ''} ${entry.action || ''} ${entry.source || ''} ${entry.module || ''}`.toLowerCase();
           if (!haystack.includes(q)) return false;
         }
         return true;
       })
       .slice(0, max);
+  }
+
+  getAvailableModules() {
+    const set = new Set();
+    for (const entry of this.memoryEntries) {
+      const mod = String(entry.module || extractModule(entry.message, entry.source)).trim();
+      if (mod) set.add(mod);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'it', { sensitivity: 'base' }));
+  }
+
+  clearMemoryLogs() {
+    const clearedCount = this.memoryEntries.length;
+    this.memoryEntries = [];
+    return { clearedCount };
   }
 
   getRecentErrors(limit = 50) {
@@ -285,13 +343,16 @@ class UnifiedLogger {
 
   getStatus() {
     const dateKey = getRomeDateKey();
+    const modules = this.getAvailableModules();
     return {
       logDir: this.logDir,
       retentionDays: this.retentionDays,
       todayFile: `home-os-${dateKey}.log`,
       errorFile: `errors-${dateKey}.log`,
       memoryCount: this.memoryEntries.length,
-      errorCount: this.memoryEntries.filter((e) => e.level === 'error' || e.level === 'warn').length
+      errorCount: this.memoryEntries.filter((e) => e.level === 'error' || e.level === 'warn').length,
+      modules,
+      moduleCount: modules.length
     };
   }
 }
@@ -301,5 +362,6 @@ logger.UnifiedLogger = UnifiedLogger;
 logger.formatTimestamp = formatTimestamp;
 logger.getRomeDateKey = getRomeDateKey;
 logger.sanitizeForLog = sanitizeForLog;
+logger.extractModule = extractModule;
 
 module.exports = logger;

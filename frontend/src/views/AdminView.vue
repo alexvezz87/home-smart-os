@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted } from 'vue';
 import { useAdminStore } from '../stores/adminStore';
+import AdminLogsPanel from '../components/AdminLogsPanel.vue';
 
 const store = useAdminStore();
 
@@ -172,7 +173,8 @@ async function refreshDashboardNow() {
 
       <!-- Desktop Pane -->
       <div v-if="!store.isMobileView" class="flex-1 min-w-0">
-        <div id="admin-service-pane" class="space-y-6 overflow-x-hidden" v-html="store.paneHtml"></div>
+        <AdminLogsPanel v-if="store.activeTab === 'logs'" />
+        <div v-else id="admin-service-pane" class="space-y-6 overflow-x-hidden" v-html="store.paneHtml"></div>
       </div>
 
       <!-- Mobile Accordion -->
@@ -195,12 +197,17 @@ async function refreshDashboardNow() {
             </span>
           </button>
 
-          <div
-            v-if="store.activeTab === s.id"
-            id="admin-service-pane"
-            class="border-t border-slate-800/80 p-3 space-y-5 min-w-0 overflow-x-hidden"
-            v-html="store.paneHtml"
-          ></div>
+          <template v-if="store.activeTab === s.id">
+            <div v-if="s.id === 'logs'" class="border-t border-slate-800/80 pt-3 min-w-0">
+              <AdminLogsPanel />
+            </div>
+            <div
+              v-else
+              id="admin-service-pane"
+              class="border-t border-slate-800/80 p-3 space-y-5 min-w-0 overflow-x-hidden"
+              v-html="store.paneHtml"
+            ></div>
+          </template>
         </div>
       </div>
     </div>

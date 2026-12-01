@@ -301,7 +301,6 @@ class AdminManager {
     }
     if (this.activeTab === 'system') {
       if (typeof this.applySystemFilters === 'function') this.applySystemFilters();
-      this.loadHistory();
       this.loadBackbonePanels();
     }
   }
