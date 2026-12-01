@@ -10,6 +10,7 @@ const hueSyncBox = require('./hue-sync-box');
 const samsungSoundbar = require('./samsung-soundbar');
 const twinklyLocal = require('./twinkly-local');
 const smartthings = require('./smartthings');
+const samsungTvLocal = require('./samsung-tv-local');
 
 let eventBus = null;
 try {
@@ -1165,21 +1166,29 @@ class SpatialEngine {
     try {
       const status = merossEnergy.getStatus();
       const tvPlug = (status.plugs || []).find(p => p.name.toLowerCase().includes('televisione'));
+      const localTv = typeof samsungTvLocal?.getState === 'function' ? samsungTvLocal.getState() : null;
+      const hasLocalTvOnline = Boolean(localTv && localTv.configured && localTv.online);
       const stTv = typeof smartthings?.getTvState === 'function' ? smartthings.getTvState() : null;
       const hasDeterministicTv = Boolean(stTv && stTv.configured && stTv.online);
 
-      if (!tvPlug && !hasDeterministicTv) return;
+      if (!tvPlug && !hasLocalTvOnline && !hasDeterministicTv) return;
 
       const isPlugOff = Boolean(tvPlug && tvPlug.isOn === false);
       const isTvActive = isPlugOff
         ? false
-        : (hasDeterministicTv ? Boolean(stTv.isOn) : (Boolean(tvPlug?.isOn) && Number(tvPlug.powerW) >= 50));
+        : (hasLocalTvOnline
+          ? Boolean(localTv.isOn)
+          : (hasDeterministicTv ? Boolean(stTv.isOn) : (Boolean(tvPlug?.isOn) && Number(tvPlug.powerW) >= 50)));
       const isTvInactive = isPlugOff
         ? true
-        : (hasDeterministicTv ? !stTv.isOn : (!tvPlug?.isOn || Number(tvPlug.powerW) < 28));
-      const powerLabel = hasDeterministicTv
-        ? `SmartThings ${stTv.isOn ? 'ON' : 'OFF'}${stTv.inputSource ? ` · ${stTv.inputSource}` : ''}`
-        : `${tvPlug?.powerW ?? 0}W`;
+        : (hasLocalTvOnline
+          ? !localTv.isOn
+          : (hasDeterministicTv ? !stTv.isOn : (!tvPlug?.isOn || Number(tvPlug.powerW) < 28)));
+      const powerLabel = hasLocalTvOnline
+        ? `Tizen LAN ${localTv.isOn ? 'ON' : 'Standby'}`
+        : (hasDeterministicTv
+          ? `SmartThings ${stTv.isOn ? 'ON' : 'OFF'}${stTv.inputSource ? ` · ${stTv.inputSource}` : ''}`
+          : `${tvPlug?.powerW ?? 0}W`);
 
       if (isTvActive && !this.lastTvState) {
         this.lastTvState = true;
@@ -1328,14 +1337,30 @@ class SpatialEngine {
         clone.volumePct = sbState?.volumePct ?? null;
         clone.muted = Boolean(sbState?.muted);
       } else if (p.smartthingsTvId) {
+        const localTv = typeof samsungTvLocal?.getState === 'function' ? samsungTvLocal.getState() : {};
         const stTv = typeof smartthings?.getTvState === 'function' ? smartthings.getTvState() : null;
         const stPub = typeof smartthings?.getPublicStatus === 'function' ? smartthings.getPublicStatus() : null;
-        clone.tv = stTv || {};
-        clone.smartthingsConfigured = Boolean(stTv?.configured && stPub?.authMode && stPub.authMode !== 'none');
-        clone.isOn = Boolean(stTv?.isOn);
-        clone.online = Boolean(stTv?.online);
+        const stConfigured = Boolean(stTv?.configured && stPub?.authMode && stPub.authMode !== 'none');
+        const stConnected = Boolean(stTv?.online);
+        clone.localTvConfigured = Boolean(localTv.configured);
+        clone.localTvPaired = Boolean(localTv.paired);
+        clone.hasMac = Boolean(localTv.hasMac);
+        clone.smartthingsConfigured = stConfigured;
+        clone.smartthingsConnected = stConnected;
+        clone.isOn = Boolean(localTv.isOn || (stConnected && stTv?.isOn));
+        clone.online = Boolean(localTv.configured ? (localTv.online || localTv.standbyMode) : stTv?.online);
         clone.pictureMode = stTv?.pictureMode || null;
-        clone.inputSource = stTv?.inputSource || null;
+        clone.inputSource = stTv?.inputSource || (localTv.configured ? 'HDMI1' : null);
+        clone.tv = {
+          ...(stTv || {}),
+          ...localTv,
+          isOn: clone.isOn,
+          online: clone.online,
+          localConfigured: Boolean(localTv.configured),
+          smartthingsConnected: stConnected,
+          pictureMode: clone.pictureMode,
+          inputSource: clone.inputSource
+        };
       } else if (p.category === 'valve') {
         const bosch = homeSnapshot.evClimate?.bosch || {};
         const rawZones = bosch.zones;
@@ -1629,14 +1654,21 @@ class SpatialEngine {
   }
 
   async shutdownEntertainmentArea(reason = 'manual') {
+    const localActions = [];
+    const localTv = typeof samsungTvLocal?.getState === 'function' ? samsungTvLocal.getState() : null;
+    if (localTv && localTv.configured && localTv.isOn) {
+      const offRes = await samsungTvLocal.setPower(false).catch(() => null);
+      if (offRes?.powerOffSent) localActions.push('tv_local_off');
+    }
     const res = await smartthings.coordinatedEntertainmentShutdown({
       reason,
       hueSyncBox,
       samsungSoundbar
     });
+    const actions = Array.from(new Set([...(res?.actions || []), ...localActions]));
     await twinklyLocal.onCinemaExit().catch(() => {});
-    eventLogger.log('cinema_tv', `🌙 Spegnimento coordinato Area Cinema (${reason}): ${(res.actions || []).join(', ') || 'nessuna azione necessaria'}`);
-    return res;
+    eventLogger.log('cinema_tv', `🌙 Spegnimento coordinato Area Cinema (${reason}): ${actions.join(', ') || 'nessuna azione necessaria'}`);
+    return { ...res, actions };
   }
 
   /**

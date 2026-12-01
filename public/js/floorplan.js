@@ -360,6 +360,28 @@ class FloorplanEngine {
           }
         } catch (_) {}
       });
+      es.addEventListener('samsung_tv:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.smartthingsTvId));
+          if (!pin) return;
+          pin.tv = { ...(pin.tv || {}), ...d, localConfigured: Boolean(d.configured) };
+          pin.localTvConfigured = Boolean(d.configured);
+          pin.localTvPaired = Boolean(d.paired);
+          pin.isOn = Boolean(d.isOn);
+          pin.online = Boolean(d.online || d.standbyMode);
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
       es.addEventListener('smartthings:tv_state_changed', (ev) => {
         try {
           const msg = JSON.parse(ev.data);

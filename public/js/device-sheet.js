@@ -2680,17 +2680,28 @@ DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
 
 DeviceSheetManager.prototype.renderSamsungTvControls = function (p) {
   const tv = p.tv || {};
-  const configured = Boolean(p.smartthingsConfigured || tv.configured);
+  const localConfigured = Boolean(p.localTvConfigured || tv.localConfigured);
+  const stConnected = Boolean(p.smartthingsConnected || tv.smartthingsConnected);
+  const configured = localConfigured || Boolean(p.smartthingsConfigured || tv.configured);
+  const paired = Boolean(p.localTvPaired ?? tv.paired);
   const online = Boolean(tv.online ?? p.online);
   const isOn = Boolean(tv.isOn ?? p.isOn);
   const pictureMode = tv.pictureMode || p.pictureMode || '';
   const picModes = Array.isArray(tv.supportedPictureModes) && tv.supportedPictureModes.length > 0
     ? tv.supportedPictureModes
-    : ['Filmmaker Mode', 'Movie', 'Standard', 'Natural', 'Dynamic'];
-  const inputSource = tv.inputSource || p.inputSource || '';
+    : ['FILMMAKER MODE', 'Film', 'Standard', 'Naturale', 'Dinamica'];
+  const inputSource = tv.inputSource || p.inputSource || 'HDMI1';
   const inputSources = Array.isArray(tv.supportedInputSources) && tv.supportedInputSources.length > 0
     ? tv.supportedInputSources
-    : ['HDMI1', 'HDMI2', 'HDMI3', 'HDMI4', 'digitalTv'];
+    : ['HDMI1', 'HDMI2', 'HDMI3', 'dtv'];
+
+  const statusText = p.poweredOffByPlug
+    ? 'Presa TV #22 spenta'
+    : (!configured
+      ? 'Non configurata'
+      : (isOn
+        ? (localConfigured ? 'Accesa (Tizen LAN)' : 'Accesa')
+        : (localConfigured ? 'Standby (Pronta WoL)' : (online ? 'Standby' : 'Offline'))));
 
   return `
     <div class="space-y-3">
@@ -2702,10 +2713,9 @@ DeviceSheetManager.prototype.renderSamsungTvControls = function (p) {
       <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
         <div>
           <div class="text-xs font-bold text-white">${tv.name || 'Samsung Smart TV'}</div>
-          <div class="text-[11px] ${!configured ? 'text-amber-300' : (online ? (isOn ? 'text-emerald-300' : 'text-slate-400') : 'text-rose-400')}">
-            ${!configured ? 'SmartThings non collegato' : (online ? (isOn ? 'Accesa' : 'Standby') : 'Offline')}
-            ${pictureMode ? ` · ${pictureMode}` : ''}
-            ${inputSource ? ` · ${inputSource}` : ''}
+          <div class="text-[11px] text-slate-400">Display Google TV Streamer (HDMI1)</div>
+          <div class="text-[11px] ${!configured ? 'text-amber-300' : (isOn ? 'text-emerald-300' : 'text-slate-400')}">
+            ${statusText}${pictureMode ? ` · ${pictureMode}` : ''}${inputSource ? ` · ${inputSource}` : ''}
           </div>
         </div>
         <div class="flex items-center gap-1.5">
@@ -2713,13 +2723,39 @@ DeviceSheetManager.prototype.renderSamsungTvControls = function (p) {
             <i class="fa-solid fa-rotate"></i>
           </button>
           <button onclick="controlSamsungTvUi(${p.pin}, { power: ${!isOn} })"
-                  class="px-3 py-2 rounded-lg text-xs font-bold border transition-all ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'}">
-            ${isOn ? 'Spegni TV' : 'Accendi TV'}
+                  class="px-3 py-2 rounded-lg text-xs font-bold border transition-all ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border-indigo-400/40'}">
+            ${isOn ? 'Spegni TV' : 'Accendi TV (WoL)'}
           </button>
         </div>
       </div>
 
-      ${configured ? `
+      ${localConfigured ? `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="controlSamsungTvUi(${p.pin}, { switchToGoogleTv: true, local: true })"
+                    class="py-2 px-2.5 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-bold">
+              🎯 Torna su HDMI1 (Google TV)
+            </button>
+            <button onclick="coordinatedShutdownTvUi(${p.pin})"
+                    class="py-2 px-2.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-200 border border-rose-500/40 text-xs font-bold">
+              🌙 Spegni Tutto Cinema
+            </button>
+          </div>
+          ${!paired ? `
+            <div class="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+              <span class="text-[11px] text-amber-300">Conferma "Consenti" sul popup della TV al primo abbinamento</span>
+              <button onclick="controlSamsungTvUi(${p.pin}, { pair: true, local: true })"
+                      class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/40 text-[11px] font-bold shrink-0">
+                🔗 Abbina Telecomando (1 volta)
+              </button>
+            </div>
+          ` : `
+            <div class="text-[10px] text-emerald-400/90">✓ Telecomando Tizen LAN abbinato (nessuna scadenza)</div>
+          `}
+        </div>
+      ` : ''}
+
+      ${stConnected ? `
         <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -2737,22 +2773,12 @@ DeviceSheetManager.prototype.renderSamsungTvControls = function (p) {
               </select>
             </div>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <button onclick="controlSamsungTvUi(${p.pin}, { pictureMode: 'Filmmaker Mode' })"
-                    class="py-2 px-2.5 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-400/40 text-xs font-bold">
-              🎬 Filmmaker Mode
-            </button>
-            <button onclick="coordinatedShutdownTvUi(${p.pin})"
-                    class="py-2 px-2.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-200 border border-rose-500/40 text-xs font-bold">
-              🌙 Spegni Tutto Cinema
-            </button>
-          </div>
+          <button onclick="controlSamsungTvUi(${p.pin}, { pictureMode: 'Filmmaker Mode' })"
+                  class="w-full py-2 px-2.5 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-400/40 text-xs font-bold">
+            🎬 Filmmaker Mode
+          </button>
         </div>
-      ` : `
-        <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400">
-          Collega l'account Samsung SmartThings nella scheda <span class="text-cyan-300 font-semibold">Sistema &amp; DB</span> per controllare accensione, Picture Mode e sorgenti HDMI della TV.
-        </div>
-      `}
+      ` : ''}
     </div>
   `;
 };
@@ -2805,16 +2831,18 @@ async function controlSoundbarUi(pinNum, payload) {
 
 async function refreshSamsungTvUi(pinNum) {
   try {
-    const res = await fetch('/api/smartthings/status?refresh=1').then((r) => r.json());
-    if (!res.success || !res.tv) return;
     const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    const useLocal = Boolean(pin?.localTvConfigured || pin?.tv?.localConfigured || !pin?.smartthingsConnected);
+    const res = await fetch(useLocal ? '/api/samsung-tv/state?refresh=1' : '/api/smartthings/status?refresh=1').then((r) => r.json());
+    if (!res.success) return;
+    const tv = res.tv || res;
     if (pin) {
-      pin.tv = res.tv;
-      pin.isOn = Boolean(res.tv.isOn);
-      pin.online = Boolean(res.tv.online);
-      pin.pictureMode = res.tv.pictureMode || null;
-      pin.inputSource = res.tv.inputSource || null;
-      pin.smartthingsConfigured = Boolean(res.tv.configured && res.authMode && res.authMode !== 'none');
+      pin.tv = { ...(pin.tv || {}), ...tv };
+      pin.isOn = Boolean(tv.isOn);
+      pin.online = Boolean(tv.online || tv.standbyMode);
+      if (tv.paired !== undefined) pin.localTvPaired = Boolean(tv.paired);
+      if (tv.pictureMode) pin.pictureMode = tv.pictureMode;
+      if (tv.inputSource) pin.inputSource = tv.inputSource;
       window.floorplan?.render?.();
       window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
       window.deviceSheet?.open?.(pin);
@@ -2824,7 +2852,10 @@ async function refreshSamsungTvUi(pinNum) {
 
 async function controlSamsungTvUi(pinNum, payload) {
   try {
-    const res = await fetch('/api/smartthings/tv/control', {
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    const useLocal = Boolean(payload?.local || (pin?.localTvConfigured && !payload?.pictureMode && (!payload?.inputSource || payload?.inputSource === 'HDMI1')));
+    const endpoint = useLocal ? '/api/samsung-tv/control' : '/api/smartthings/tv/control';
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload || {})
@@ -2834,18 +2865,20 @@ async function controlSamsungTvUi(pinNum, payload) {
       return;
     }
     const tv = res.state || res;
-    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
     if (pin) {
-      pin.tv = tv;
+      pin.tv = { ...(pin.tv || {}), ...tv };
       pin.isOn = Boolean(tv.isOn);
-      pin.online = Boolean(tv.online);
-      pin.pictureMode = tv.pictureMode || null;
-      pin.inputSource = tv.inputSource || null;
+      pin.online = Boolean(tv.online || tv.standbyMode);
+      if (tv.paired !== undefined) pin.localTvPaired = Boolean(tv.paired);
+      if (tv.pictureMode) pin.pictureMode = tv.pictureMode;
+      if (tv.inputSource) pin.inputSource = tv.inputSource;
       window.floorplan?.render?.();
       window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
       window.deviceSheet?.open?.(pin);
     }
-    if (Array.isArray(res.warnings) && res.warnings.length > 0 && typeof showToast === 'function') {
+    if (res.paired && payload?.pair && typeof showToast === 'function') {
+      showToast('Samsung TV abbinata in LAN con successo!', 'success');
+    } else if (Array.isArray(res.warnings) && res.warnings.length > 0 && typeof showToast === 'function') {
       showToast(res.warnings[0], 'warning');
     }
   } catch (e) {

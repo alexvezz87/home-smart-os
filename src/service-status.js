@@ -372,6 +372,19 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const tvLocalRef = modules.samsungTvLocal;
+  const tvLocalObj = safeCall(() => tvLocalRef?.getState?.(), null);
+  services.push({
+    id: 'samsung_tv_local',
+    category: 'lan',
+    name: 'Samsung TV Locale (Tizen + WoL)',
+    status: tvLocalObj?.configured ? 'operational' : 'degraded',
+    detail: tvLocalObj?.configured
+      ? `${tvLocalObj.isOn ? 'Accesa (Tizen :8001)' : 'Standby (Pronta WoL)'}${tvLocalObj.paired ? ' · Abbinata' : ' · Da abbinare'}`
+      : 'Non configurata (SAMSUNG_TV_IP)',
+    actionArea: 'home'
+  });
+
   // 4. Mobilità & Cloud Sync
   const volvo = evUnified?.volvo;
   let volvoStatus = 'degraded';

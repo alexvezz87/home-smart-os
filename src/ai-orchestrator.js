@@ -85,10 +85,14 @@ class AIOrchestrator {
       const syncBox = this._dep('hueSyncBox', './hue-sync-box')?.getState?.() || {};
       const sb = this._dep('samsungSoundbar', './samsung-soundbar')?.getState?.() || {};
       const stTv = this._dep('smartthings', './smartthings')?.getTvState?.() || {};
+      const localTv = this._dep('samsungTvLocal', './samsung-tv-local')?.getState?.() || {};
+      const tvLabel = localTv.configured
+        ? (localTv.isOn ? 'ON(Tizen/HDMI1)' : 'Standby')
+        : (stTv.configured ? (stTv.isOn ? `ON(${stTv.pictureMode || 'std'}, ${stTv.inputSource || 'HDMI'})` : 'OFF') : 'n/d');
       lines.push(`Energia: tot=${Math.round(mStatus.totalPowerW || 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]`);
       lines.push(
         `Cinema: PresaTV=${tvPlug ? (tvPlug.isOn ? `ON(${Math.round(tvPlug.powerW || 0)}W)` : 'OFF') : 'n/d'}, ` +
-        `SamsungTV=${stTv.configured ? (stTv.isOn ? `ON(${stTv.pictureMode || 'std'}, ${stTv.inputSource || 'HDMI'})` : 'OFF') : 'n/d'}, ` +
+        `SamsungTV=${tvLabel}, ` +
         `SyncBox=${syncBox.syncActive ? `ON(${syncBox.mode || 'video'})` : 'OFF'}, ` +
         `Soundbar=${sb.isOn ? `ON(vol ${sb.volumePct ?? '--'}%${sb.muted ? ' muto' : ''}${sb.soundMode ? `, ${sb.soundMode}` : ''}${sb.nightMode ? ', Notte' : ''})` : 'OFF'}`
       );
@@ -420,6 +424,14 @@ class AIOrchestrator {
       if (args.coordinatedShutdown === true) {
         const se = this._dep('spatialEngine', './spatial-engine');
         return { tool, action: 'coordinated_shutdown', result: await se.shutdownEntertainmentArea('ai_orchestrator') };
+      }
+      const localTv = this._dep('samsungTvLocal', './samsung-tv-local');
+      if (localTv?.getState?.()?.configured && !args.pictureMode && (typeof args.power === 'boolean' || args.switchToGoogleTv || args.key || args.inputSource === 'HDMI1')) {
+        const patch = {};
+        if (typeof args.power === 'boolean') patch.power = args.power;
+        if (args.switchToGoogleTv || args.inputSource === 'HDMI1') patch.switchToGoogleTv = true;
+        if (typeof args.key === 'string') patch.key = args.key;
+        return { tool, patch, result: await localTv.control(patch) };
       }
       const st = this._dep('smartthings', './smartthings');
       const patch = {};
