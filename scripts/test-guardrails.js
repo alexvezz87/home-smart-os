@@ -8340,14 +8340,14 @@ test('#231 Velocizzazione caricamento planimetria: /api/home leggero, defer, ins
   assert.deepEqual(fullRes.data.avatars, { alex: 'data:image/png;base64,ALEX', cinzia: 'data:image/png;base64,CINZIA' });
   assert.equal(avatarsCalled, 1);
 
-  // 2. public/index.html: defer su chart.js e /jsmpeg.min.js + ?v=231 su script chiave
+  // 2. public/index.html: defer su chart.js e /jsmpeg.min.js + ?v=<n> su script chiave
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   assert.ok(indexHtml.includes('<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>'));
   assert.ok(indexHtml.includes('<script defer src="/jsmpeg.min.js"></script>'));
-  assert.ok(indexHtml.includes('/js/device-sheet.js?v=231'));
-  assert.ok(indexHtml.includes('/js/floorplan.js?v=231'));
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=231'));
-  assert.ok(indexHtml.includes('/js/app.js?v=231'));
+  assert.ok(/\/js\/device-sheet\.js\?v=\d+/.test(indexHtml));
+  assert.ok(/\/js\/floorplan\.js\?v=\d+/.test(indexHtml));
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+/.test(indexHtml));
+  assert.ok(/\/js\/app\.js\?v=\d+/.test(indexHtml));
 
   // 3. public/js/app.js: HOME_SNAPSHOT_CACHE_KEY, avvio parallelo e loadHomeAvatarsOnce
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
@@ -8359,4 +8359,254 @@ test('#231 Velocizzazione caricamento planimetria: /api/home leggero, defer, ins
   const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
   assert.ok(swJs.includes("const CACHE_NAME = 'home-os-shell-v3';"));
   assert.ok(swJs.includes('event.waitUntil(networkPromise)') && swJs.includes('return cached;'));
+});
+
+test('#233 Albero di Natale Twinkly RGBW: auth challenge-response, 401 retry, offline resilience, cinema policies & visibilità stagionale', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const twinklySingleton = require('../src/twinkly-local');
+  const { TwinklyLocalManager } = twinklySingleton;
+  const spatialEngine = require('../src/spatial-engine');
+
+  const prevIp = process.env.TWINKLY_TREE_IP;
+  const prevEnabled = process.env.TWINKLY_ENABLED;
+
+  try {
+    // 1. Challenge-response auth, 401 auto re-login, brightness mode:'disabled' -> 100%, setPower/setBrightness/setColor/selectMovie
+    let loginCount = 0;
+    let verifyCount = 0;
+    let expireNextModeCall = false;
+    const apiCalls = [];
+    let deviceState = {
+      mode: 'movie',
+      brightnessMode: 'disabled',
+      brightnessValue: 50,
+      color: { red: 0, green: 0, blue: 0, white: 255 },
+      currentMovie: 1,
+      movies: [
+        { id: 1, name: 'Rainbow', fps: 20, frames_number: 100 },
+        { id: 2, name: 'Warm Twinkle', fps: 15, frames_number: 80 }
+      ]
+    };
+
+    const mockSettings = new Map();
+    const mockDb = {
+      getSetting: async (k, def) => (mockSettings.has(k) ? mockSettings.get(k) : def),
+      saveSetting: async (k, v) => { mockSettings.set(k, v); }
+    };
+    const busEvents = [];
+    const mockBus = {
+      publish: (ev, data) => busEvents.push({ ev, data })
+    };
+
+    const mgr = new TwinklyLocalManager({
+      ip: '10.0.0.99',
+      pollIntervalMs: 0,
+      db: mockDb,
+      eventBus: mockBus,
+      requestFn: async (method, apiPath, body, meta) => {
+        apiCalls.push({ method, apiPath, body, token: meta.token });
+        if (apiPath === '/xled/v1/login') {
+          loginCount += 1;
+          assert.ok(body && typeof body.challenge === 'string' && body.challenge.length > 10);
+          return {
+            authentication_token: `tok-${loginCount}`,
+            'challenge-response': `resp-${loginCount}`,
+            authentication_token_expires_in: 14400
+          };
+        }
+        if (apiPath === '/xled/v1/verify') {
+          verifyCount += 1;
+          assert.equal(meta.token, `tok-${loginCount}`);
+          return { code: 1000 };
+        }
+        if (expireNextModeCall && apiPath === '/xled/v1/led/mode' && method === 'GET') {
+          expireNextModeCall = false;
+          const err = new Error('HTTP 401');
+          err.statusCode = 401;
+          throw err;
+        }
+        if (apiPath === '/xled/v1/gestalt') {
+          return {
+            device_name: 'Albero Test',
+            product_name: 'Twinkly',
+            product_code: 'TWS500SPP1',
+            led_profile: 'RGBW',
+            number_of_led: 500,
+            mac: 'aa:bb:cc:dd:ee:ff',
+            uuid: 'secret-uuid'
+          };
+        }
+        if (apiPath === '/xled/v1/fw/version') return { version: '2.11.0' };
+        if (apiPath === '/xled/v1/led/mode' && method === 'GET') return { mode: deviceState.mode };
+        if (apiPath === '/xled/v1/led/mode' && method === 'POST') {
+          deviceState.mode = body.mode;
+          return { code: 1000 };
+        }
+        if (apiPath === '/xled/v1/led/out/brightness' && method === 'GET') {
+          return { mode: deviceState.brightnessMode, value: deviceState.brightnessValue };
+        }
+        if (apiPath === '/xled/v1/led/out/brightness' && method === 'POST') {
+          deviceState.brightnessMode = body.mode;
+          deviceState.brightnessValue = body.value;
+          return { code: 1000 };
+        }
+        if (apiPath === '/xled/v1/led/color' && method === 'GET') return { ...deviceState.color };
+        if (apiPath === '/xled/v1/led/color' && method === 'POST') {
+          deviceState.color = { ...body };
+          return { code: 1000 };
+        }
+        if (apiPath === '/xled/v1/movies' && method === 'GET') {
+          return { movies: deviceState.movies, current: deviceState.currentMovie };
+        }
+        if (apiPath === '/xled/v1/movies/current' && method === 'POST') {
+          deviceState.currentMovie = body.id;
+          return { code: 1000 };
+        }
+        return {};
+      }
+    });
+
+    await mgr.init();
+    assert.equal(loginCount, 1);
+    assert.equal(verifyCount, 1);
+    let st = mgr.getState();
+    assert.equal(st.online, true);
+    assert.equal(st.isOn, true);
+    assert.equal(st.brightness, 100, 'brightness mode disabled deve risultare 100%');
+    assert.equal(st.movies.length, 2);
+    assert.equal('mac' in st, false, 'gestalt mac non deve essere esposto');
+    assert.equal('uuid' in st, false, 'gestalt uuid non deve essere esposto');
+
+    // Simula 401 -> re-login automatico trasparente
+    expireNextModeCall = true;
+    st = await mgr.refreshState();
+    assert.equal(loginCount, 2, '401 deve innescare un re-login automatico');
+    assert.equal(verifyCount, 2);
+    assert.equal(st.online, true);
+
+    // Controlli device
+    await mgr.setBrightness(60);
+    assert.equal(deviceState.brightnessMode, 'enabled');
+    assert.equal(deviceState.brightnessValue, 60);
+
+    await mgr.setColor({ red: 255, green: 10, blue: 20, white: 0 });
+    assert.equal(deviceState.mode, 'color');
+    assert.deepEqual(deviceState.color, { red: 255, green: 10, blue: 20, white: 0 });
+
+    await mgr.selectMovie(2);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.currentMovie, 2);
+
+    await mgr.setPower(false);
+    assert.equal(deviceState.mode, 'off');
+    await mgr.setPower(true);
+    assert.equal(deviceState.mode, 'movie');
+
+    // 2. Resilienza offline
+    const offlineMgr = new TwinklyLocalManager({
+      ip: '10.0.0.99',
+      pollIntervalMs: 0,
+      requestFn: async () => {
+        const err = new Error('connect EHOSTUNREACH 10.0.0.99:80');
+        err.code = 'EHOSTUNREACH';
+        throw err;
+      }
+    });
+    const offSt = await offlineMgr.refreshState();
+    assert.equal(offSt.online, false);
+    assert.equal(offSt.isOn, false);
+    assert.equal(offSt.lastError.includes('10.0.0.99'), false, 'lastError non deve esporre IP');
+
+    // 3. Sinergia Modalità Cinema: tutte e 4 le policy + ripristino + no-op se spento
+    // Prepara stato iniziale: movie #2 al 60%
+    await mgr.refreshState();
+    // dim_15
+    await mgr.setCinemaPolicy('dim_15');
+    let enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, true);
+    assert.equal(deviceState.brightnessValue, 15);
+    let exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, true);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.currentMovie, 2);
+    assert.equal(deviceState.brightnessValue, 60);
+
+    // warm_15
+    await mgr.setCinemaPolicy('warm_15');
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, true);
+    assert.equal(deviceState.mode, 'color');
+    assert.deepEqual(deviceState.color, { red: 0, green: 0, blue: 0, white: 255 });
+    assert.equal(deviceState.brightnessValue, 15);
+    exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, true);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.currentMovie, 2);
+    assert.equal(deviceState.brightnessValue, 60);
+
+    // off
+    await mgr.setCinemaPolicy('off');
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, true);
+    assert.equal(deviceState.mode, 'off');
+    exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, true);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.brightnessValue, 60);
+
+    // ignore
+    await mgr.setCinemaPolicy('ignore');
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, false);
+    exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, false);
+
+    // no-op se albero spento prima del cinema
+    await mgr.setCinemaPolicy('dim_15');
+    await mgr.setPower(false);
+    await mgr.refreshState();
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, false);
+    assert.equal(deviceState.mode, 'off');
+
+    // 4. Visibilità stagionale in spatialEngine.getEnrichedMapState()
+    delete process.env.TWINKLY_TREE_IP;
+    delete process.env.TWINKLY_ENABLED;
+    let mapState = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+    assert.equal(mapState.pins.some((p) => p.pin === 51), false, 'Pin #51 nascosto se TWINKLY_TREE_IP assente');
+
+    process.env.TWINKLY_TREE_IP = '10.0.0.99';
+    process.env.TWINKLY_ENABLED = 'true';
+    await twinklySingleton.setSeasonalEnabled(true);
+    mapState = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+    assert.equal(mapState.pins.some((p) => p.pin === 51), true, 'Pin #51 visibile se configurato e stagionale attivo');
+
+    await twinklySingleton.setSeasonalEnabled(false);
+    mapState = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+    assert.equal(mapState.pins.some((p) => p.pin === 51), false, 'Pin #51 nascosto se seasonalEnabled === false');
+    await twinklySingleton.setSeasonalEnabled(true);
+
+    // 5. Marker frontend/route e sicurezza repo pubblico
+    const twinklySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'twinkly-local.js'), 'utf8');
+    const sseRoutesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'admin-system.routes.js'), 'utf8');
+    const spatialRoutesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+    const floorplanSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'floorplan.js'), 'utf8');
+    const sheetSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+
+    assert.equal(/192\.168\.\d+\.\d+/.test(twinklySrc), false, 'Nessun IP privato reale in twinkly-local.js');
+    assert.ok(sseRoutesSrc.includes("'twinkly:state_changed'"));
+    assert.ok(spatialRoutesSrc.includes("'/api/twinkly/state'") && spatialRoutesSrc.includes("'/api/twinkly/control'"));
+    assert.ok(floorplanSrc.includes('twinkly:state_changed') && floorplanSrc.includes('&#xf1bb;'));
+    assert.ok(sheetSrc.includes('renderTwinklyControls') && sheetSrc.includes('controlTwinklyUi'));
+  } finally {
+    if (prevIp === undefined) delete process.env.TWINKLY_TREE_IP;
+    else process.env.TWINKLY_TREE_IP = prevIp;
+    if (prevEnabled === undefined) delete process.env.TWINKLY_ENABLED;
+    else process.env.TWINKLY_ENABLED = prevEnabled;
+    if (spatialEngine.reflexInterval) {
+      clearInterval(spatialEngine.reflexInterval);
+      spatialEngine.reflexInterval = null;
+    }
+  }
 });

@@ -75,6 +75,7 @@ const services = {
   hueLocal: null,
   hueSyncBox: null,
   samsungSoundbar: null,
+  twinklyLocal: null,
   spatialEngine: null,
   evClimateHub: null,
   geminiVision: null,
@@ -242,6 +243,7 @@ async function bootstrap() {
   services.haierAc = require('./src/haier-ac');
   services.hueSyncBox = require('./src/hue-sync-box');
   services.samsungSoundbar = require('./src/samsung-soundbar');
+  services.twinklyLocal = require('./src/twinkly-local');
   services.volvoTripsSync = require('./src/volvo-trips-sync');
   services.wallboxSync = require('./src/wallbox-sync');
   services.dolomitiBillsSync = require('./src/dolomiti-bills-sync');
@@ -287,6 +289,7 @@ async function bootstrap() {
   services.haierAc.init().catch((err) => console.warn('⚠️ [Haier AC] Init background:', err.message));
   services.hueSyncBox.init().catch((err) => console.warn('⚠️ [Hue Sync Box] Init background:', err.message));
   services.samsungSoundbar.init().catch((err) => console.warn('⚠️ [Samsung Soundbar] Init background:', err.message));
+  services.twinklyLocal.init().catch((err) => console.warn('⚠️ [Twinkly] Init background:', err.message));
   services.serviceStatus.init({
     db,
     aiGateway: services.aiGateway,
@@ -381,12 +384,8 @@ async function bootstrap() {
 
   // Avvia il server TCP solo a bootstrap completato con successo
   tcpServer.listen(PORT, () => {
-    console.log(`=======================================================`);
-    console.log(`🏠 Casetta Smart OS: Google Home + go2rtc + ONVIF + Meross`);
-    console.log(`🚀 In esecuzione su: http://localhost:${PORT}`);
-    if (httpsServer) {
-      console.log(`🔒 Multiplexing HTTPS attivo su: https://localhost:${PORT}`);
-    }
+    console.log(`=======================================================\n🏠 Casetta Smart OS: Google Home + go2rtc + ONVIF + Meross\n🚀 In esecuzione su: http://localhost:${PORT}`);
+    if (httpsServer) console.log(`🔒 Multiplexing HTTPS attivo su: https://localhost:${PORT}`);
     console.log(`=======================================================`);
     services.eventLogger.log('system', 'Server Casetta Smart OS avviato con successo (Dual HTTP/HTTPS Multiplexing)', { source: 'Sistema' });
   });

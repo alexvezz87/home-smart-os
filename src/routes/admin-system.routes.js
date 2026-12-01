@@ -24,7 +24,8 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'notifications:updated',
       'haier:state_changed',
       'hue_sync:state_changed',
-      'soundbar:state_changed'
+      'soundbar:state_changed',
+      'twinkly:state_changed'
     ]);
 
     const onEvent = (evt) => {

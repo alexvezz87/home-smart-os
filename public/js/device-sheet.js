@@ -96,10 +96,17 @@ class DeviceSheetManager {
     switch (p.category) {
       case 'light':
       case 'chandelier':
-        categoryIcon = p.category === 'chandelier' ? 'fa-wand-magic-sparkles' : 'fa-lightbulb';
-        categoryLabel = p.category === 'chandelier' ? 'Lampadario Multi-Bulbo' : 'Luce';
-        badgeColor = p.isOn ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-400';
-        bodyHtml = this.renderLightControls(p);
+        if (p.category === 'light' && p.twinklyId) {
+          categoryIcon = 'fa-tree';
+          categoryLabel = 'Twinkly Strings 500 RGBW';
+          badgeColor = p.isOn ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-400';
+          bodyHtml = this.renderTwinklyControls(p);
+        } else {
+          categoryIcon = p.category === 'chandelier' ? 'fa-wand-magic-sparkles' : 'fa-lightbulb';
+          categoryLabel = p.category === 'chandelier' ? 'Lampadario Multi-Bulbo' : 'Luce';
+          badgeColor = p.isOn ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-400';
+          bodyHtml = this.renderLightControls(p);
+        }
         break;
 
       case 'thermostat':
@@ -2694,5 +2701,210 @@ window.toggleVolvoLock = toggleVolvoLock;
 window.toggleVolvoClimate = toggleVolvoClimate;
 window.toggleWallboxCharging = toggleWallboxCharging;
 window.setWallboxAmps = setWallboxAmps;
+
+DeviceSheetManager.prototype.renderTwinklyControls = function (p) {
+  const tw = p.twinkly || {};
+  const configured = Boolean(tw.configured);
+  const online = Boolean(tw.online ?? p.online);
+  const isOn = Boolean(online && (tw.isOn ?? p.isOn));
+  const mode = tw.mode || 'off';
+  const brightness = Number.isFinite(Number(tw.brightness)) ? Number(tw.brightness) : (Number(p.brightness) || 0);
+  const color = tw.color || { red: 0, green: 0, blue: 0, white: 255 };
+  const rgbHex = '#' + [color.red || 0, color.green || 0, color.blue || 0]
+    .map((v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).padStart(2, '0'))
+    .join('');
+  const whiteVal = Math.max(0, Math.min(255, Math.round(Number(color.white) || 0)));
+  const movies = Array.isArray(tw.movies) ? tw.movies : [];
+  const activeMovieId = tw.activeMovieId !== null && tw.activeMovieId !== undefined ? Number(tw.activeMovieId) : null;
+  const cinemaPolicy = tw.cinemaPolicy || 'dim_15';
+  const seasonalEnabled = tw.seasonalEnabled !== false;
+  const fwLabel = tw.fwVersion ? `v${tw.fwVersion}` : 'TWS500SPP1';
+
+  const cinemaPolicies = [
+    { id: 'dim_15', label: 'Dimming 15%' },
+    { id: 'warm_15', label: 'Bianco Caldo 15%' },
+    { id: 'off', label: 'Spegni' },
+    { id: 'ignore', label: 'Ignora' }
+  ];
+
+  const presets = [
+    { label: 'Bianco Caldo', red: 0, green: 0, blue: 0, white: 255, dot: '#fef3c7' },
+    { label: 'Rosso Natale', red: 255, green: 20, blue: 20, white: 0, dot: '#ef4444' },
+    { label: 'Verde Pino', red: 16, green: 185, blue: 80, white: 0, dot: '#10b981' },
+    { label: 'Oro', red: 255, green: 170, blue: 0, white: 80, dot: '#f59e0b' }
+  ];
+
+  return `
+    <div class="space-y-3">
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-bold text-white flex items-center gap-1.5">
+            <span>Albero di Natale</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${fwLabel}</span>
+          </div>
+          <div class="text-[11px] ${!configured ? 'text-amber-300' : (online ? (isOn ? 'text-emerald-300' : 'text-slate-400') : 'text-rose-400')}">
+            ${!configured ? 'Non configurato (.env)' : (online ? (isOn ? `Online · ${mode}` : 'Online · Spento') : 'Offline / scollegato')}
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="refreshTwinklyUi(${p.pin})" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Aggiorna stato">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+          <button onclick="controlTwinklyUi(${p.pin}, { on: ${!isOn} })"
+                  class="px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${isOn ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'}">
+            ${isOn ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+        <div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <span>Luminosità</span>
+            <span id="twinkly-bri-val-${p.pin}" class="font-mono text-emerald-300 font-bold">${brightness}%</span>
+          </div>
+          <input type="range" min="0" max="100" step="1" value="${brightness}"
+                 oninput="document.getElementById('twinkly-bri-val-${p.pin}').textContent = this.value + '%'"
+                 onchange="controlTwinklyUi(${p.pin}, { brightness: Number(this.value) })"
+                 class="w-full accent-emerald-500 cursor-pointer" />
+        </div>
+
+        ${movies.length > 0 ? `
+          <div>
+            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Effetti Salvati</div>
+            <div class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+              ${movies.map((m) => `
+                <button onclick="controlTwinklyUi(${p.pin}, { movieId: ${Number(m.id)} })"
+                        class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border text-left truncate transition-all ${activeMovieId === Number(m.id) && mode === 'movie' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800'}">
+                  ${String(m.name || ('Effetto ' + m.id)).replace(/</g, '&lt;')}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : `
+          <div class="text-[11px] text-slate-500 italic">Nessun effetto salvato rilevato sul dispositivo.</div>
+        `}
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold text-slate-400">Colore Statico RGBW</span>
+          <input id="twinkly-rgb-${p.pin}" type="color" value="${rgbHex}"
+                 onchange="applyTwinklyRgbwUi(${p.pin})"
+                 class="w-8 h-6 rounded bg-transparent border border-slate-700 cursor-pointer" />
+        </div>
+        <div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <span>Canale Bianco Caldo (W)</span>
+            <span id="twinkly-w-val-${p.pin}" class="font-mono text-amber-200 font-bold">${whiteVal}</span>
+          </div>
+          <input id="twinkly-w-${p.pin}" type="range" min="0" max="255" step="5" value="${whiteVal}"
+                 oninput="document.getElementById('twinkly-w-val-${p.pin}').textContent = this.value"
+                 onchange="applyTwinklyRgbwUi(${p.pin})"
+                 class="w-full accent-amber-300 cursor-pointer" />
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 pt-1">
+          ${presets.map((pr) => `
+            <button onclick="controlTwinklyUi(${p.pin}, { color: { red: ${pr.red}, green: ${pr.green}, blue: ${pr.blue}, white: ${pr.white} } })"
+                    class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${pr.dot}"></span>
+              <span class="truncate">${pr.label}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+        <div>
+          <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Comportamento in Modalità Cinema</div>
+          <select onchange="controlTwinklyUi(${p.pin}, { cinemaPolicy: this.value })"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            ${cinemaPolicies.map((cp) => `
+              <option value="${cp.id}" ${cinemaPolicy === cp.id ? 'selected' : ''}>${cp.label}</option>
+            `).join('')}
+          </select>
+        </div>
+
+        <div class="flex items-center justify-between pt-1 border-t border-slate-800">
+          <div>
+            <div class="text-xs font-semibold text-slate-200">Modalità Stagionale</div>
+            <div class="text-[10px] text-slate-400">Mostra o archivia il pin dalla planimetria</div>
+          </div>
+          <button onclick="controlTwinklyUi(${p.pin}, { seasonalEnabled: ${!seasonalEnabled} })"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${seasonalEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
+            ${seasonalEnabled ? 'Visibile' : 'Archiviato'}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+function applyTwinklyRgbwUi(pinNum) {
+  const hexEl = document.getElementById(`twinkly-rgb-${pinNum}`);
+  const wEl = document.getElementById(`twinkly-w-${pinNum}`);
+  const hex = String(hexEl?.value || '#000000').replace('#', '');
+  const red = parseInt(hex.slice(0, 2), 16) || 0;
+  const green = parseInt(hex.slice(2, 4), 16) || 0;
+  const blue = parseInt(hex.slice(4, 6), 16) || 0;
+  const white = Math.max(0, Math.min(255, Number(wEl?.value ?? 0)));
+  return controlTwinklyUi(pinNum, { color: { red, green, blue, white } });
+}
+
+async function refreshTwinklyUi(pinNum) {
+  try {
+    const res = await fetch('/api/twinkly/state?refresh=1').then((r) => r.json());
+    if (!res.success) return;
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    if (pin) {
+      pin.twinkly = res;
+      pin.online = Boolean(res.online);
+      pin.isOn = Boolean(res.online && res.isOn);
+      pin.brightness = res.brightness ?? 0;
+      pin.colorHex = res.colorHex || '#10b981';
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+  } catch (_) {}
+}
+
+async function controlTwinklyUi(pinNum, payload) {
+  try {
+    const res = await fetch('/api/twinkly/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then((r) => r.json());
+    if (!res.success) {
+      if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Twinkly', 'error');
+      return;
+    }
+    const st = res.state || res;
+    if (st.seasonalEnabled === false) {
+      window.deviceSheet?.close?.();
+      if (typeof window.loadDashboard === 'function') window.loadDashboard();
+      return;
+    }
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    if (pin) {
+      pin.twinkly = st;
+      pin.online = Boolean(st.online);
+      pin.isOn = Boolean(st.online && st.isOn);
+      pin.brightness = st.brightness ?? 0;
+      pin.colorHex = st.colorHex || '#10b981';
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore Twinkly: ' + e.message, 'error');
+  }
+}
+
+window.refreshTwinklyUi = refreshTwinklyUi;
+window.controlTwinklyUi = controlTwinklyUi;
+window.applyTwinklyRgbwUi = applyTwinklyRgbwUi;
+
 
 
