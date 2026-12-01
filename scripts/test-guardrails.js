@@ -8904,4 +8904,68 @@ test('#225 SmartThings OAuth2, Discovery, Soundbar DSP, Samsung TV Pin #52 & Spe
   assert.equal(/192\.168\.\d+\.\d+/.test(stSrc), false, 'Nessun IP privato reale in src/smartthings.js');
   const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.ok(serverSrc.split(/\r?\n/).length < 400, 'server.js deve restare sotto 400 righe');
+
+  // 7. Allineamento capability reali HW-QS750F (samsungvd.audioSoundMode, BT -> TV ARC / D.IN) & TV italiano (Film)
+  const realMgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    envOverrides: { SMARTTHINGS_TOKEN: 'pat-real-check' },
+    requestFn: async (_method, url, { body }) => {
+      if (url.endsWith('/v1/devices')) {
+        return {
+          items: [
+            {
+              deviceId: 'real-tv',
+              name: 'Samsung TV',
+              ocf: { modelNumber: 'QE55Q60AAUXZT' },
+              components: [{ categories: [{ name: 'Television' }], capabilities: [{ id: 'switch' }, { id: 'custom.picturemode' }] }]
+            },
+            {
+              deviceId: 'real-sb',
+              name: 'Q-Series Soundbar',
+              ocf: { modelNumber: 'HW-QS750F' },
+              components: [{ categories: [{ name: 'NetworkAudio' }], capabilities: [{ id: 'switch' }, { id: 'samsungvd.audioSoundMode' }, { id: 'samsungvd.audioInputSource' }, { id: 'execute' }] }]
+            }
+          ]
+        };
+      }
+      if (url.endsWith('/v1/devices/real-tv/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: 'on' } },
+              'custom.picturemode': { pictureMode: { value: 'Standard' }, supportedPictureModes: { value: ['Dinamica', 'Film', 'Naturale', 'Standard'] } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/real-sb/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: 'on' } },
+              'samsungvd.audioSoundMode': { soundMode: { value: 'Standard' } },
+              'samsungvd.audioInputSource': { inputSource: { value: 'BT' }, supportedInputSources: { value: ['D.IN', 'HDMI1', 'BT', 'TV ARC', 'WIFI'] } },
+              'samsungvd.soundFrom': { detailName: { value: 'TV' } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/real-sb/commands')) {
+        const smCmd = (body.commands || []).find((c) => c.capability === 'samsungvd.audioSoundMode');
+        if (smCmd) assert.equal(smCmd.command, 'setSoundMode');
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      if (url.endsWith('/v1/devices/real-tv/commands')) {
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      return {};
+    }
+  });
+  await realMgr.discoverDevices();
+  await realMgr.refreshState();
+  assert.equal(realMgr.getSoundbarState().soundFrom, 'TV');
+  const cinReal = await realMgr.onCinemaEnter({ now: Date.UTC(2026, 11, 1, 19, 0, 0) });
+  assert.equal(cinReal.soundbar.state.inputSource, 'TV ARC');
+  assert.equal(cinReal.tv.state.pictureMode, 'Film');
 });

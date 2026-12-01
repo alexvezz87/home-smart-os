@@ -721,7 +721,7 @@ class SmartThingsManager {
     const muted = muteVal !== undefined ? String(muteVal).toLowerCase() === 'muted' : prev.muted;
 
     const execPayload = main.execute?.data?.value?.payload || {};
-    const smCap = main['custom.soundmode'] || main['samsungce.soundMode'] || {};
+    const smCap = main['samsungvd.audioSoundMode'] || main['custom.soundmode'] || main['samsungce.soundMode'] || {};
     const rawSoundMode =
       smCap.soundMode?.value ??
       execPayload['x.com.samsung.networkaudio.soundmode'] ??
@@ -730,8 +730,9 @@ class SmartThingsManager {
       ? smCap.supportedSoundModes.value
       : prev.supportedSoundModes;
 
-    const inCap = main['samsungvd.audioInputSource'] || main.mediaInputSource || main['samsungvd.soundFrom'] || {};
-    const inputSource = inCap.inputSource?.value ?? inCap.soundFrom?.value ?? prev.inputSource;
+    const inCap = main['samsungvd.audioInputSource'] || main.mediaInputSource || {};
+    const inputSource = inCap.inputSource?.value ?? main['samsungvd.soundFrom']?.detailName?.value ?? prev.inputSource;
+    const soundFrom = main['samsungvd.soundFrom']?.detailName?.value ?? prev.soundFrom ?? null;
     const supportedInputSources = Array.isArray(inCap.supportedInputSources?.value)
       ? inCap.supportedInputSources.value
       : prev.supportedInputSources;
@@ -751,6 +752,7 @@ class SmartThingsManager {
       soundMode: rawSoundMode ? String(rawSoundMode).toLowerCase() : null,
       supportedSoundModes,
       inputSource: inputSource || null,
+      soundFrom,
       supportedInputSources: supportedInputSources || [],
       nightMode: rawNight !== undefined ? Boolean(Number(rawNight)) : prev.nightMode,
       voiceEnhancement: rawVoice !== undefined ? Boolean(Number(rawVoice)) : prev.voiceEnhancement,
@@ -947,6 +949,9 @@ class SmartThingsManager {
   _buildSoundModeCommand(requestedMode) {
     const caps = this.state.soundbar.capabilities || [];
     const matched = resolveMatchedOption(requestedMode, this.state.soundbar.supportedSoundModes) || String(requestedMode).trim().toLowerCase();
+    if (caps.includes('samsungvd.audioSoundMode')) {
+      return { component: 'main', capability: 'samsungvd.audioSoundMode', command: 'setSoundMode', arguments: [matched] };
+    }
     if (caps.includes('custom.soundmode')) {
       return { component: 'main', capability: 'custom.soundmode', command: 'setSoundMode', arguments: [matched] };
     }
@@ -1121,7 +1126,7 @@ class SmartThingsManager {
       const supported = this.state.tv.supportedPictureModes || [];
       let targetPic = resolveMatchedOption(params.pictureMode, supported);
       if (!targetPic && /filmmaker/i.test(params.pictureMode)) {
-        targetPic = resolveMatchedOption('Movie', supported);
+        targetPic = resolveMatchedOption('Movie', supported) || resolveMatchedOption('Film', supported);
       }
       targetPic = targetPic || params.pictureMode.trim();
       pictureCommand = { component: 'main', capability: capName, command: 'setPictureMode', arguments: [targetPic] };
@@ -1209,8 +1214,13 @@ class SmartThingsManager {
       voiceEnhancement: nightWindow
     };
     const curInput = String(this.state.soundbar.inputSource || '').toLowerCase();
-    if (curInput && ['bluetooth', 'wifi', 'network'].includes(curInput)) {
-      patch.inputSource = 'digital';
+    if (curInput && ['bluetooth', 'bt', 'wifi', 'network'].includes(curInput)) {
+      const supportedIn = this.state.soundbar.supportedInputSources || [];
+      patch.inputSource =
+        resolveMatchedOption('TV ARC', supportedIn) ||
+        resolveMatchedOption('D.IN', supportedIn) ||
+        resolveMatchedOption('digital', supportedIn) ||
+        'D.IN';
     }
     if (this.config.preferences.cinemaVolumePct !== null && this.config.preferences.cinemaVolumePct !== undefined) {
       patch.volumePct = this.config.preferences.cinemaVolumePct;

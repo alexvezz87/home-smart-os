@@ -2568,7 +2568,7 @@ DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
   const inputSource = sb.inputSource || '';
   const inputSources = Array.isArray(sb.supportedInputSources) && sb.supportedInputSources.length > 0
     ? sb.supportedInputSources
-    : ['digital', 'hdmi1', 'hdmi2', 'bluetooth', 'wifi'];
+    : ['D.IN', 'TV ARC', 'HDMI1', 'BT', 'WIFI'];
   const nightMode = Boolean(sb.nightMode);
   const voiceEnh = Boolean(sb.voiceEnhancement);
   const autoNight = sb.autoNightModeEnabled !== false;
