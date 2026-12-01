@@ -526,6 +526,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       snapshot.dyson = dysonPurifier ? dysonPurifier.getStatus() : null;
       snapshot.haierAc = haierAc ? haierAc.getStatus() : null;
       snapshot.smartthings = smartthings ? smartthings.getPublicStatus() : null;
+      snapshot.twinkly = services.twinklyLocal ? services.twinklyLocal.getState() : null;
       snapshot.evClimate = evClimateHub.getUnifiedStatus(snapshot);
       snapshot.spatial = spatialEngine.getEnrichedMapState(snapshot);
       snapshot.presence = iliadboxClient ? iliadboxClient.getPresenceState() : null;

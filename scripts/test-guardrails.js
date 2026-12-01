@@ -9224,3 +9224,74 @@ test('PowerOutageWatchdog _collectProbeSnapshot active LAN probes & Meross Cloud
     }
   }
 });
+
+test('#240 Albero Twinkly opzionale in Modalità Cinema: toggle Admin, persistenza e nessuna azione se escluso', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { TwinklyLocalManager } = require('../src/twinkly-local');
+
+  const settings = new Map();
+  const mockDb = {
+    getSetting: async (k, def) => (settings.has(k) ? settings.get(k) : def),
+    saveSetting: async (k, v) => { settings.set(k, v); }
+  };
+  const calls = [];
+  let mode = 'movie';
+  let bri = 60;
+  const mgr = new TwinklyLocalManager({
+    ip: '192.0.2.77',
+    pollIntervalMs: 0,
+    db: mockDb,
+    eventBus: { publish: () => {} },
+    requestFn: async (method, apiPath, body) => {
+      if (apiPath === '/xled/v1/login') return { authentication_token: 't', 'challenge-response': 'r', authentication_token_expires_in: 14400 };
+      if (apiPath === '/xled/v1/verify') return { code: 1000 };
+      if (method === 'POST') calls.push({ apiPath, body });
+      if (apiPath === '/xled/v1/led/mode' && method === 'GET') return { mode };
+      if (apiPath === '/xled/v1/led/mode' && method === 'POST') { mode = body.mode; return { code: 1000 }; }
+      if (apiPath === '/xled/v1/led/out/brightness' && method === 'GET') return { mode: 'enabled', value: bri };
+      if (apiPath === '/xled/v1/led/out/brightness' && method === 'POST') { bri = body.value; return { code: 1000 }; }
+      if (apiPath === '/xled/v1/led/color') return { red: 0, green: 0, blue: 0, white: 255 };
+      if (apiPath === '/xled/v1/movies') return { movies: [{ id: 1, name: 'A' }], current: 1 };
+      return {};
+    }
+  });
+
+  await mgr.init();
+  assert.equal(mgr.getState().cinemaIncluded, true, 'default: incluso nel Cinema');
+
+  // Escluso: nessuna azione hardware né snapshot
+  await mgr.control({ cinemaIncluded: false });
+  assert.equal(mgr.getState().cinemaIncluded, false);
+  assert.equal(settings.get('twinkly_cinema_included'), false);
+  calls.length = 0;
+  const enterOff = await mgr.onCinemaEnter();
+  assert.equal(enterOff.applied, false);
+  assert.equal(enterOff.reason, 'excluded');
+  assert.equal(calls.length, 0, 'escluso: nessuna chiamata al dispositivo');
+  assert.equal(bri, 60);
+  const exitOff = await mgr.onCinemaExit();
+  assert.equal(exitOff.restored, false);
+  assert.equal(calls.length, 0);
+
+  // Re-incluso: torna a funzionare con la policy configurata
+  await mgr.control({ cinemaIncluded: true });
+  assert.equal(settings.get('twinkly_cinema_included'), true);
+  const enterOn = await mgr.onCinemaEnter();
+  assert.equal(enterOn.applied, true);
+  assert.equal(bri, 15);
+  await mgr.onCinemaExit();
+  assert.equal(bri, 60);
+
+  // Persistenza al riavvio
+  settings.set('twinkly_cinema_included', false);
+  const mgr2 = new TwinklyLocalManager({ ip: '192.0.2.77', pollIntervalMs: 0, db: mockDb, requestFn: async () => ({}) });
+  await mgr2.init();
+  assert.equal(mgr2.getState().cinemaIncluded, false);
+
+  // Marker Admin & API
+  const adminSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-system-backbone.js'), 'utf8');
+  assert.ok(adminSrc.includes('data-sys-card="twinkly-cinema"') && adminSrc.includes('cinemaIncluded'));
+  const routesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+  assert.ok(routesSrc.includes('snapshot.twinkly'));
+});
