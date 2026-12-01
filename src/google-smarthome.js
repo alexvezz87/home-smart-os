@@ -157,6 +157,10 @@ class GoogleSmartHomeManager {
     return this._deps.haierAc || require('./haier-ac');
   }
 
+  get twinklyLocal() {
+    return this._deps.twinklyLocal || require('./twinkly-local');
+  }
+
   _getHaierGoogleDevices() {
     return [
       {
@@ -910,7 +914,21 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   maxThresholdCelsius: 30
                 }
               }
-            }))
+            })),
+            ...(this.twinklyLocal?.isVisible?.()
+              ? [{
+                  id: 'twinkly-christmas-tree',
+                  type: 'action.devices.types.LIGHT',
+                  traits: ['action.devices.traits.OnOff', 'action.devices.traits.Brightness'],
+                  name: {
+                    defaultNames: ['Albero di Natale'],
+                    name: 'Albero di Natale',
+                    nicknames: ['Albero di Natale', 'Albero', 'Luci Albero', 'Twinkly']
+                  },
+                  willReportState: false,
+                  roomHint: 'Salone'
+                }]
+              : [])
           ]
         }
       };
@@ -946,6 +964,16 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
         }
         if (id === 'switch-volvo-status') {
           devicesMap[id] = { online: true, status: 'SUCCESS', on: false };
+          continue;
+        }
+        if (id === 'twinkly-christmas-tree') {
+          const tw = this.twinklyLocal?.getState?.() || {};
+          devicesMap[id] = {
+            online: Boolean(tw.online),
+            status: 'SUCCESS',
+            on: Boolean(tw.online && tw.isOn),
+            brightness: Number.isFinite(Number(tw.brightness)) ? Number(tw.brightness) : 0
+          };
           continue;
         }
         const haierDev = this._getHaierGoogleDevices().find((h) => h.id === id);
@@ -1119,6 +1147,27 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   });
                 });
                 commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: turnOn } });
+                continue;
+              }
+
+              if (devId === 'twinkly-christmas-tree') {
+                const twState = this.twinklyLocal?.getState?.() || {};
+                if (!twState.online) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
+                  continue;
+                }
+                const turnOn = Boolean(exec?.params?.on);
+                await this.twinklyLocal.setPower(turnOn);
+                const updated = this.twinklyLocal.getState();
+                commandResults.push({
+                  ids: [devId],
+                  status: 'SUCCESS',
+                  states: {
+                    online: Boolean(updated.online),
+                    on: Boolean(updated.isOn),
+                    brightness: Number.isFinite(Number(updated.brightness)) ? Number(updated.brightness) : 0
+                  }
+                });
                 continue;
               }
 
@@ -1338,6 +1387,31 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
               } else {
                 commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'notSupported' });
               }
+              continue;
+            }
+
+            if (cmd === 'action.devices.commands.BrightnessAbsolute') {
+              if (devId === 'twinkly-christmas-tree') {
+                const twState = this.twinklyLocal?.getState?.() || {};
+                if (!twState.online) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
+                  continue;
+                }
+                const bri = Math.max(0, Math.min(100, Math.round(Number(exec?.params?.brightness ?? 100))));
+                await this.twinklyLocal.setBrightness(bri);
+                const updated = this.twinklyLocal.getState();
+                commandResults.push({
+                  ids: [devId],
+                  status: 'SUCCESS',
+                  states: {
+                    online: Boolean(updated.online),
+                    on: Boolean(updated.isOn),
+                    brightness: Number.isFinite(Number(updated.brightness)) ? Number(updated.brightness) : bri
+                  }
+                });
+                continue;
+              }
+              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
               continue;
             }
 

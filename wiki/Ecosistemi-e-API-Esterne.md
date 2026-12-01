@@ -125,6 +125,12 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 - **Telemetria & Polling (`30s`)**: interroga in parallelo (`Promise.allSettled`, timeout `3000ms`) Tizen HTTP `http://<ip>:8001/api/v2/` (`modelName`, `powerState`, `isOn`), Eureka `http://<ip>:8008/setup/eureka_info` (`friendlyName`) e `castv2-client` porta `8009` (`volumePct`, `muted`, `castingApp`), emettendo `soundbar:state_changed` su `EventBus` (inoltrato su `/api/events` SSE).
 - **Endpoint API**: `GET /api/soundbar/state` (`?refresh=1` per refresh live) e `POST /api/soundbar/control` (`volumePct` `0..100`, `muted` boolean, `stopCast` boolean) con validazione `400` / offline `503`.
 
+### Twinkly Local REST API (`/xled/v1/*`, `src/twinkly-local.js`, `#233`)
+- **Integrazione 100% Locale HTTP (`porta 80`)**: nessuna dipendenza cloud; configurata tramite `TWINKLY_TREE_IP` e `TWINKLY_ENABLED` in `.env` (stato graceful `configured: false` se assenti; nessun IP, MAC, UUID o token esposto nel codice o negli errori).
+- **Autenticazione Challenge-Response & Single-Flight Mutex**: flusso `POST /xled/v1/login` (`challenge` random 32 byte Base64) → `POST /xled/v1/verify` (`X-Auth-Token` + `challenge-response`), con rinnovo preventivo prima della scadenza (`~14400s`) e retry automatico su HTTP `401`.
+- **Controllo RGBW & Effetti**: lettura stato (`/xled/v1/gestalt` filtrato senza `mac`/`uuid`/`hw_id`, `/xled/v1/fw/version`, `/xled/v1/led/mode`, `/xled/v1/led/out/brightness`, `/xled/v1/led/color`, `/xled/v1/movies`), controllo `ON/OFF`, luminosità `0–100%`, selezione movie (`/xled/v1/movies/current`) e colore statico **RGBW** (incluso canale Bianco Caldo `W` `0–255`), con polling `30s`, timeout `2500ms` e pubblicazione SSE `twinkly:state_changed`.
+- **Endpoint API**: `GET /api/twinkly/state` (`?refresh=1`) e `POST /api/twinkly/control` (`on`, `isOn`, `mode`, `brightness`, `color`, `movieId`, `cinemaPolicy`, `seasonalEnabled`).
+
 ### Google Smart Home Actions & Nest Caster (`#14`)
 - **OAuth2 & Webhook**: `GET /api/google/oauth/authorize`, `POST /api/google/oauth/token` (Account Linking TiDB `google-home-oauth`) e `POST /api/google/fulfillment` (`SYNC`, `QUERY`, `EXECUTE`, `DISCONNECT` per Bosch, Volvo EX30, Wallbox ABB, Telecamere e Scene Hue).
 - **Nest Caster**: `GET/POST /api/nest/config` (IP statici, preset jingle, Follow-Me, protezione sonno) e `POST /api/nest/speak` (Pre-Roll + TTS).

@@ -8,6 +8,7 @@ const db = require('./db');
 const climateOptimizer = require('./climate-optimizer');
 const hueSyncBox = require('./hue-sync-box');
 const samsungSoundbar = require('./samsung-soundbar');
+const twinklyLocal = require('./twinkly-local');
 
 let eventBus = null;
 try {
@@ -722,6 +723,21 @@ class SpatialEngine {
         x: 53.4,
         y: 71.0,
         nearbyPins: [22, 23, 24, 25, 49]
+      },
+      {
+        pin: 51,
+        name: 'Albero di Natale',
+        room: 'Salone',
+        microZone: 'salone_centro',
+        category: 'light',
+        vendor: 'Twinkly Strings 500 RGBW',
+        twinklyId: 'albero_natale',
+        supportsColor: true,
+        x: 36.2,
+        y: 86.5,
+        lightRadius: 18,
+        lightColor: '#10b981',
+        nearbyPins: [26, 21, 20, 25]
       }
     ];
 
@@ -1147,7 +1163,8 @@ class SpatialEngine {
         }
       } else if (this.lastTvState && (!tvPlug.isOn || Number(tvPlug.powerW) < 28)) {
         this.lastTvState = false;
-        if (hueSyncBox.getState()?.syncActive === true) {
+        const wasSyncActive = hueSyncBox.getState()?.syncActive === true;
+        if (wasSyncActive) {
           await hueSyncBox.stopSync().catch(() => {});
           eventLogger.log('proximity_reflex', `📺 [Prossimità #22] TV spenta (${tvPlug.powerW}W): arresto automatico sincronizzazione Hue Sync Box.`);
         }
@@ -1155,6 +1172,9 @@ class SpatialEngine {
           eventLogger.log('proximity_reflex', `📺 [Prossimità #22→#23/#25] TV spenta (${tvPlug.powerW}W): spegnimento automatico retroilluminazione TV 1 (#23) e TV 2 (#25).`);
           await hueLocal.toggleLightByName('TV 1', false);
           await hueLocal.toggleLightByName('TV 2', false);
+        }
+        if (wasSyncActive || this.autoCinemaEnabled === true) {
+          await twinklyLocal.onCinemaExit().catch(() => {});
         }
       }
     } catch (_) {}
@@ -1179,11 +1199,21 @@ class SpatialEngine {
     const isTvPlugOff = Boolean(tvPlug && tvPlug.isOn === false);
 
     const enrichedPins = this.pins
-      .filter(p => !this.isRedundantOrOutsidePin(p))
+      .filter(p => !this.isRedundantOrOutsidePin(p) && (!p.twinklyId || twinklyLocal.isVisible()))
       .map(p => {
       const clone = { ...p };
 
-      if (p.category === 'light') {
+      if (p.twinklyId) {
+        const tw = twinklyLocal.getState();
+        clone.twinkly = tw;
+        clone.online = Boolean(tw.online);
+        clone.isOn = Boolean(tw.online && tw.isOn);
+        clone.brightness = tw.brightness ?? 0;
+        clone.colorHex = tw.colorHex || '#10b981';
+        clone.supportsColor = true;
+        clone.capabilities = { color: true, colorTemp: false, whiteChannel: true };
+        clone.deviceId = 'twinkly-christmas-tree';
+      } else if (p.category === 'light') {
         const hueSt = hueLocal.getLightStateByName(p.hueNames[0]);
         const devMatch = devices.find(d => p.hueNames.some(hn => d.name.toLowerCase() === hn.toLowerCase()));
         clone.isOn = hueSt ? hueSt.isOn : Boolean(devMatch?.isOn);
@@ -1556,6 +1586,7 @@ class SpatialEngine {
         stopped = false;
       }
     }
+    await twinklyLocal.onCinemaExit().catch(() => {});
     return { success: true, stopped };
   }
 
@@ -1574,6 +1605,7 @@ class SpatialEngine {
 
         // Spegne sempre il lampadario centrale #21 Giunone
         await this.setChandelierMode('giunone', 'off');
+        await twinklyLocal.onCinemaEnter().catch(() => {});
 
         let syncStarted = false;
         const curSyncState = hueSyncBox.getState();

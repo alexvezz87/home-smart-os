@@ -369,6 +369,34 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     }
   });
 
+  // 0l. Twinkly Strings 500 RGBW (Locale HTTP /xled/v1/*)
+  app.get('/api/twinkly/state', async (req, res) => {
+    try {
+      const tw = services.twinklyLocal || require('../twinkly-local');
+      if (String(req.query?.refresh || '') === '1') {
+        const state = await tw.refreshState();
+        return res.json({ success: true, ...state });
+      }
+      return res.json({ success: true, ...tw.getState() });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore lettura stato Twinkly') });
+    }
+  });
+
+  app.post('/api/twinkly/control', async (req, res) => {
+    try {
+      const tw = services.twinklyLocal || require('../twinkly-local');
+      const state = await tw.control(req.body || {});
+      return res.json({ success: true, state, ...state });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 503;
+      const ip = String(process.env.TWINKLY_TREE_IP || '').trim();
+      let msg = String(error?.message || 'Errore controllo Twinkly');
+      if (ip) msg = msg.split(ip).join('[HOST]');
+      return res.status(code).json({ success: false, error: msg });
+    }
+  });
+
   // 1. Snapshot completo casa con arricchimento telemetria Meross, Sicurezza e Mappa Spaziale 32 Pin
   app.get(['/api/home', '/api/dashboard'], async (req, res) => {
     try {

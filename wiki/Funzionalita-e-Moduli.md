@@ -287,6 +287,16 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 - **Diagnosi Sovraccarico & Avviso Frigo/Freezer**: correla l'ultimo carico noto rispetto ai limiti `3 kW` casa / `6 kW` contatore totale e l'eventuale interruzione ricarica **Volvo EX30**; al ripristino (`POWER_RESTORED`), calcola la durata dell'interruzione (persistita su TiDB `power-watchdog-state`) ed emette un avviso frigorifero/freezer se la durata supera `fridgeAlertHours` (default `2` ore).
 - **Canale Email SMTP & Pannello Admin (`src/email-sender.js`, `src/notifier.js`, `src/service-status.js`, `public/js/admin/admin-system-backbone.js`)**: invio email HTML responsive via `nodemailer` usando esclusivamente credenziali `.env` (`SMTP_*`, fallback destinatari `ALERT_EMAIL_TO || ALLOWED_GOOGLE_EMAILS`), stato servizio `power_watchdog` e card Admin con test immediato (`POST /api/power-watchdog/test-email`).
 
+---
+
+## 🎄 23. Albero di Natale Twinkly (`TWS500SPP1` RGBW) & Sinergia Modalità Cinema (`#233`)
+- **Pin `#51 Albero di Natale` in Planimetria (`src/spatial-engine.js`, `public/js/floorplan.js`)**: nodo luce dedicato in `Salone` con icona `fa-tree`, colore dinamico/verde smeraldo (`#10b981`) e badge luminosità/stato (`%`, `OFF`, `OFFLINE`), aggiornato in tempo reale via SSE (`twinkly:state_changed`).
+- **Device Sheet Completo RGBW (`public/js/device-sheet.js`)**: stato online/offline e versione firmware, toggle `ON / OFF`, slider luminosità `0–100%`, selettore rapido degli effetti/movie salvati sul dispositivo, controllo **Colore Statico RGBW** (color picker RGB + slider dedicato canale **Bianco Caldo `W` `0–255`** + preset *Bianco Caldo*, *Rosso Natale*, *Verde Pino*, *Oro*).
+- **Modalità Stagionale**: toggle persistito su TiDB (`twinkly_seasonal_enabled`) per mostrare o archiviare il Pin `#51` (e l'esposizione su Google Smart Home) fuori dal periodo natalizio, senza rimuovere la configurazione.
+- **Sinergia Automatica Modalità Cinema (`src/twinkly-local.js`, `src/spatial-engine.js`)**: all'ingresso in `cinema_tv` (solo se visibile, online e acceso), salva uno snapshot dello stato corrente (`mode`, `brightness`, `activeMovieId`, `color`) e applica la policy configurabile (`twinkly_cinema_policy`: `dim_15` default, `warm_15`, `off`, `ignore`); all'uscita (`deactivateCinemaMode()` o spegnimento TV `< 28W`) ripristina esattamente l'effetto/colore e la luminosità precedenti.
+- **Controllo Vocale Google Smart Home (`src/google-smarthome.js`)**: espone `twinkly-christmas-tree` (*"Albero di Natale"*, `LIGHT` con `OnOff` e `Brightness`) quando visibile.
+
+
 
 
 
