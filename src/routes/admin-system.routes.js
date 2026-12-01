@@ -25,6 +25,7 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'haier:state_changed',
       'hue_sync:state_changed',
       'soundbar:state_changed',
+      'samsung_tv:state_changed',
       'smartthings:tv_state_changed',
       'smartthings:soundbar_state_changed',
       'twinkly:state_changed'

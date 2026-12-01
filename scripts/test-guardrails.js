@@ -8970,6 +8970,128 @@ test('#225 SmartThings OAuth2, Discovery, Soundbar DSP, Samsung TV Pin #52 & Spe
   assert.equal(cinReal.tv.state.pictureMode, 'Film');
 });
 
+test('#237 Samsung TV Locale (Tizen :8001/:8002 + Wake-on-LAN) per Google TV Streamer', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const tvSingleton = require('../src/samsung-tv-local');
+  const { SamsungTvLocalManager, buildWolPacket } = tvSingleton;
+  const spatialEngine = require('../src/spatial-engine');
+
+  // 1. Magic packet WoL 102 byte
+  const pkt = buildWolPacket('AA:BB:CC:DD:EE:FF');
+  assert.equal(pkt.length, 102);
+  assert.equal(pkt.slice(0, 6).every((b) => b === 0xff), true);
+
+  // 2. Telemetria :8001 ON vs standby profondo + no-op spegnimento se già spenta + pairing :8002 cifrato su DB
+  let tvOn = false;
+  let wolCount = 0;
+  const sentKeys = [];
+  const savedDb = new Map();
+  const mockDb = {
+    encryptSecret: (v) => `enc:${v}`,
+    decryptSecret: (v) => (String(v).startsWith('enc:') ? String(v).slice(4) : v),
+    getSetting: async (k) => savedDb.get(k) || null,
+    saveSetting: async (k, v) => { savedDb.set(k, v); }
+  };
+  const busEvents = [];
+  const mockBus = { publish: (ev, data) => busEvents.push({ ev, data }) };
+
+  const mgr = new SamsungTvLocalManager({
+    ip: '192.0.2.144',
+    mac: 'AA:BB:CC:DD:EE:FF',
+    token: '',
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    db: mockDb,
+    eventBus: mockBus,
+    httpGetFn: async () => {
+      if (!tvOn) throw new Error('ECONNREFUSED');
+      return {
+        device: {
+          name: 'Samsung TV',
+          modelName: 'QE55Q60AAUXZT',
+          PowerState: 'on',
+          TokenAuthSupport: 'true'
+        }
+      };
+    },
+    wolFn: async (packet) => {
+      assert.equal(packet.length, 102);
+      wolCount += 1;
+      tvOn = true;
+    },
+    wsFactory: () => {
+      const ws = new EventEmitter();
+      ws.close = () => {};
+      ws.send = (raw, cb) => {
+        const parsed = JSON.parse(raw);
+        sentKeys.push(parsed.params?.DataOfCmd);
+        if (parsed.params?.DataOfCmd === 'KEY_POWER') tvOn = false;
+        if (cb) cb(null);
+      };
+      setImmediate(() => {
+        ws.emit('message', JSON.stringify({ event: 'ms.channel.connect', data: { token: 'perm-tok-99' } }));
+      });
+      return ws;
+    }
+  });
+
+  // Standby profondo: online=false, isOn=false, standbyMode=true, lastError=null
+  const stOff = await mgr.refreshState();
+  assert.equal(stOff.configured, true);
+  assert.equal(stOff.isOn, false);
+  assert.equal(stOff.standbyMode, true);
+  assert.equal(stOff.lastError, null);
+  assert.equal('ip' in stOff, false, 'getState non deve esporre IP');
+  assert.equal('mac' in stOff, false, 'getState non deve esporre MAC');
+
+  // Spegnimento a TV già spenta: NO-OP (non invia KEY_POWER!)
+  const offNoop = await mgr.setPower(false);
+  assert.equal(offNoop.alreadyOff, true);
+  assert.equal(sentKeys.length, 0);
+
+  // Accensione via WoL
+  const onRes = await mgr.setPower(true);
+  assert.equal(onRes.wolSent, true);
+  assert.equal(wolCount, 1);
+  assert.equal(onRes.state.isOn, true);
+
+  // Pairing permanente cifrato su DB + switch HDMI1 (Google TV Streamer)
+  const swRes = await mgr.switchToGoogleTv();
+  assert.equal(swRes.key, 'KEY_HDMI1');
+  assert.ok(sentKeys.includes('KEY_HDMI1'));
+  assert.equal(savedDb.get('samsung-tv-local-config').tokenEnc, 'enc:perm-tok-99');
+  assert.equal(mgr.getState().paired, true);
+
+  // Spegnimento software a TV accesa -> invia KEY_POWER
+  const offRes = await mgr.setPower(false);
+  assert.equal(offRes.powerOffSent, true);
+  assert.ok(sentKeys.includes('KEY_POWER'));
+  assert.equal(offRes.state.isOn, false);
+
+  // 3. Sicurezza repo pubblico & marker
+  const tvSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'samsung-tv-local.js'), 'utf8');
+  assert.equal(/192\.168\.\d+\.\d+/.test(tvSrc), false, 'Nessun IP privato reale in src/samsung-tv-local.js');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(serverSrc.split(/\r?\n/).length < 400, 'server.js deve restare sotto 400 righe');
+
+  // 4. SpatialEngine Pin #52 con fallback locale
+  const origGetState = tvSingleton.getState;
+  try {
+    tvSingleton.getState = () => ({ configured: true, online: true, isOn: true, standbyMode: false, paired: true, hasMac: true });
+    const mapState = spatialEngine.getEnrichedMapState({
+      energySummary: { plugs: [{ name: 'Presa televisione', isOn: true, powerW: 65 }] }
+    });
+    const p52 = mapState.pins.find((x) => Number(x.pin) === 52);
+    assert.ok(p52);
+    assert.equal(p52.localTvConfigured, true);
+    assert.equal(p52.isOn, true);
+  } finally {
+    tvSingleton.getState = origGetState;
+  }
+});
+
 test('PowerOutageWatchdog _collectProbeSnapshot active LAN probes & Meross Cloud exclusion (#236)', async () => {
   const db = require('../src/db');
   const { EmailSender } = require('../src/email-sender');

@@ -72,7 +72,7 @@ const services = {
   eventLogger: null,
   merossEnergy: null,
   securitySystem: null,
-  hueLocal: null, hueSyncBox: null, samsungSoundbar: null, smartthings: null, twinklyLocal: null,
+  hueLocal: null, hueSyncBox: null, samsungSoundbar: null, samsungTvLocal: null, smartthings: null, twinklyLocal: null,
   spatialEngine: null, evClimateHub: null, geminiVision: null, pantumPrinter: null,
   lgThinq: null, dysonPurifier: null, haierAc: null, volvoTripsSync: null, wallboxSync: null,
   webPushManager: null,
@@ -233,6 +233,7 @@ async function bootstrap() {
   services.haierAc = require('./src/haier-ac');
   services.hueSyncBox = require('./src/hue-sync-box');
   services.samsungSoundbar = require('./src/samsung-soundbar');
+  services.samsungTvLocal = require('./src/samsung-tv-local');
   services.smartthings = require('./src/smartthings');
   services.twinklyLocal = require('./src/twinkly-local');
   services.volvoTripsSync = require('./src/volvo-trips-sync');
@@ -280,13 +281,14 @@ async function bootstrap() {
   services.haierAc.init().catch((err) => console.warn('⚠️ [Haier AC] Init background:', err.message));
   services.hueSyncBox.init().catch((err) => console.warn('⚠️ [Hue Sync Box] Init background:', err.message));
   services.samsungSoundbar.init().catch((err) => console.warn('⚠️ [Samsung Soundbar] Init background:', err.message));
+  services.samsungTvLocal.init().catch((err) => console.warn('⚠️ [Samsung TV Local] Init background:', err.message));
   services.smartthings.init().catch((err) => console.warn('⚠️ [SmartThings] Init background:', err.message));
   services.twinklyLocal.init().catch((err) => console.warn('⚠️ [Twinkly] Init background:', err.message));
   services.serviceStatus.init({
     db, aiGateway: services.aiGateway, iliadboxClient: services.iliadboxClient, mcp: services.mcp,
     hueLocal: services.hueLocal, merossEnergy: services.merossEnergy, evClimateHub: services.evClimateHub,
     securitySystem: services.securitySystem, dysonPurifier: services.dysonPurifier, haierAc: services.haierAc,
-    lgThinq: services.lgThinq, pantumPrinter: services.pantumPrinter, smartthings: services.smartthings,
+    lgThinq: services.lgThinq, pantumPrinter: services.pantumPrinter, samsungTvLocal: services.samsungTvLocal, smartthings: services.smartthings,
     volvoTripsSync: services.volvoTripsSync, wallboxSync: services.wallboxSync,
     dolomitiBillsSync: services.dolomitiBillsSync, telegramBot: services.telegramBot,
     webPushManager: services.webPushManager, gmailHub: services.gmailHub,

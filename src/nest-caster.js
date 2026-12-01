@@ -640,10 +640,13 @@ class NestCaster {
       }
       let smartthings = null;
       try { smartthings = require('./smartthings'); } catch (_) { smartthings = null; }
+      let samsungTvLocal = null;
+      try { samsungTvLocal = require('./samsung-tv-local'); } catch (_) { samsungTvLocal = null; }
       const isCinemaOrTvActive =
         Boolean(spEngine?.lastTvState) ||
         Boolean(syncBox?.getState?.()?.syncActive) ||
-        Boolean(smartthings?.getTvState?.()?.isOn);
+        Boolean(smartthings?.getTvState?.()?.isOn) ||
+        Boolean(samsungTvLocal?.getState?.()?.isOn);
       if (isCinemaOrTvActive) {
         targetRoom = 'Salone';
         targetIp = this.securitySystem.resolveNestIp('Salone');

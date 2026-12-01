@@ -120,6 +120,14 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 - **Polling & Push SSE**: `HueSyncBoxManager` esegue polling ogni `30s` su `GET /api/v1` emettendo `hue_sync:state_changed` su `EventBus` (inoltrato su `/api/events`) a ogni cambio stato (`syncActive`, `mode`, `hdmiSource`, `brightness`, `intensity`, `online`).
 - **Endpoint API**: `GET /api/hue-sync/state` (`?refresh=1` per refresh live) e `POST /api/hue-sync/control` (`syncActive`, `mode` `video|music|game|powersave|passthrough`, `intensity` `subtle|moderate|high|intense`, `brightness` `0..200`, `hdmiSource` `input1..input4`) con validazione `400` / offline `503` e sanitizzazione token negli errori.
 
+### Samsung Smart TV Locale (`src/samsung-tv-local.js`, `#237`)
+- **Integrazione 100% Locale (Tizen `:8001/:8002` + Wake-on-LAN)**: nessuna dipendenza cloud e nessun token in scadenza, pensata per gestire la TV come display principale di **Google TV Streamer (`HDMI1`)**. Configurata via `SAMSUNG_TV_IP`, `SAMSUNG_TV_MAC` e `SAMSUNG_TV_TOKEN` in `.env` (token WebSocket one-time salvato cifrato AES-256 su TiDB `kv_store`: `samsung-tv-local-config`).
+- **Telemetria & Controlli Sicuri**:
+  - Polling `20s` su `http://<ip>:8001/api/v2/` (in standby profondo la porta `:8001` è chiusa → stato normalizzato `standbyMode: true`, `isOn: false`, `lastError: null`).
+  - `setPower(true)` invia magic packet **Wake-on-LAN** UDP porta `9`; `setPower(false)` invia `KEY_POWER` su `wss://<ip>:8002` **solo se la TV è accesa** (`isOn === true`).
+  - `switchToGoogleTv()` invia `KEY_HDMI1` (o WoL se spenta).
+- **Endpoint API & SSE**: `GET /api/samsung-tv/state` (`?refresh=1`), `POST /api/samsung-tv/control` (`power`, `key`, `switchToGoogleTv`, `pair`), evento SSE `samsung_tv:state_changed`.
+
 ### Samsung Soundbar HW-QS750F & Samsung TV (`src/samsung-soundbar.js`, `src/smartthings.js`, `#202`, `#225`)
 - **Architettura Ibrida Locale + SmartThings Cloud**:
   - **Locale (Tizen + Chromecast)**: configurata via `SAMSUNG_SOUNDBAR_IP` in `.env`; polling `30s` su Tizen HTTP `:8001/api/v2/`, Eureka `:8008/setup/eureka_info` e `castv2-client` `:8009` (`volumePct`, `muted`, `castingApp`, `soundbar:state_changed`).

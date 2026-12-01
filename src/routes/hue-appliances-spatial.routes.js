@@ -423,10 +423,45 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     }
   });
 
+  // 0k-ter. Samsung Smart TV Locale (Tizen :8001/:8002 + Wake-on-LAN)
+  app.get('/api/samsung-tv/state', async (req, res) => {
+    try {
+      const tv = services.samsungTvLocal || require('../samsung-tv-local');
+      if (String(req.query?.refresh || '') === '1') {
+        const state = await tv.refreshState();
+        return res.json({ success: true, ...state });
+      }
+      return res.json({ success: true, ...tv.getState() });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore lettura stato Samsung TV locale') });
+    }
+  });
+
+  app.post('/api/samsung-tv/control', async (req, res) => {
+    try {
+      const tv = services.samsungTvLocal || require('../samsung-tv-local');
+      const result = await tv.control(req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 503;
+      return res.status(code).json({ success: false, error: String(error?.message || 'Errore controllo Samsung TV locale') });
+    }
+  });
+
   app.post('/api/smartthings/tv/control', async (req, res) => {
     try {
       const st = services.smartthings || require('../smartthings');
-      const result = await st.controlTv(req.body || {});
+      const body = req.body || {};
+      const stPub = st.getPublicStatus?.() || {};
+      const tvLocal = services.samsungTvLocal || require('../samsung-tv-local');
+      if ((!stPub.authMode || stPub.authMode === 'none') && tvLocal?.getState?.()?.configured && (typeof body.power === 'boolean' || body.inputSource === 'HDMI1')) {
+        const result = await tvLocal.control({
+          ...(typeof body.power === 'boolean' ? { power: body.power } : {}),
+          ...(body.inputSource === 'HDMI1' ? { switchToGoogleTv: true } : {})
+        });
+        return res.json({ success: true, ...result });
+      }
+      const result = await st.controlTv(body);
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
