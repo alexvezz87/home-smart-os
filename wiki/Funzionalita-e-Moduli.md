@@ -114,11 +114,15 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
    - Blocco/sblocco interattivo Drag & Drop della mappa planimetrica con ricalcolo immediato dell'assegnazione spaziale alle stanze e grafo di prossimità.
    - Cassetto dinamico dispositivi non collocati e pulsante di ripristino coordinate di fabbrica.
    - Sincronizzazione bidirezionale su TiDB Cloud (`kv_store`).
-7. 🛡️ **Sistema, Database TiDB & Audit Log**:
-   - **Ricerca Globale Admin & Organizzazione a Categorie**: Barra di ricerca rapida `#admin-global-search` nell'header Amministrazione (jump diretto verso qualsiasi voce delle 7 schede) + filtro istantaneo (`#admin-sys-search`) e 6 pill di categoria (*Tutte*, *Database & Ambiente*, *Presenza & Profili*, *AI, Telegram & Mail*, *Dispositivi & Elettrodomestici*, *Log & Audit*) con raggruppamento a griglia per ambiti logici.
+7. 🛡️ **Sistema & Database TiDB**:
+   - **Ricerca Globale Admin & Organizzazione a Categorie**: Barra di ricerca rapida `#admin-global-search` nell'header Amministrazione (jump diretto verso qualsiasi voce delle 8 schede) + filtro istantaneo (`#admin-sys-search`) e 5 pill di categoria (*Tutte*, *Database & Ambiente*, *Presenza & Profili*, *AI, Telegram & Mail*, *Dispositivi & Elettrodomestici*) con raggruppamento a griglia per ambiti logici.
    - Connessione distribuita TiDB Cloud Serverless (`gateway01.eu-central-1.prod.aws.tidbcloud.com:4000`) con cifratura SSL/TLS.
    - Gestione credenziali Kiosk PIN tablet (validità 90 giorni) e whitelist Google OAuth2.
-   - Registro eventi operativo (`activity_logs`) con filtri per categoria e svuotamento audit trail.
+8. 🖥️ **Log & Diagnostica (`#221` — Componente Vue 3 Nativo `AdminLogsPanel.vue`)**:
+   - Sezione esclusiva nella sidebar Amministrazione con badge dinamico in tempo reale (`errorCount` da `snapshot.logSummary` su `/api/home`).
+   - **Live Tail SSE** (`GET /api/admin/logs/stream`): flusso istantaneo con badge di stato (`Live SSE`, `In Pausa`, `Storico`, `Disconnesso`), toggle **Live / Pausa** con contatore nuovi eventi accodati in pausa e **Auto-scroll** opzionale.
+   - **Estrazione Automatica & Filtro Modulo**: `extractModule()` in `src/logger.js` estrae il modulo dai prefissi `[Modulo]` (es. `Bosch`, `Volvo`, `Hue`, `Meross`, `PowerWatchdog`, `TiDB`, `AI Gateway`, `Telegram`), con filtro rapido sia da dropdown sia cliccando la pillola modulo su ogni riga.
+   - **Consultazione Multi-Sorgente & Esportazione**: switch tra `Live (RAM)`, `Database TiDB (Ultimi 2gg)` e `Archivio Giornaliero (.log)` (`/api/admin/logs/archives`), download archivi `.log`/`.txt`, esportazione lato client della vista filtrata (**`.log`** / **`.json`**), archiviazione manuale (`POST /api/admin/logs/archive-now`) e pulizia effettiva del buffer RAM (`POST /api/admin/logs/clear` senza toccare DB né file su disco).
 
 ### Struttura Modulare (`public/js/`)
 | File | Scopo & Funzionalità |

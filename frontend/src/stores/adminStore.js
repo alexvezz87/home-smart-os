@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 
-export const ADMIN_TABS = ['climate', 'lights', 'plugs', 'ev', 'security', 'floorplan', 'system'];
+export const ADMIN_TABS = ['climate', 'lights', 'plugs', 'ev', 'security', 'floorplan', 'system', 'logs'];
 
 export const ADMIN_SEARCH_INDEX = [
   { id: 'climate-bosch', title: 'Caldaia Bosch CT200 & Termovalvole', subtitle: 'Telemetria, fiamma, pressione e zone', tab: 'climate', tabLabel: 'Clima & Caldaia', icon: 'fa-fire', keywords: 'caldaia bosch ct200 termovalvole pressione fiamma acqua calda riscaldamento' },
@@ -22,7 +22,7 @@ export const ADMIN_SEARCH_INDEX = [
   { id: 'sys-pantum', title: 'Stampante Pantum P2500W (IPP LAN)', subtitle: 'Stato toner nero, IP LAN e discovery', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="pantum"]', icon: 'fa-print', keywords: 'stampante pantum toner ipp lan discovery p2500w' },
   { id: 'sys-thinq', title: 'LG ThinQ Connect', subtitle: 'Lavastoviglie D0211 e Asciugatrice Wendy', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="thinq"]', icon: 'fa-kitchen-set', keywords: 'lg thinq lavastoviglie asciugatrice wendy elettrodomestici pat' },
   { id: 'sys-dyson', title: 'Purificatore Dyson HP11 (MQTT)', subtitle: 'OTP MyDyson, configurazione Wi-Fi locale e MQTT :1883', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="dyson"]', icon: 'fa-fan', keywords: 'dyson hp11 purificatore mqtt otp mydyson ssid wifi' },
-  { id: 'sys-logs', title: 'Registro Eventi & Audit Log', subtitle: 'Log live RAM, TiDB 2gg e archivi giornalieri', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'logs', targetSelector: '[data-sys-card="logs"]', icon: 'fa-clock-rotate-left', keywords: 'log audit eventi registro archivio scarica svuota' }
+  { id: 'sys-logs', title: 'Log & Diagnostica', subtitle: 'Live tail SSE, filtro modulo, TiDB 2gg e archivi giornalieri', tab: 'logs', tabLabel: 'Log & Diagnostica', icon: 'fa-terminal', keywords: 'log audit eventi registro archivio scarica svuota live sse diagnostica' }
 ];
 
 export function filterAdminSearchIndex(query) {
@@ -127,12 +127,22 @@ export const useAdminStore = defineStore('admin', {
           color: 'cyan',
           badge: tidb ? 'TiDB OK' : 'Local',
           badgeType: tidb ? 'success' : 'rose'
+        },
+        {
+          id: 'logs',
+          name: 'Log & Diagnostica',
+          icon: 'fa-terminal',
+          color: 'purple',
+          badge: (state.homeSnapshot?.logSummary?.errorCount || 0) > 0
+            ? `${state.homeSnapshot.logSummary.errorCount} Err`
+            : 'Live',
+          badgeType: (state.homeSnapshot?.logSummary?.errorCount || 0) > 0 ? 'rose' : 'success'
         }
       ];
     },
 
     healthSummary(state) {
-      const list = this.services;
+      const list = this.services.filter((s) => s.id !== 'logs');
       const warningServices = list.filter((s) => (
         s.badgeType === 'warning'
         || s.badgeType === 'rose'
@@ -205,6 +215,11 @@ export const useAdminStore = defineStore('admin', {
         this.lastRenderedTab = null;
         return;
       }
+      if (this.activeTab === 'logs') {
+        this.paneHtml = '';
+        this.lastRenderedTab = 'logs';
+        return;
+      }
       const driveSig = `${Boolean(legacyManagerRef?.driveLoading)}:${Boolean(legacyManagerRef?.driveStatus)}:${legacyManagerRef?.driveStatus?.lastSyncAt || ''}:${Boolean(legacyManagerRef?.wallboxDriveStatus)}:${legacyManagerRef?.wallboxDriveStatus?.lastSyncAt || ''}`;
       const mustRender = force
         || !this.paneHtml
@@ -246,7 +261,6 @@ export const useAdminStore = defineStore('admin', {
         }
       } else if (tabId === 'system') {
         legacyManagerRef.applySystemFilters?.();
-        legacyManagerRef.loadHistory?.();
         legacyManagerRef.loadBackbonePanels?.();
       }
     },

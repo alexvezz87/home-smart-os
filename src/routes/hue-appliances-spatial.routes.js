@@ -551,6 +551,12 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         sunny: ws.sunny ?? null,
         updatedAt: ws.updatedAt ?? null
       };
+      snapshot.logSummary = services.logger
+        ? {
+            errorCount: services.logger.getStatus().errorCount,
+            memoryCount: services.logger.getStatus().memoryCount
+          }
+        : { errorCount: 0, memoryCount: 0 };
 
       res.json({ success: true, data: snapshot });
     } catch (error) {

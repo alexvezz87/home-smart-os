@@ -307,24 +307,28 @@ module.exports = function registerAdminSystemRoutes(app, services) {
     try {
       const level = String(req.query.level || 'all');
       const source = String(req.query.source || 'all');
+      const moduleFilter = String(req.query.module || 'all');
       const search = String(req.query.search || '');
       const limit = Number(req.query.limit || 100);
 
-      let items = logger.getRecentLogs({ level, source, search, limit });
+      let items = logger.getRecentLogs({ level, source, module: moduleFilter, search, limit });
 
       if (source === 'db' && typeof db.getLogs === 'function') {
         const dbRows = await db.getLogs(limit).catch(() => []);
+        const modLower = moduleFilter.trim().toLowerCase();
         items = dbRows.map((r) => ({
           id: `db-${r.id}`,
           timestamp: r.created_at,
           formattedTimestamp: logger.formatTimestamp(new Date(r.created_at)),
           level: r.action === 'system_error' ? 'error' : 'action',
           source: 'tidb',
+          module: logger.extractModule(r.message, r.action || 'tidb'),
           action: r.action,
           message: r.message
         })).filter((item) => {
           if (level !== 'all' && item.level !== level) return false;
-          if (search && !`${item.message} ${item.action}`.toLowerCase().includes(search.toLowerCase())) return false;
+          if (modLower !== 'all' && String(item.module || '').toLowerCase() !== modLower) return false;
+          if (search && !`${item.message} ${item.action} ${item.module}`.toLowerCase().includes(search.toLowerCase())) return false;
           return true;
         });
       }
@@ -332,8 +336,44 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       res.json({
         success: true,
         items,
+        modules: logger.getAvailableModules(),
         status: logger.getStatus(),
         archiveStatus: logArchiver.getStatus()
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/admin/logs/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, status: logger.getStatus(), modules: logger.getAvailableModules() })}\n\n`);
+
+    const unsubscribe = logger.subscribe((entry) => {
+      res.write(`event: log\ndata: ${JSON.stringify(entry)}\n\n`);
+    });
+
+    const heartbeat = setInterval(() => {
+      res.write(': ping\n\n');
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  });
+
+  app.post('/api/admin/logs/clear', (req, res) => {
+    try {
+      const result = logger.clearMemoryLogs();
+      res.json({
+        success: true,
+        clearedCount: result.clearedCount,
+        status: logger.getStatus()
       });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -360,12 +400,20 @@ module.exports = function registerAdminSystemRoutes(app, services) {
         res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
         return res.send(rawRes.content);
       }
+      const moduleFilter = String(req.query.module || 'all').trim();
       const result = logArchiver.readArchive(fileName, {
         search: String(req.query.search || ''),
         level: String(req.query.level || 'all'),
         limit: Number(req.query.limit || 300)
       });
-      return res.json({ success: true, ...result });
+      const enrichedItems = (result.items || []).map((item) => ({
+        ...item,
+        module: item.module || logger.extractModule(item.message, 'archive')
+      }));
+      const filteredItems = moduleFilter !== 'all'
+        ? enrichedItems.filter((item) => String(item.module || '').toLowerCase() === moduleFilter.toLowerCase())
+        : enrichedItems;
+      return res.json({ success: true, ...result, items: filteredItems });
     } catch (error) {
       return res.status(400).json({ success: false, error: error.message });
     }
