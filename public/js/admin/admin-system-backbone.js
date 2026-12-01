@@ -19,6 +19,7 @@ const ADMIN_SEARCH_INDEX = [
   { id: 'sys-thinq', title: 'LG ThinQ Connect', subtitle: 'Lavastoviglie D0211 e Asciugatrice Wendy', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="thinq"]', icon: 'fa-kitchen-set', keywords: 'lg thinq lavastoviglie asciugatrice wendy elettrodomestici pat' },
   { id: 'sys-dyson', title: 'Purificatore Dyson HP11 (MQTT)', subtitle: 'OTP MyDyson, configurazione Wi-Fi locale e MQTT :1883', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="dyson"]', icon: 'fa-fan', keywords: 'dyson hp11 purificatore mqtt otp mydyson ssid wifi' },
   { id: 'sys-smartthings', title: 'Samsung SmartThings (TV & Soundbar)', subtitle: 'OAuth2 auto-refresh, discovery capability, Cinema & Night Mode', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="smartthings"]', icon: 'fa-tv', keywords: 'smartthings samsung tv soundbar hw-qs750f oauth2 pat filmmaker night mode' },
+  { id: 'sys-twinkly-cinema', title: 'Albero di Natale in Modalità Cinema', subtitle: 'Includi o escludi l\'albero Twinkly dal Cinema', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="twinkly-cinema"]', icon: 'fa-tree', keywords: 'twinkly albero di natale modalita cinema includi escludi opzione' },
   { id: 'sys-logs', title: 'Registro Eventi & Audit Log', subtitle: 'Log live RAM, TiDB 2gg e archivi giornalieri', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'logs', targetSelector: '[data-sys-card="logs"]', icon: 'fa-clock-rotate-left', keywords: 'log audit eventi registro archivio scarica svuota' }
 ];
 
@@ -587,6 +588,38 @@ Object.assign(window.AdminManager.prototype, {
                         class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-all">
                   Salva Credenziali SmartThings
                 </button>
+              </div>
+            </div>
+
+            <!-- Albero di Natale Twinkly: coinvolgimento opzionale in Modalità Cinema (#240) -->
+            <div data-sys-card="twinkly-cinema" data-sys-cat="devices" data-sys-keywords="twinkly albero di natale modalita cinema includi escludi opzione"
+                 class="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all xl:col-span-2">
+              <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
+                <div class="flex items-center gap-2">
+                  <i class="fa-solid fa-tree ${data?.twinkly?.online ? 'text-emerald-400' : 'text-slate-400'}"></i>
+                  <h4 class="text-xs font-bold text-white uppercase tracking-wider">Albero di Natale (Pin #51) &amp; Modalità Cinema</h4>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${data?.twinkly?.cinemaIncluded === false ? 'bg-slate-700/50 text-slate-300 border border-slate-600' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
+                    ${data?.twinkly?.cinemaIncluded === false ? 'Escluso dal Cinema' : 'Incluso nel Cinema'}
+                  </span>
+                </div>
+                <span class="text-[10.5px] ${data?.twinkly?.configured ? 'text-slate-400' : 'text-amber-300'}">
+                  ${data?.twinkly?.configured ? (data?.twinkly?.online ? 'Online' : 'Offline / scollegato') : 'Non configurato (.env)'}
+                </span>
+              </div>
+              <label class="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
+                <span>
+                  Includi l'albero nella Modalità Cinema
+                  <span class="block text-[10.5px] text-slate-500">Se disattivato il sistema ignora completamente l'albero (nessuna azione all'avvio o alla fine del Cinema).</span>
+                </span>
+                <input type="checkbox" class="accent-emerald-400 w-4 h-4 shrink-0" ${data?.twinkly?.cinemaIncluded === false ? '' : 'checked'}
+                       onchange="(async()=>{ const el=this; const r=await fetch('/api/twinkly/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cinemaIncluded: el.checked})}).then(x=>x.json()).catch(()=>({success:false})); if(window.showToast) window.showToast(r.success?(el.checked?'Albero incluso nella Modalità Cinema':'Albero escluso dalla Modalità Cinema'):(r.error||'Errore salvataggio'), r.success?'success':'error'); if(!r.success) el.checked=!el.checked; if(r.success && typeof loadDashboard==='function') loadDashboard(); })()" />
+              </label>
+              <div class="flex items-center justify-between gap-3 text-xs text-slate-300">
+                <span>Comportamento quando incluso</span>
+                <select class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                        onchange="(async()=>{ const r=await fetch('/api/twinkly/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cinemaPolicy:this.value})}).then(x=>x.json()).catch(()=>({success:false})); if(window.showToast) window.showToast(r.success?'Comportamento Cinema aggiornato':(r.error||'Errore salvataggio'), r.success?'success':'error'); })()">
+                  ${[['dim_15','Dimming 15%'],['warm_15','Bianco Caldo 15%'],['off','Spegni'],['ignore','Ignora']].map(([v,l]) => `<option value="${v}" ${(data?.twinkly?.cinemaPolicy || 'dim_15') === v ? 'selected' : ''}>${l}</option>`).join('')}
+                </select>
               </div>
             </div>
           </div>

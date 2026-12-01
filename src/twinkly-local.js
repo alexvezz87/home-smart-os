@@ -64,6 +64,7 @@ class TwinklyLocalManager {
       configured: Boolean(ip),
       envEnabled,
       seasonalEnabled: true,
+      cinemaIncluded: true,
       cinemaPolicy: CINEMA_POLICIES.DIM_15,
       online: false,
       isOn: false,
@@ -137,6 +138,7 @@ class TwinklyLocalManager {
       prev.activeMovieId !== next.activeMovieId ||
       prev.colorHex !== next.colorHex ||
       prev.cinemaPolicy !== next.cinemaPolicy ||
+      prev.cinemaIncluded !== next.cinemaIncluded ||
       prev.seasonalEnabled !== next.seasonalEnabled
     );
   }
@@ -150,6 +152,10 @@ class TwinklyLocalManager {
       const savedSeasonal = await this.db?.getSetting?.('twinkly_seasonal_enabled', true);
       if (savedSeasonal !== null && savedSeasonal !== undefined) {
         this.state.seasonalEnabled = !(savedSeasonal === false || savedSeasonal === 'false' || savedSeasonal === 0 || savedSeasonal === '0');
+      }
+      const savedIncluded = await this.db?.getSetting?.('twinkly_cinema_included', true);
+      if (savedIncluded !== null && savedIncluded !== undefined) {
+        this.state.cinemaIncluded = !(savedIncluded === false || savedIncluded === 'false' || savedIncluded === 0 || savedIncluded === '0');
       }
     } catch (_) {}
 
@@ -517,10 +523,27 @@ class TwinklyLocalManager {
     return this.getState();
   }
 
+  async setCinemaIncluded(included) {
+    const val = !(included === false || included === 'false' || included === 0 || included === '0');
+    const prev = { ...this.state };
+    this.state.cinemaIncluded = val;
+    if (!val) this._cinemaSnapshot = null;
+    try {
+      await this.db?.saveSetting?.('twinkly_cinema_included', val);
+    } catch (_) {}
+    if (this._hasRelevantStateChanged(prev, this.state)) {
+      this._emitStateChanged();
+    }
+    return this.getState();
+  }
+
   async control(payload = {}) {
-    const { on, isOn, mode, brightness, color, movieId, cinemaPolicy, seasonalEnabled } = payload || {};
+    const { on, isOn, mode, brightness, color, movieId, cinemaPolicy, seasonalEnabled, cinemaIncluded } = payload || {};
     let hardwareTouched = false;
 
+    if (cinemaIncluded !== undefined) {
+      await this.setCinemaIncluded(cinemaIncluded);
+    }
     if (cinemaPolicy !== undefined) {
       await this.setCinemaPolicy(cinemaPolicy);
     }
@@ -581,6 +604,9 @@ class TwinklyLocalManager {
   }
 
   async onCinemaEnter() {
+    if (this.state.cinemaIncluded === false) {
+      return { applied: false, reason: 'excluded' };
+    }
     if (!this.isVisible() || !this.state.online || !this.state.isOn || this.state.cinemaPolicy === CINEMA_POLICIES.IGNORE) {
       return { applied: false, reason: 'skipped' };
     }
@@ -609,6 +635,10 @@ class TwinklyLocalManager {
   }
 
   async onCinemaExit() {
+    if (this.state.cinemaIncluded === false) {
+      this._cinemaSnapshot = null;
+      return { restored: false, reason: 'excluded' };
+    }
     if (!this._cinemaSnapshot) {
       return { restored: false };
     }
