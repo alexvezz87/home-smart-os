@@ -5,7 +5,7 @@ const logger = require('./logger');
 const CONFIG_DB_KEY = 'power-watchdog-config';
 const STATE_DB_KEY = 'power-watchdog-state';
 
-const PROBE_INTERVAL_MS = 60 * 1000;
+const PROBE_INTERVAL_MS = 30 * 1000;
 const DEFAULT_HYSTERESIS_CHECKS = 3;
 const DEFAULT_FRIDGE_ALERT_HOURS = 2;
 const HOUSE_BREAKER_LIMIT_W = 3000;
@@ -56,6 +56,7 @@ class PowerOutageWatchdog {
       lastOnlineAt: null,
       lastRestoredAt: null,
       lastOutageDurationMs: null,
+      lastProbe: null,
       history: []
     };
 
@@ -128,54 +129,86 @@ class PowerOutageWatchdog {
     });
   }
 
+  _parseHostPort(rawUrlOrHost, defaultPort = 80) {
+    const raw = String(rawUrlOrHost || '').trim();
+    if (!raw) return null;
+    try {
+      const hasScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(raw);
+      const u = new URL(hasScheme ? raw : `http://${raw}`);
+      if (!u.hostname) return null;
+      const fallbackPort = u.protocol === 'https:' ? 443 : (Number(defaultPort) || 80);
+      const port = u.port ? Number(u.port) : fallbackPort;
+      if (!Number.isFinite(port) || port <= 0) return null;
+      return { host: u.hostname, port };
+    } catch (_) {
+      return null;
+    }
+  }
+
   async _collectProbeSnapshot(nowMs = Date.now()) {
     if (typeof this.probeFn === 'function') {
       return this.probeFn(nowMs);
     }
 
-    // 1. Iliadbox
+    // 1. Iliadbox (probe TCP diretto su host:port senza fallback stale da 150s)
     const iliadState = this.iliadboxClient?.getPresenceState?.() || null;
-    const iliadboxConfigured = Boolean(this.iliadboxClient?.appToken || iliadState?.lastUpdated);
+    const iliadboxConfigured = Boolean(this.iliadboxClient?.appToken || iliadState?.configured || iliadState?.lastUpdated);
     let iliadboxReachable = false;
     if (iliadboxConfigured) {
-      const lastUpd = iliadState?.lastUpdated ? Date.parse(iliadState.lastUpdated) : 0;
-      iliadboxReachable = iliadState?.connectionStatus === 'online'
-        || iliadState?.connectionStatus === 'connected'
-        || (Number.isFinite(lastUpd) && (nowMs - lastUpd) < 150000);
-    }
-
-    // 2. Nodi 230V locali configurati (Hue, Tapo, Meross)
-    let configuredLocalNodes = 0;
-    let reachableLocalNodes = 0;
-
-    const hueIp = process.env.HUE_BRIDGE_IP || this.hueLocal?.bridgeIp || '';
-    if (hueIp) {
-      configuredLocalNodes++;
-      const hueOk = Boolean(this.hueLocal?.sseConnected || this.hueLocal?.connected)
-        || await this._tcpPingHost(hueIp, 80, 2000);
-      if (hueOk) reachableLocalNodes++;
-    }
-
-    const cams = this.securitySystem?.cameras instanceof Map
-      ? Array.from(this.securitySystem.cameras.values())
-      : (Array.isArray(this.securitySystem?.cameras) ? this.securitySystem.cameras : []);
-    for (const cam of cams) {
-      if (!cam || !cam.ip) continue;
-      configuredLocalNodes++;
-      const camOk = await this._tcpPingHost(cam.ip, 554, 2000);
-      if (camOk) reachableLocalNodes++;
-    }
-
-    const merossStatus = this.merossEnergy?.getStatus?.() || null;
-    if (merossStatus && Number(merossStatus.totalDevices || merossStatus.plugs?.length || 0) > 0) {
-      configuredLocalNodes++;
-      if (merossStatus.connected || merossStatus.isConnected) {
-        reachableLocalNodes++;
+      const parsedIliad = this._parseHostPort(this.iliadboxClient?.host, 80);
+      if (parsedIliad) {
+        iliadboxReachable = await this._tcpPingHost(parsedIliad.host, parsedIliad.port, 2000);
+      } else {
+        iliadboxReachable = iliadState?.connectionStatus === 'online'
+          || iliadState?.connectionStatus === 'connected';
       }
     }
 
-    // 3. Carichi elettrici e stato ricarica Volvo EX30
-    const housePowerW = Number(merossStatus?.totalPowerW || 0);
+    // 2. Nodi 230V locali configurati (solo probe TCP attivi: Hue Bridge, Telecamere LAN; escluso Meross Cloud MQTT)
+    let configuredLocalNodes = 0;
+    let reachableLocalNodes = 0;
+    const seenTargets = new Set();
+    const probeNodes = [];
+
+    const hueIp = String(process.env.HUE_BRIDGE_IP || this.hueLocal?.bridgeIp || '').trim();
+    if (hueIp) {
+      const hueKey = `hue:${hueIp}`;
+      if (!seenTargets.has(hueKey)) {
+        seenTargets.add(hueKey);
+        configuredLocalNodes++;
+        const hueOk = (await this._tcpPingHost(hueIp, 80, 2000))
+          || (await this._tcpPingHost(hueIp, 443, 2000));
+        if (hueOk) reachableLocalNodes++;
+        probeNodes.push({ name: 'Hue Bridge', reachable: Boolean(hueOk) });
+      }
+    }
+
+    const rawCams = this.securitySystem?.cameras;
+    let cams = [];
+    if (rawCams instanceof Map) {
+      cams = Array.from(rawCams.values());
+    } else if (Array.isArray(rawCams)) {
+      cams = rawCams;
+    } else if (rawCams && typeof rawCams === 'object') {
+      cams = Object.values(rawCams);
+    }
+
+    for (const cam of cams) {
+      if (!cam || !cam.ip) continue;
+      const camIp = String(cam.ip).trim();
+      const camPort = Number(cam.rtspPort || 554);
+      const targetKey = `${camIp}:${camPort}`;
+      if (seenTargets.has(targetKey)) continue;
+      seenTargets.add(targetKey);
+      configuredLocalNodes++;
+      const camOk = await this._tcpPingHost(camIp, camPort, 2000);
+      if (camOk) reachableLocalNodes++;
+      probeNodes.push({ name: cam.name || 'Camera', reachable: Boolean(camOk) });
+    }
+
+    // 3. Carichi elettrici e stato ricarica Volvo EX30 (Meross Cloud NON conta come nodo LAN)
+    const merossStatus = this.merossEnergy?.getStatus?.() || null;
+    const housePowerW = Number(merossStatus?.totalWatts ?? merossStatus?.totalPowerW ?? 0);
     const wallboxPowerW = Number(this.evClimateHub?.wallboxState?.powerW || 0);
     const volvoChargingStatus = String(this.evClimateHub?.volvoState?.chargingStatus || '').toUpperCase();
     const volvoCharging = volvoChargingStatus === 'CHARGING';
@@ -185,6 +218,7 @@ class PowerOutageWatchdog {
       iliadboxReachable,
       configuredLocalNodes,
       reachableLocalNodes,
+      probeNodes,
       housePowerW,
       wallboxPowerW,
       volvoCharging,
@@ -209,6 +243,15 @@ class PowerOutageWatchdog {
 
     const cfgLocal = Number(snap.configuredLocalNodes || 0);
     const reachLocal = Number(snap.reachableLocalNodes || 0);
+
+    this.state.lastProbe = {
+      at: nowMs,
+      iliadboxConfigured: Boolean(snap.iliadboxConfigured),
+      iliadboxReachable: Boolean(snap.iliadboxReachable),
+      configuredLocalNodes: cfgLocal,
+      reachableLocalNodes: reachLocal,
+      nodes: Array.isArray(snap.probeNodes) ? snap.probeNodes : []
+    };
 
     let isOutageSample = false;
     let candidateType = null;
@@ -262,34 +305,50 @@ class PowerOutageWatchdog {
           });
         }
 
+        let notifHandled = false;
         if (this.notifier && typeof this.notifier.send === 'function') {
-          await this.notifier.send({
-            level: 'critical',
-            category: 'system',
-            title,
-            message: msg,
-            dedupKey: 'power_watchdog:outage',
-            cooldownMs: 60000,
-            targetUrl: '/#admin',
-            sendEmail: Boolean(this.config.sendEmailOnOutage),
-            data: {
-              outageType: candidateType,
-              lastKnownPowerW: this.state.lastKnownPowerW,
-              lastKnownWallboxW: this.state.lastKnownWallboxW
+          try {
+            const notifRes = await this.notifier.send({
+              level: 'critical',
+              category: 'system',
+              title,
+              message: msg,
+              dedupKey: 'power_watchdog:outage',
+              cooldownMs: 60000,
+              targetUrl: '/#admin',
+              force: true,
+              sendEmail: Boolean(this.config.sendEmailOnOutage),
+              data: {
+                outageType: candidateType,
+                lastKnownPowerW: this.state.lastKnownPowerW,
+                lastKnownWallboxW: this.state.lastKnownWallboxW
+              }
+            });
+            if (notifRes && notifRes.skipped) {
+              logger.warn(`PowerOutageWatchdog: notifier.send skipped outage (${notifRes.reason})`, {}, 'power-watchdog');
+            } else {
+              notifHandled = true;
             }
-          }).catch(() => {});
-        } else if (this.config.sendEmailOnOutage && this.emailSender) {
-          await this.emailSender.sendAlertEmail({
-            level: 'critical',
-            category: 'system',
-            title,
-            message: msg,
-            details: {
-              tipo: candidateType,
-              caricoCasaW: Math.round(this.state.lastKnownPowerW),
-              wallboxW: Math.round(this.state.lastKnownWallboxW)
-            }
-          }).catch(() => {});
+          } catch (err) {
+            logger.warn(`PowerOutageWatchdog: notifier.send outage error: ${err.message}`, {}, 'power-watchdog');
+          }
+        }
+        if (!notifHandled && this.config.sendEmailOnOutage && this.emailSender) {
+          try {
+            await this.emailSender.sendAlertEmail({
+              level: 'critical',
+              category: 'system',
+              title,
+              message: msg,
+              details: {
+                tipo: candidateType,
+                caricoCasaW: Math.round(this.state.lastKnownPowerW),
+                wallboxW: Math.round(this.state.lastKnownWallboxW)
+              }
+            });
+          } catch (err) {
+            logger.warn(`PowerOutageWatchdog: sendAlertEmail outage error: ${err.message}`, {}, 'power-watchdog');
+          }
         }
 
         logger.warn(`PowerOutageWatchdog: ${candidateType}`, { lastKnownPowerW: this.state.lastKnownPowerW }, 'power-watchdog');
@@ -344,26 +403,42 @@ class PowerOutageWatchdog {
           });
         }
 
+        let notifHandled = false;
         if (this.notifier && typeof this.notifier.send === 'function') {
-          await this.notifier.send({
-            level: fridgeAlert ? 'critical' : 'warning',
-            category: 'system',
-            title,
-            message: msg,
-            dedupKey: 'power_watchdog:restored',
-            cooldownMs: 30000,
-            targetUrl: '/#admin',
-            sendEmail: Boolean(this.config.sendEmailOnRestore),
-            data: { durationMs, fridgeAlert }
-          }).catch(() => {});
-        } else if (this.config.sendEmailOnRestore && this.emailSender) {
-          await this.emailSender.sendAlertEmail({
-            level: fridgeAlert ? 'critical' : 'warning',
-            category: 'system',
-            title,
-            message: msg,
-            details: { durata: durStr, avvisoFrigo: fridgeAlert ? 'SI' : 'NO' }
-          }).catch(() => {});
+          try {
+            const notifRes = await this.notifier.send({
+              level: fridgeAlert ? 'critical' : 'warning',
+              category: 'system',
+              title,
+              message: msg,
+              dedupKey: 'power_watchdog:restored',
+              cooldownMs: 30000,
+              targetUrl: '/#admin',
+              force: true,
+              sendEmail: Boolean(this.config.sendEmailOnRestore),
+              data: { durationMs, fridgeAlert }
+            });
+            if (notifRes && notifRes.skipped) {
+              logger.warn(`PowerOutageWatchdog: notifier.send skipped restored (${notifRes.reason})`, {}, 'power-watchdog');
+            } else {
+              notifHandled = true;
+            }
+          } catch (err) {
+            logger.warn(`PowerOutageWatchdog: notifier.send restored error: ${err.message}`, {}, 'power-watchdog');
+          }
+        }
+        if (!notifHandled && this.config.sendEmailOnRestore && this.emailSender) {
+          try {
+            await this.emailSender.sendAlertEmail({
+              level: fridgeAlert ? 'critical' : 'warning',
+              category: 'system',
+              title,
+              message: msg,
+              details: { durata: durStr, avvisoFrigo: fridgeAlert ? 'SI' : 'NO' }
+            });
+          } catch (err) {
+            logger.warn(`PowerOutageWatchdog: sendAlertEmail restored error: ${err.message}`, {}, 'power-watchdog');
+          }
         }
       } else {
         this.state.consecutiveFailures = 0;
@@ -386,6 +461,7 @@ class PowerOutageWatchdog {
 
   getStatus() {
     return {
+      probeIntervalSeconds: Math.round(PROBE_INTERVAL_MS / 1000),
       config: { ...this.config },
       state: {
         ...this.state,

@@ -833,13 +833,13 @@ AdminManager.prototype.loadPowerWatchdogPanel = async function() {
           </span>
         </div>
         <div class="text-[11px] text-slate-400 font-mono">
-          Ultimo carico: ${Math.round(Number(st.lastKnownPowerW || 0))} W casa · ${Math.round(Number(st.lastKnownWallboxW || 0))} W wallbox
+          Ultimo carico: ${Math.round(Number(st.lastKnownPowerW || 0))} W casa · ${Math.round(Number(st.lastKnownWallboxW || 0))} W wallbox${st.lastProbe ? ` · Nodi 230V: ${Number(st.lastProbe.reachableLocalNodes || 0)}/${Number(st.lastProbe.configuredLocalNodes || 0)}${st.lastProbe.iliadboxConfigured ? ` · Iliadbox: ${st.lastProbe.iliadboxReachable ? 'OK' : 'OFF'}` : ''}` : ''}
         </div>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
         <label class="space-y-1">
-          <span class="text-[11px] text-slate-400">Isteresi (minuti / check)</span>
+          <span class="text-[11px] text-slate-400">Isteresi (check ogni ${Number(wd.probeIntervalSeconds || 30)}s)</span>
           <input id="pw-hysteresis" type="number" min="1" max="15" value="${Number(cfg.hysteresisChecks || 3)}" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
         </label>
         <label class="space-y-1">

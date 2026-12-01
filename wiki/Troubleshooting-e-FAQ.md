@@ -97,6 +97,9 @@
 12. **Split Haier SmartAir2 bloccati a ventola al minimo dopo avvio ibrido silenzioso (`#215`)**:
    - Il protocollo Haier `:56800` dà precedenza al bit hardware `Quiet (0x04)` (byte 31) rispetto a `fanSpeed` (byte 25): cambiare solo `fanSpeed` senza azzerare `quiet` lasciava la ventola al minimo. Risolto in `src/haier-ac.js` azzerando `quiet = false` ad ogni cambio esplicito di `fanSpeed`, serializzando i comandi per unità (`_cmdChain` con `commandGapMs: 150ms`) e inviando il pre-comando `0x4d02` (`ON`) prima di `0x4d5f` (`setState`) quando lo split parte da spento.
 
+13. **`PowerOutageWatchdog`: mancato rilevamento blackout o assenza email di allerta (`#236`)**:
+   - Se un'interruzione di corrente non viene rilevata, verificare che la VPN WireGuard tra VPS e Iliadbox sia attiva e che almeno i nodi 230V locali (Hue Bridge, telecamere LAN) siano configurati. Con il fix `#236` il watchdog esegue probe TCP attivi ogni `30s` ignorando lo stato Cloud MQTT Meross (`isConnected`), i flag SSE `half-open` Hue e il fallback stale Iliadbox, legge `totalWatts` e invia notifiche/email con `force: true` e fallback diretto su `EmailSender`. In **Amministrazione → Watchdog Blackout** è visibile il riepilogo `Nodi 230V: X/Y` e `Iliadbox: OK/OFF` dell'ultimo probe.
+
 
 
 

@@ -155,8 +155,9 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 ### Google Calendar API v3 — Account Alex (`#110`)
 - **OAuth2 & Endpoint**: riusa il client `google-drive-oauth` di `GmailHub` con scope `https://www.googleapis.com/auth/calendar.events` solo su `alex`. Endpoint protetti in `src/routes/mail-notifications.routes.js`: `GET /api/calendar/status`, `GET /api/calendar/events`, `POST /api/calendar/sync`, `POST /api/calendar/config` e `POST /api/calendar/from-mail`.
 
-### Canale Email SMTP & `PowerOutageWatchdog` (`#115`)
+### Canale Email SMTP & `PowerOutageWatchdog` (`#115`, fix `#236`)
 - **Configurazione `.env` & Endpoint**: `EmailSender` (`src/email-sender.js`) legge `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` e `ALERT_EMAIL_TO` (fallback `ALLOWED_GOOGLE_EMAILS`) senza mai esporre la password via API. Endpoint protetti: `GET /api/power-watchdog/status`, `POST /api/power-watchdog/config`, `POST /api/power-watchdog/test-email`.
+- **Probe TCP Attivi LAN (`30s`, `#236`)**: `_collectProbeSnapshot()` esegue esclusivamente probe TCP diretti ogni `30s` (3 check = ~90s con isteresi default) su Iliadbox (`host:port`, senza fallback temporale stale da 150s), Hue Bridge (`:80`/`:443`, mai bypassato da `sseConnected` half-open) e telecamere LAN (`Map`, `Array` o plain `Object`, porta `rtspPort || 554`, deduplica `ip:port`; esclusa `:56800` Haier). La connessione Cloud MQTT Meross (`isConnected`) è esclusa dal conteggio nodi 230V e il carico casa legge `totalWatts ?? totalPowerW`. Gli avvisi blackout/ripristino usano `force: true` su `Notifier` con fallback diretto su `emailSender.sendAlertEmail()`.
 
 ### Comfort Boost Vocale & Routine Google Home (`#138`)
 - **Endpoint Protetto `POST /api/assistant/comfort-boost`**: accetta `{ intent: 'cold'|'hot', room?, deltaC?, text?, humanConfirmed? }` e delega a `handleComfortBoost()` (`src/assistant.js`) con risoluzione stanza a cascata, rispetto dei guardrail `ai-gateway`, estensione override `45–60 min` su `ClimateOptimizer` ed evento `climate:manual_override` su `EventBus`.
