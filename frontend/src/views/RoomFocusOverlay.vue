@@ -54,9 +54,11 @@ function deviceVisual(p) {
     const isTv = p.category === 'tv';
     const isSyncBox = Boolean(p.syncBoxId);
     const isSoundbar = Boolean(p.soundbarId);
+    const isStTv = Boolean(p.smartthingsTvId);
     let badge = isTv ? 'TV' : 'Nest';
     if (isSyncBox) badge = p.isOn ? 'Sync' : 'OFF';
     else if (isSoundbar) badge = p.muted ? 'Muto' : (p.volumePct != null ? `Vol ${p.volumePct}%` : (p.isOn ? 'ON' : 'Standby'));
+    else if (isStTv) badge = p.isOn ? (p.inputSource || 'ON') : 'OFF';
     return {
       icon: isSoundbar ? 'fa-volume-high' : (isTv ? 'fa-tv' : 'fa-volume-high'),
       iconCls: isTv ? 'bg-purple-500/20 text-purple-300 border-purple-400/40' : 'bg-yellow-500/20 text-yellow-300 border-yellow-400/40',

@@ -359,6 +359,19 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const stRef = modules.smartthings;
+  const stObj = safeCall(() => stRef?.getPublicStatus?.(), null);
+  services.push({
+    id: 'smartthings',
+    category: 'cloud',
+    name: 'Samsung SmartThings (TV & Soundbar)',
+    status: stObj?.connected ? 'operational' : 'degraded',
+    detail: stObj?.connected
+      ? `${stObj.authMode === 'oauth2' ? 'OAuth2' : 'PAT'} attivo · TV: ${stObj.tv?.isOn ? 'ON' : 'OFF'}, Soundbar: ${stObj.soundbar?.isOn ? 'ON' : 'Standby'}`
+      : (stObj?.configured ? 'Configurato (in attesa connessione)' : 'Non configurato'),
+    actionArea: 'admin'
+  });
+
   // 4. Mobilità & Cloud Sync
   const volvo = evUnified?.volvo;
   let volvoStatus = 'degraded';

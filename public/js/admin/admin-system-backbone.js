@@ -18,6 +18,7 @@ const ADMIN_SEARCH_INDEX = [
   { id: 'sys-pantum', title: 'Stampante Pantum P2500W (IPP LAN)', subtitle: 'Stato toner nero, IP LAN e discovery', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="pantum"]', icon: 'fa-print', keywords: 'stampante pantum toner ipp lan discovery p2500w' },
   { id: 'sys-thinq', title: 'LG ThinQ Connect', subtitle: 'Lavastoviglie D0211 e Asciugatrice Wendy', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="thinq"]', icon: 'fa-kitchen-set', keywords: 'lg thinq lavastoviglie asciugatrice wendy elettrodomestici pat' },
   { id: 'sys-dyson', title: 'Purificatore Dyson HP11 (MQTT)', subtitle: 'OTP MyDyson, configurazione Wi-Fi locale e MQTT :1883', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="dyson"]', icon: 'fa-fan', keywords: 'dyson hp11 purificatore mqtt otp mydyson ssid wifi' },
+  { id: 'sys-smartthings', title: 'Samsung SmartThings (TV & Soundbar)', subtitle: 'OAuth2 auto-refresh, discovery capability, Cinema & Night Mode', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="smartthings"]', icon: 'fa-tv', keywords: 'smartthings samsung tv soundbar hw-qs750f oauth2 pat filmmaker night mode' },
   { id: 'sys-logs', title: 'Registro Eventi & Audit Log', subtitle: 'Log live RAM, TiDB 2gg e archivi giornalieri', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'logs', targetSelector: '[data-sys-card="logs"]', icon: 'fa-clock-rotate-left', keywords: 'log audit eventi registro archivio scarica svuota' }
 ];
 
@@ -546,6 +547,45 @@ Object.assign(window.AdminManager.prototype, {
                 <button onclick="(async()=>{ const ssidOrSerial=document.getElementById('dyson-ssid-input').value.trim(); const wifiPassword=document.getElementById('dyson-wifipwd-input').value.trim(); const ip=document.getElementById('dyson-ip-input').value.trim(); const r=await fetch('/api/dyson/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssidOrSerial,wifiPassword,ip})}); const d=await r.json(); if(window.showToast) window.showToast(d.success?'Dyson configurato in locale!':(d.error||'Errore configurazione'), d.success?'success':'error'); if(d.success && typeof loadDashboard==='function') loadDashboard(); })()"
                         class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-all">
                   Salva &amp; Connetti in Locale (MQTT :1883)
+                </button>
+              </div>
+            </div>
+
+            <!-- Samsung SmartThings (TV & Soundbar HW-QS750F) -->
+            <div data-sys-card="smartthings" data-sys-cat="devices" data-sys-keywords="smartthings samsung tv soundbar hw-qs750f oauth2 pat filmmaker night mode"
+                 class="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all xl:col-span-2">
+              <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
+                <div class="flex items-center gap-2">
+                  <i class="fa-solid fa-tv ${data?.smartthings?.connected ? 'text-emerald-400' : 'text-purple-400'}"></i>
+                  <h4 class="text-xs font-bold text-white uppercase tracking-wider">Samsung SmartThings (TV #52 &amp; Soundbar #50)</h4>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${data?.smartthings?.connected ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'}">
+                    ${data?.smartthings?.connected ? (data.smartthings.authMode === 'oauth2' ? 'OAuth2 Connesso' : 'PAT 24h Attivo') : (data?.smartthings?.configured ? 'In attesa OAuth2' : 'Non configurato')}
+                  </span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button onclick="(async()=>{ const r=await fetch('/api/smartthings/discover').then(x=>x.json()); if(window.showToast) window.showToast(r.success?'Discovery SmartThings completato!':(r.error||'Errore discovery'), r.success?'success':'error'); if(r.success && typeof loadDashboard==='function') loadDashboard(); })()"
+                          class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all">
+                    <i class="fa-solid fa-magnifying-glass text-[10px]"></i> Discovery
+                  </button>
+                  <button onclick="(async()=>{ const r=await fetch('/api/smartthings/oauth/url').then(x=>x.json()); if(r.success && r.url){ window.location.href=r.url; } else if(window.showToast){ window.showToast(r.error||'Configura Client ID/Secret prima','error'); } })()"
+                          class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white transition-all">
+                    <i class="fa-solid fa-link text-[10px]"></i> Collega OAuth2
+                  </button>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+                <input id="st-client-id" type="text" value="${data?.smartthings?.hasClientId ? '••••••••' : ''}" placeholder="SmartThings Client ID" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+                <input id="st-client-secret" type="password" placeholder="SmartThings Client Secret" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+                <input id="st-pat-input" type="password" placeholder="PAT temporaneo 24h (opzionale)" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+              </div>
+              <div class="flex items-center justify-between flex-wrap gap-2 text-[11px] text-slate-400">
+                <div>
+                  TV: <span class="text-white font-semibold">${data?.smartthings?.tv?.name || 'n/d'}</span> (${data?.smartthings?.tv?.capabilities?.length || 0} cap) ·
+                  Soundbar: <span class="text-white font-semibold">${data?.smartthings?.soundbar?.name || 'n/d'}</span> (${data?.smartthings?.soundbar?.capabilities?.length || 0} cap)
+                </div>
+                <button onclick="(async()=>{ const cid=document.getElementById('st-client-id').value.trim(); const csec=document.getElementById('st-client-secret').value.trim(); const pat=document.getElementById('st-pat-input').value.trim(); const body={}; if(cid && !cid.includes('•')) body.clientId=cid; if(csec) body.clientSecret=csec; if(pat) body.pat=pat; const r=await fetch('/api/smartthings/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(x=>x.json()); if(window.showToast) window.showToast(r.success?'Configurazione SmartThings salvata!':(r.error||'Errore'), r.success?'success':'error'); if(r.success && typeof loadDashboard==='function') loadDashboard(); })()"
+                        class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-all">
+                  Salva Credenziali SmartThings
                 </button>
               </div>
             </div>

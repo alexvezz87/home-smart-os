@@ -84,11 +84,13 @@ class AIOrchestrator {
       const tvPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('televisione'));
       const syncBox = this._dep('hueSyncBox', './hue-sync-box')?.getState?.() || {};
       const sb = this._dep('samsungSoundbar', './samsung-soundbar')?.getState?.() || {};
+      const stTv = this._dep('smartthings', './smartthings')?.getTvState?.() || {};
       lines.push(`Energia: tot=${Math.round(mStatus.totalPowerW || 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]`);
       lines.push(
         `Cinema: PresaTV=${tvPlug ? (tvPlug.isOn ? `ON(${Math.round(tvPlug.powerW || 0)}W)` : 'OFF') : 'n/d'}, ` +
+        `SamsungTV=${stTv.configured ? (stTv.isOn ? `ON(${stTv.pictureMode || 'std'}, ${stTv.inputSource || 'HDMI'})` : 'OFF') : 'n/d'}, ` +
         `SyncBox=${syncBox.syncActive ? `ON(${syncBox.mode || 'video'})` : 'OFF'}, ` +
-        `Soundbar=${sb.isOn ? `ON(vol ${sb.volumePct ?? '--'}%${sb.muted ? ' muto' : ''})` : 'OFF'}`
+        `Soundbar=${sb.isOn ? `ON(vol ${sb.volumePct ?? '--'}%${sb.muted ? ' muto' : ''}${sb.soundMode ? `, ${sb.soundMode}` : ''}${sb.nightMode ? ', Notte' : ''})` : 'OFF'}`
       );
     } catch (_) {}
 
@@ -177,13 +179,14 @@ class AIOrchestrator {
       `8. setHueColorOrBrightness: { targetName: string, roomName: string, lightName: string, brightness: number, colorName: string, kelvin: number, hex: string }\n` +
       `9. controlHaierAc: { unit: "salone"|"cameretta", power: boolean, mode: "heat"|"cool"|"dry"|"fan"|"auto", targetTemperature: number, fanSpeed: "auto"|"min"|"mid"|"max", quiet: boolean, swing: boolean|"vertical"|"off" }\n` +
       `10. controlCinemaAndSyncBox: { action: "cinema_on"|"cinema_off"|"sync_start"|"sync_stop"|"set_mode", mode: "video"|"music"|"game", intensity: "subtle"|"moderate"|"high"|"intense", hdmiSource: "input1"|"input2"|"input3"|"input4" }\n` +
-      `11. controlSoundbar: { volumePct: number, muted: boolean, stopCast: boolean }\n` +
+      `11. controlSoundbar: { power: boolean, volumePct: number, muted: boolean, stopCast: boolean, soundMode: "standard"|"surround"|"game"|"adaptive sound", inputSource: string, nightMode: boolean, voiceEnhancement: boolean, wooferLevel: number, profile: "cinema"|"night"|"standard" }\n` +
       `12. controlDyson: { power: boolean, autoMode: boolean, nightMode: boolean, speed: number, oscillation: boolean }\n` +
       `13. controlMerossPlug: { name: string, on: boolean }\n` +
       `14. triggerComfortBoost: { intent: "cold"|"hot", room: string, deltaC: number }\n` +
       `15. controlSpatialZone: { zoneId: "cinema_tv"|"angolo_lettura"|"isola_divano"|"lato_cinzia"|"lato_alex"|"studio_focus", chandelier: "giunone"|"eglo", chandelierMode: "off"|"eco1"|"eco2"|"full" }\n` +
       `16. speakOnNest: { room: string, text: string }\n` +
       `17. githubIssues: { action: "list"|"create"|"comment", title: string, body: string, category: "idea"|"feature"|"enhancement"|"bug"|"refactor"|"chore", issueNumber: number, comment: string }\n` +
+      `18. controlSamsungTv: { power: boolean, pictureMode: string, inputSource: string, volumePct: number, muted: boolean, coordinatedShutdown: boolean }\n` +
       hueSummary +
       historyBlock +
       (extraPrompt ? `Contesto aggiuntivo: ${extraPrompt}\n` : '') +
@@ -399,11 +402,33 @@ class AIOrchestrator {
     if (tool === 'controlSoundbar') {
       const soundbar = this._dep('samsungSoundbar', './samsung-soundbar');
       const patch = {};
+      if (typeof args.power === 'boolean') patch.power = args.power;
       if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
       if (typeof args.muted === 'boolean') patch.muted = args.muted;
       if (typeof args.stopCast === 'boolean') patch.stopCast = args.stopCast;
+      if (typeof args.soundMode === 'string') patch.soundMode = args.soundMode;
+      if (typeof args.inputSource === 'string') patch.inputSource = args.inputSource;
+      if (typeof args.nightMode === 'boolean') patch.nightMode = args.nightMode;
+      if (typeof args.voiceEnhancement === 'boolean') patch.voiceEnhancement = args.voiceEnhancement;
+      if (args.wooferLevel !== undefined) patch.wooferLevel = Number(args.wooferLevel);
+      if (typeof args.profile === 'string') patch.profile = args.profile;
       const res = await soundbar.control(patch);
       return { tool, patch, result: res };
+    }
+
+    if (tool === 'controlSamsungTv') {
+      if (args.coordinatedShutdown === true) {
+        const se = this._dep('spatialEngine', './spatial-engine');
+        return { tool, action: 'coordinated_shutdown', result: await se.shutdownEntertainmentArea('ai_orchestrator') };
+      }
+      const st = this._dep('smartthings', './smartthings');
+      const patch = {};
+      if (typeof args.power === 'boolean') patch.power = args.power;
+      if (typeof args.pictureMode === 'string') patch.pictureMode = args.pictureMode;
+      if (typeof args.inputSource === 'string') patch.inputSource = args.inputSource;
+      if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
+      if (typeof args.muted === 'boolean') patch.muted = args.muted;
+      return { tool, patch, result: await st.controlTv(patch) };
     }
 
     if (tool === 'controlDyson') {

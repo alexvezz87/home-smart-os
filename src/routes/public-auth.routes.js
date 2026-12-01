@@ -144,6 +144,23 @@ module.exports = function registerPublicAuthRoutes(app, services) {
     }
   });
 
+  // Callback OAuth2 Samsung SmartThings (#225)
+  app.get('/api/smartthings/oauth/callback', async (req, res) => {
+    const { code, state, error, error_description: errorDesc } = req.query || {};
+    if (error) {
+      return res.redirect(`/?area=admin&tab=system&smartthings_error=${encodeURIComponent(errorDesc || error)}`);
+    }
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const base = typeof services.getRequestBaseUrl === 'function' ? services.getRequestBaseUrl(req) : '';
+      const redirectUri = st.config?.redirectUri || (base ? `${base}/api/smartthings/oauth/callback` : undefined);
+      await st.exchangeOAuthCode(code, state, redirectUri);
+      return res.redirect('/?area=admin&tab=system&smartthings_connected=1');
+    } catch (err) {
+      return res.redirect(`/?area=admin&tab=system&smartthings_error=${encodeURIComponent(err.message || 'oauth_failed')}`);
+    }
+  });
+
   app.post('/api/ev-climate/bosch/oauth-callback', async (req, res) => {
     try {
       const hub = services.evClimateHub || require('../ev-climate-hub');
@@ -157,6 +174,23 @@ module.exports = function registerPublicAuthRoutes(app, services) {
       });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  // Callback OAuth2 Samsung SmartThings (#225)
+  app.get('/api/smartthings/oauth/callback', async (req, res) => {
+    const { code, state, error, error_description: errorDesc } = req.query || {};
+    if (error) {
+      return res.redirect(`/?area=admin&tab=system&smartthings_error=${encodeURIComponent(errorDesc || error)}`);
+    }
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const base = typeof services.getRequestBaseUrl === 'function' ? services.getRequestBaseUrl(req) : '';
+      const redirectUri = st.config?.redirectUri || (base ? `${base}/api/smartthings/oauth/callback` : undefined);
+      await st.exchangeOAuthCode(code, state, redirectUri);
+      return res.redirect('/?area=admin&tab=system&smartthings_connected=1');
+    } catch (err) {
+      return res.redirect(`/?area=admin&tab=system&smartthings_error=${encodeURIComponent(err.message || 'oauth_failed')}`);
     }
   });
 

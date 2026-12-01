@@ -120,10 +120,18 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 - **Polling & Push SSE**: `HueSyncBoxManager` esegue polling ogni `30s` su `GET /api/v1` emettendo `hue_sync:state_changed` su `EventBus` (inoltrato su `/api/events`) a ogni cambio stato (`syncActive`, `mode`, `hdmiSource`, `brightness`, `intensity`, `online`).
 - **Endpoint API**: `GET /api/hue-sync/state` (`?refresh=1` per refresh live) e `POST /api/hue-sync/control` (`syncActive`, `mode` `video|music|game|powersave|passthrough`, `intensity` `subtle|moderate|high|intense`, `brightness` `0..200`, `hdmiSource` `input1..input4`) con validazione `400` / offline `503` e sanitizzazione token negli errori.
 
-### Samsung Soundbar HW-QS750F (`src/samsung-soundbar.js`, `#202`)
-- **Integrazione 100% Locale (Tizen + Chromecast)**: nessuna dipendenza da token SmartThings cloud; configurata via `SAMSUNG_SOUNDBAR_IP` in `.env` (stato graceful `configured: false` se assente).
-- **Telemetria & Polling (`30s`)**: interroga in parallelo (`Promise.allSettled`, timeout `3000ms`) Tizen HTTP `http://<ip>:8001/api/v2/` (`modelName`, `powerState`, `isOn`), Eureka `http://<ip>:8008/setup/eureka_info` (`friendlyName`) e `castv2-client` porta `8009` (`volumePct`, `muted`, `castingApp`), emettendo `soundbar:state_changed` su `EventBus` (inoltrato su `/api/events` SSE).
-- **Endpoint API**: `GET /api/soundbar/state` (`?refresh=1` per refresh live) e `POST /api/soundbar/control` (`volumePct` `0..100`, `muted` boolean, `stopCast` boolean) con validazione `400` / offline `503`.
+### Samsung Soundbar HW-QS750F & Samsung TV (`src/samsung-soundbar.js`, `src/smartthings.js`, `#202`, `#225`)
+- **Architettura Ibrida Locale + SmartThings Cloud**:
+  - **Locale (Tizen + Chromecast)**: configurata via `SAMSUNG_SOUNDBAR_IP` in `.env`; polling `30s` su Tizen HTTP `:8001/api/v2/`, Eureka `:8008/setup/eureka_info` e `castv2-client` `:8009` (`volumePct`, `muted`, `castingApp`, `soundbar:state_changed`).
+  - **SmartThings API (`api.smartthings.com`, `#225`)**: autenticazione **OAuth2 Authorization Code** con **single-flight rolling refresh mutex** e token cifrati AES-256 su TiDB (`kv_store`: `smartthings-config`), più fallback **PAT (`SMARTTHINGS_TOKEN`, scadenza 24h)**. Configurata via `SMARTTHINGS_CLIENT_ID`, `SMARTTHINGS_CLIENT_SECRET`, `SMARTTHINGS_REDIRECT_URI`, `SMARTTHINGS_TOKEN`, `SMARTTHINGS_TV_DEVICE_ID`, `SMARTTHINGS_SOUNDBAR_DEVICE_ID` (zero segreti nel repo).
+- **Auto-Discovery Capability & Profili Cinema/Notte**:
+  - `discoverDevices()` (`GET /v1/devices`) mappa dinamicamente le capability reali esposte da **Samsung TV (`Pin #52`)** (`switch`, `custom.picturemode` / `samsungvd.pictureMode`, `samsungvd.mediaInputSource`, `audioVolume`, `audioMute`) e **Samsung Soundbar (`Pin #50`)** (`switch`, `audioVolume`, `audioMute`, `custom.soundmode` / `samsungce.soundMode`, `samsungvd.audioInputSource`, `execute` OCF per Night Mode, Voice Enhancement e Woofer Level).
+  - **Sinergia Cinema & Fascia Serale (`>= 22:30`)**: `onCinemaEnter()` applica Sound Mode immersivo (`Surround`) e `Filmmaker Mode` (con fallback `Movie`) sulla TV; dopo le `22:30` (`Europe/Rome`) attiva automaticamente **Night Mode + Voice Enhancement**; `onCinemaExit()` ripristina lo stato precedente.
+  - **Spegnimento Coordinato**: `coordinatedEntertainmentShutdown()` spegne via software TV + Soundbar + Hue Sync Box su *Buonanotte*, *Fuori Casa* (`away`) o UI.
+- **Endpoint API**:
+  - `GET /api/soundbar/state`, `POST /api/soundbar/control` (locale + DSP SmartThings).
+  - `GET /api/smartthings/status`, `GET /api/smartthings/discover`, `GET /api/smartthings/oauth/url`, `GET /api/smartthings/oauth/callback`, `POST /api/smartthings/config`, `POST /api/smartthings/tv/control`, `POST /api/smartthings/shutdown`.
+  - Eventi SSE su `/api/events/stream`: `soundbar:state_changed`, `smartthings:tv_state_changed`, `smartthings:soundbar_state_changed`.
 
 ### Twinkly Local REST API (`/xled/v1/*`, `src/twinkly-local.js`, `#233`)
 - **Integrazione 100% Locale HTTP (`porta 80`)**: nessuna dipendenza cloud; configurata tramite `TWINKLY_TREE_IP` e `TWINKLY_ENABLED` in `.env` (stato graceful `configured: false` se assenti; nessun IP, MAC, UUID o token esposto nel codice o negli errori).

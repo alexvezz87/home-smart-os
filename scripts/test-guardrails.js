@@ -8610,3 +8610,362 @@ test('#233 Albero di Natale Twinkly RGBW: auth challenge-response, 401 retry, of
     }
   }
 });
+
+test('#225 SmartThings OAuth2, Discovery, Soundbar DSP, Samsung TV Pin #52 & Spegnimento Coordinato', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { SmartThingsManager } = require('../src/smartthings');
+  const { SamsungSoundbarManager } = require('../src/samsung-soundbar');
+  const { AIOrchestrator } = require('../src/ai-orchestrator');
+  const spatialEngine = require('../src/spatial-engine');
+
+  // 1. OAuth2 Authorization Code + Single-Flight Rolling Refresh Mutex + PAT fallback
+  let fakeNow = Date.UTC(2026, 11, 1, 20, 0, 0);
+  let refreshCalls = 0;
+  const savedDb = new Map();
+  const mockDb = {
+    encryptSecret: (v) => `enc:${v}`,
+    decryptSecret: (v) => (String(v).startsWith('enc:') ? String(v).slice(4) : v),
+    getSetting: async (k) => savedDb.get(k) || null,
+    saveSetting: async (k, v) => { savedDb.set(k, v); }
+  };
+  const busEvents = [];
+  const mockBus = { publish: (ev, data) => busEvents.push({ ev, data }) };
+
+  let tvPower = 'on';
+  let tvPicture = 'Standard';
+  let tvPictureWritable = true;
+  let tvInput = 'HDMI1';
+  let sbPower = 'on';
+  let sbVol = 22;
+  let sbMuted = false;
+  let sbSoundMode = 'standard';
+  let sbInput = 'digital';
+  let sbNight = 0;
+  let sbVoice = 0;
+
+  const mgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    nowFn: () => fakeNow,
+    db: mockDb,
+    eventBus: mockBus,
+    envOverrides: {
+      SMARTTHINGS_CLIENT_ID: 'cid-test',
+      SMARTTHINGS_CLIENT_SECRET: 'csec-test',
+      SMARTTHINGS_REDIRECT_URI: 'https://example.local/api/smartthings/oauth/callback'
+    },
+    requestFn: async (method, url, { headers, body }) => {
+      if (url.endsWith('/oauth/token')) {
+        if (String(body).includes('grant_type=authorization_code')) {
+          return { access_token: 'acc-1', refresh_token: 'ref-1', expires_in: 3600 };
+        }
+        if (String(body).includes('grant_type=refresh_token')) {
+          refreshCalls += 1;
+          assert.ok(String(body).includes(`refresh_token=ref-${refreshCalls}`));
+          return { access_token: `acc-${refreshCalls + 1}`, refresh_token: `ref-${refreshCalls + 1}`, expires_in: 3600 };
+        }
+      }
+      assert.ok(String(headers.Authorization || '').startsWith('Bearer acc-'));
+      if (url.endsWith('/v1/devices')) {
+        return {
+          items: [
+            {
+              deviceId: 'dev-tv-52',
+              name: 'Samsung QLED TV',
+              label: 'TV Salone',
+              ocf: { modelNumber: 'QE55Q80' },
+              components: [{
+                categories: [{ name: 'Television' }],
+                capabilities: [
+                  { id: 'switch' },
+                  { id: 'custom.picturemode' },
+                  { id: 'samsungvd.mediaInputSource' },
+                  { id: 'audioVolume' },
+                  { id: 'audioMute' }
+                ]
+              }]
+            },
+            {
+              deviceId: 'dev-sb-50',
+              name: 'HW-QS750F',
+              label: 'Q-Series Soundbar',
+              ocf: { modelNumber: 'HW-QS750F' },
+              components: [{
+                categories: [{ name: 'Soundbar' }],
+                capabilities: [
+                  { id: 'switch' },
+                  { id: 'audioVolume' },
+                  { id: 'audioMute' },
+                  { id: 'custom.soundmode' },
+                  { id: 'samsungvd.audioInputSource' },
+                  { id: 'execute' }
+                ]
+              }]
+            }
+          ]
+        };
+      }
+      if (url.endsWith('/v1/devices/dev-tv-52/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: tvPower } },
+              'custom.picturemode': {
+                pictureMode: { value: tvPicture },
+                supportedPictureModes: { value: ['Dynamic', 'Standard', 'Movie', 'Natural'] }
+              },
+              'samsungvd.mediaInputSource': {
+                inputSource: { value: tvInput },
+                supportedInputSources: { value: ['HDMI1', 'HDMI2', 'digitalTv'] }
+              },
+              audioVolume: { volume: { value: 15 } },
+              audioMute: { mute: { value: 'unmuted' } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/dev-sb-50/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: sbPower } },
+              audioVolume: { volume: { value: sbVol } },
+              audioMute: { mute: { value: sbMuted ? 'muted' : 'unmuted' } },
+              'custom.soundmode': {
+                soundMode: { value: sbSoundMode },
+                supportedSoundModes: { value: ['standard', 'surround', 'game', 'adaptive sound'] }
+              },
+              'samsungvd.audioInputSource': {
+                inputSource: { value: sbInput },
+                supportedInputSources: { value: ['digital', 'hdmi1', 'bluetooth', 'wifi'] }
+              },
+              execute: {
+                data: {
+                  value: {
+                    payload: {
+                      'x.com.samsung.networkaudio.nightmode': sbNight,
+                      'x.com.samsung.networkaudio.voiceamplifier': sbVoice
+                    }
+                  }
+                }
+              }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/dev-tv-52/commands')) {
+        for (const cmd of body.commands || []) {
+          if (cmd.capability === 'switch') tvPower = cmd.command;
+          if (cmd.capability === 'custom.picturemode') {
+            if (!tvPictureWritable) {
+              const e = new Error('Forbidden');
+              e.statusCode = 403;
+              throw e;
+            }
+            tvPicture = cmd.arguments[0];
+          }
+          if (cmd.capability === 'samsungvd.mediaInputSource') tvInput = cmd.arguments[0];
+        }
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      if (url.endsWith('/v1/devices/dev-sb-50/commands')) {
+        for (const cmd of body.commands || []) {
+          if (cmd.capability === 'switch') sbPower = cmd.command;
+          if (cmd.capability === 'audioVolume') sbVol = cmd.arguments[0];
+          if (cmd.capability === 'audioMute') sbMuted = cmd.command === 'mute';
+          if (cmd.capability === 'custom.soundmode') sbSoundMode = cmd.arguments[0];
+          if (cmd.capability === 'samsungvd.audioInputSource') sbInput = cmd.arguments[0];
+          if (cmd.capability === 'execute') {
+            const p = cmd.arguments?.[1] || {};
+            if (p['x.com.samsung.networkaudio.nightmode'] !== undefined) sbNight = p['x.com.samsung.networkaudio.nightmode'];
+            if (p['x.com.samsung.networkaudio.voiceamplifier'] !== undefined) sbVoice = p['x.com.samsung.networkaudio.voiceamplifier'];
+          }
+        }
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }
+  });
+
+  const authUrl = mgr.getOAuthUrl('https://example.local');
+  assert.ok(authUrl.includes('api.smartthings.com/oauth/authorize'));
+  const stParam = new URL(authUrl).searchParams.get('state');
+  const exRes = await mgr.exchangeOAuthCode('code-abc', stParam);
+  assert.equal(exRes.authMode, 'oauth2');
+  assert.equal(exRes.tvDeviceId, 'dev-tv-52');
+  assert.equal(exRes.soundbarDeviceId, 'dev-sb-50');
+  assert.ok(savedDb.get('smartthings-config').refreshTokenEnc.startsWith('enc:ref-1'));
+
+  // Single-flight refresh mutex: due chiamate concorrenti a token scaduto -> 1 solo refresh
+  fakeNow += 3550 * 1000;
+  await Promise.all([mgr.refreshState(), mgr.refreshState()]);
+  assert.equal(refreshCalls, 1, 'Chiamate concorrenti devono condividere un solo refresh rolling');
+  assert.equal(savedDb.get('smartthings-config').refreshTokenEnc, 'enc:ref-2');
+
+  // PAT fallback con warning
+  const patMgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    envOverrides: { SMARTTHINGS_TOKEN: 'pat-temp-24h' }
+  });
+  const patPub = patMgr.getPublicStatus();
+  assert.equal(patPub.authMode, 'pat');
+  assert.equal(patPub.patWarning, true);
+  assert.equal('pat' in patPub, false, 'getPublicStatus non deve esporre il PAT');
+
+  // 2. Profili Cinema giorno vs dopo 22:30 + fallback Filmmaker -> Movie + onCinemaExit
+  await mgr.onCinemaEnter({ now: Date.UTC(2026, 11, 1, 19, 0, 0) }); // 20:00 Europe/Rome
+  assert.equal(sbSoundMode, 'surround');
+  assert.equal(sbNight, 0);
+  assert.equal(tvPicture, 'Movie');
+  await mgr.onCinemaExit({ now: Date.UTC(2026, 11, 1, 20, 0, 0) });
+  assert.equal(sbSoundMode, 'standard');
+  assert.equal(tvPicture, 'Standard');
+
+  // Sera dopo 22:30 (22:35 Europe/Rome = 21:35 UTC in inverno): auto Night Mode + Voice Enhancement
+  await mgr.refreshState();
+  const nightTick = await mgr.checkEveningNightModeTick(Date.UTC(2026, 11, 1, 21, 35, 0));
+  assert.equal(nightTick.triggered, true);
+  assert.equal(sbNight, 1);
+  assert.equal(sbVoice, 1);
+
+  // Gestione Picture Mode non scrivibile (403) senza crash
+  tvPictureWritable = false;
+  const nonWr = await mgr.controlTv({ pictureMode: 'Movie' });
+  assert.equal(nonWr.success, true);
+  assert.equal(nonWr.state.pictureModeWritable, false);
+  assert.ok(Array.isArray(nonWr.warnings) && nonWr.warnings.length > 0);
+  tvPictureWritable = true;
+
+  // 3. Integrazione ibrida su SamsungSoundbarManager (Pin #50)
+  const hybridSb = new SamsungSoundbarManager({ ip: '', smartthings: mgr });
+  const hState = hybridSb.getState();
+  assert.equal(hState.smartthingsConfigured, true);
+  assert.equal(hState.soundMode, 'standard');
+  await hybridSb.control({ soundMode: 'adaptive sound', nightMode: true, voiceEnhancement: true });
+  assert.equal(sbSoundMode, 'adaptive sound');
+  assert.equal(sbNight, 1);
+
+  // 4. Pin #52 (Samsung TV) in spatialEngine + stato deterministico + spegnimento coordinato
+  const pin52Def = spatialEngine.pins.find((p) => Number(p.pin) === 52);
+  assert.ok(pin52Def, 'Pin #52 Samsung TV deve esistere');
+  assert.equal(pin52Def.smartthingsTvId, 'salone');
+  assert.equal(pin52Def.microZone, 'cinema_tv');
+
+  const stSingleton = require('../src/smartthings');
+  const origGetTvState = stSingleton.getTvState;
+  const origGetPub = stSingleton.getPublicStatus;
+  try {
+    stSingleton.getTvState = () => ({ configured: true, online: true, isOn: true, pictureMode: 'Movie', inputSource: 'HDMI1' });
+    stSingleton.getPublicStatus = () => ({ authMode: 'oauth2' });
+
+    const snapOn = spatialEngine.getEnrichedMapState({
+      energySummary: { plugs: [{ name: 'Presa televisione', isOn: true, powerW: 60 }] }
+    });
+    const p52On = snapOn.pins.find((p) => Number(p.pin) === 52);
+    assert.ok(p52On);
+    assert.equal(p52On.isOn, true);
+    assert.equal(p52On.pictureMode, 'Movie');
+    assert.equal(p52On.inputSource, 'HDMI1');
+
+    const snapPlugOff = spatialEngine.getEnrichedMapState({
+      energySummary: { plugs: [{ name: 'Presa televisione', isOn: false, powerW: 0 }] }
+    });
+    const p52PlugOff = snapPlugOff.pins.find((p) => Number(p.pin) === 52);
+    assert.equal(p52PlugOff.isOn, false);
+    assert.equal(p52PlugOff.poweredOffByPlug, true);
+  } finally {
+    stSingleton.getTvState = origGetTvState;
+    stSingleton.getPublicStatus = origGetPub;
+  }
+
+  // Spegnimento coordinato TV + Soundbar + Sync Box
+  let syncStopped = false;
+  const shutRes = await mgr.coordinatedEntertainmentShutdown({
+    reason: 'buonanotte',
+    hueSyncBox: { getState: () => ({ syncActive: true }), stopSync: async () => { syncStopped = true; } },
+    samsungSoundbar: { getState: () => ({ castingApp: null }), stopCast: async () => {} }
+  });
+  assert.equal(shutRes.success, true);
+  assert.equal(syncStopped, true);
+  assert.equal(tvPower, 'off');
+  assert.equal(sbPower, 'off');
+
+  // 5. AIOrchestrator tool controlSamsungTv & controlSoundbar esteso
+  const orch = new AIOrchestrator({ smartthings: mgr, samsungSoundbar: hybridSb, spatialEngine });
+  const tvAiRes = await orch.executeAction({ tool: 'controlSamsungTv', args: { power: true, inputSource: 'HDMI2' } });
+  assert.equal(tvAiRes.result.state.inputSource, 'HDMI2');
+  const sbAiRes = await orch.executeAction({ tool: 'controlSoundbar', args: { soundMode: 'surround', nightMode: false } });
+  assert.equal(sbAiRes.result.state.soundMode, 'surround');
+
+  // 6. Sicurezza repository pubblico & marker file
+  const stSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'smartthings.js'), 'utf8');
+  assert.equal(/192\.168\.\d+\.\d+/.test(stSrc), false, 'Nessun IP privato reale in src/smartthings.js');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(serverSrc.split(/\r?\n/).length < 400, 'server.js deve restare sotto 400 righe');
+
+  // 7. Allineamento capability reali HW-QS750F (samsungvd.audioSoundMode, BT -> TV ARC / D.IN) & TV italiano (Film)
+  const realMgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    envOverrides: { SMARTTHINGS_TOKEN: 'pat-real-check' },
+    requestFn: async (_method, url, { body }) => {
+      if (url.endsWith('/v1/devices')) {
+        return {
+          items: [
+            {
+              deviceId: 'real-tv',
+              name: 'Samsung TV',
+              ocf: { modelNumber: 'QE55Q60AAUXZT' },
+              components: [{ categories: [{ name: 'Television' }], capabilities: [{ id: 'switch' }, { id: 'custom.picturemode' }] }]
+            },
+            {
+              deviceId: 'real-sb',
+              name: 'Q-Series Soundbar',
+              ocf: { modelNumber: 'HW-QS750F' },
+              components: [{ categories: [{ name: 'NetworkAudio' }], capabilities: [{ id: 'switch' }, { id: 'samsungvd.audioSoundMode' }, { id: 'samsungvd.audioInputSource' }, { id: 'execute' }] }]
+            }
+          ]
+        };
+      }
+      if (url.endsWith('/v1/devices/real-tv/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: 'on' } },
+              'custom.picturemode': { pictureMode: { value: 'Standard' }, supportedPictureModes: { value: ['Dinamica', 'Film', 'Naturale', 'Standard'] } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/real-sb/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: 'on' } },
+              'samsungvd.audioSoundMode': { soundMode: { value: 'Standard' } },
+              'samsungvd.audioInputSource': { inputSource: { value: 'BT' }, supportedInputSources: { value: ['D.IN', 'HDMI1', 'BT', 'TV ARC', 'WIFI'] } },
+              'samsungvd.soundFrom': { detailName: { value: 'TV' } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/real-sb/commands')) {
+        const smCmd = (body.commands || []).find((c) => c.capability === 'samsungvd.audioSoundMode');
+        if (smCmd) assert.equal(smCmd.command, 'setSoundMode');
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      if (url.endsWith('/v1/devices/real-tv/commands')) {
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      return {};
+    }
+  });
+  await realMgr.discoverDevices();
+  await realMgr.refreshState();
+  assert.equal(realMgr.getSoundbarState().soundFrom, 'TV');
+  const cinReal = await realMgr.onCinemaEnter({ now: Date.UTC(2026, 11, 1, 19, 0, 0) });
+  assert.equal(cinReal.soundbar.state.inputSource, 'TV ARC');
+  assert.equal(cinReal.tv.state.pictureMode, 'Film');
+});

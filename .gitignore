@@ -28,6 +28,7 @@ security-config.json
 pantum-config.json
 lg-thinq-config.json
 dyson-config.json
+smartthings-config.json
 volvo-drive-config.json
 volvo-trips-cache.json
 wallbox-drive-config.json
