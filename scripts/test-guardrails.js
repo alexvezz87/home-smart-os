@@ -8969,3 +8969,136 @@ test('#225 SmartThings OAuth2, Discovery, Soundbar DSP, Samsung TV Pin #52 & Spe
   assert.equal(cinReal.soundbar.state.inputSource, 'TV ARC');
   assert.equal(cinReal.tv.state.pictureMode, 'Film');
 });
+
+test('PowerOutageWatchdog _collectProbeSnapshot active LAN probes & Meross Cloud exclusion (#236)', async () => {
+  const db = require('../src/db');
+  const { EmailSender } = require('../src/email-sender');
+  const { PowerOutageWatchdog } = require('../src/power-watchdog');
+  const { Notifier } = require('../src/notifier');
+
+  const prevEnv = {
+    SMTP_HOST: process.env.SMTP_HOST,
+    SMTP_PORT: process.env.SMTP_PORT,
+    SMTP_USER: process.env.SMTP_USER,
+    SMTP_PASS: process.env.SMTP_PASS,
+    SMTP_FROM: process.env.SMTP_FROM,
+    ALERT_EMAIL_TO: process.env.ALERT_EMAIL_TO,
+    HUE_BRIDGE_IP: process.env.HUE_BRIDGE_IP
+  };
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const memDb = new Map();
+  db.get = async (k) => memDb.get(k) || null;
+  db.set = async (k, v) => { memDb.set(k, JSON.parse(JSON.stringify(v))); };
+
+  try {
+    process.env.SMTP_HOST = 'mail.example.com';
+    process.env.SMTP_PORT = '465';
+    process.env.SMTP_USER = 'home@example.com';
+    process.env.SMTP_PASS = 'test-smtp-pass';
+    process.env.SMTP_FROM = 'Home Smart OS <home@example.com>';
+    process.env.ALERT_EMAIL_TO = 'alert@example.com';
+    delete process.env.HUE_BRIDGE_IP;
+
+    const sentMails = [];
+    const mockTransporter = {
+      sendMail: async (mail) => {
+        sentMails.push(mail);
+        return { messageId: `<msg-${sentMails.length}@example.com>` };
+      }
+    };
+    const emailSender = new EmailSender({ transporter: mockTransporter });
+    await emailSender.init();
+
+    const notif = new Notifier();
+    await notif.init({ emailSender });
+    // Simula categoria system silenziata dall'utente: il watchdog deve comunque inviare con force: true
+    notif.muteCategory('system', 60 * 60 * 1000);
+
+    let pingMap = {};
+    const makeDeps = () => ({
+      merossEnergy: {
+        getStatus: () => ({ isConnected: true, totalWatts: 1850, plugs: [{ id: 'p1' }] })
+      },
+      hueLocal: {
+        bridgeIp: '192.0.2.10',
+        sseConnected: true
+      },
+      securitySystem: {
+        cameras: {
+          c1: { name: 'Salone', ip: '192.0.2.20' },
+          c2: { name: 'Letto', ip: '192.0.2.21' },
+          c3: { name: 'Dup', ip: '192.0.2.20' }
+        }
+      },
+      iliadboxClient: {
+        appToken: 'tok',
+        host: 'http://192.0.2.1',
+        getPresenceState: () => ({
+          connectionStatus: 'offline',
+          configured: true,
+          lastUpdated: new Date().toISOString()
+        })
+      },
+      notifier: notif,
+      emailSender
+    });
+
+    const wd = new PowerOutageWatchdog(makeDeps());
+    await wd.init();
+    wd._tcpPingHost = async (host, port) => Boolean(pingMap[`${host}:${port}`]);
+
+    // 1. Tutti i nodi LAN offline: Meross isConnected=true e Hue sseConnected=true NON devono mascherare il blackout
+    pingMap = {};
+    const snapDown = await wd._collectProbeSnapshot(Date.now());
+    assert.equal(snapDown.iliadboxConfigured, true);
+    assert.equal(snapDown.iliadboxReachable, false);
+    assert.equal(snapDown.configuredLocalNodes, 3); // Hue (dedup) + 2 camere uniche (c3 deduplicata)
+    assert.equal(snapDown.reachableLocalNodes, 0);
+    assert.equal(snapDown.housePowerW, 1850);
+
+    // 3 cicli reali senza probe sintetico -> HOME_UNREACHABLE_POSSIBLE_BLACKOUT + 1 email anche con system mutata
+    const t0 = Date.parse('2026-12-01T18:00:00Z');
+    await wd.evaluateProbe({ nowMs: t0 });
+    await wd.evaluateProbe({ nowMs: t0 + 30_000 });
+    const f3 = await wd.evaluateProbe({ nowMs: t0 + 60_000 });
+    assert.equal(f3.status, 'outage');
+    assert.equal(f3.outageType, 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT');
+    assert.equal(wd.getStatus().probeIntervalSeconds, 30);
+    assert.equal(wd.getStatus().state.lastProbe.configuredLocalNodes, 3);
+    assert.equal(wd.getStatus().state.lastProbe.reachableLocalNodes, 0);
+    assert.equal(sentMails.length, 1);
+
+    // 2. Ripristino con tutti i ping LAN = true -> online + email ripristino
+    pingMap = {
+      '192.0.2.1:80': true,
+      '192.0.2.10:80': true,
+      '192.0.2.20:554': true,
+      '192.0.2.21:554': true
+    };
+    const rRes = await wd.evaluateProbe({ nowMs: t0 + 180_000 });
+    assert.equal(rRes.status, 'online');
+    assert.equal(rRes.transitioned, 'restored');
+    assert.equal(sentMails.length, 2);
+
+    // 3. Seconda istanza: Iliadbox (UPS) raggiungibile ma nodi 230V tutti offline -> POWER_OUTAGE_CONFIRMED
+    memDb.clear();
+    const wd2 = new PowerOutageWatchdog(makeDeps());
+    await wd2.init();
+    pingMap = { '192.0.2.1:80': true };
+    wd2._tcpPingHost = async (host, port) => Boolean(pingMap[`${host}:${port}`]);
+    await wd2.evaluateProbe({ nowMs: t0 });
+    await wd2.evaluateProbe({ nowMs: t0 + 30_000 });
+    const c3 = await wd2.evaluateProbe({ nowMs: t0 + 60_000 });
+    assert.equal(c3.status, 'outage');
+    assert.equal(c3.outageType, 'POWER_OUTAGE_CONFIRMED');
+    assert.equal(sentMails.length, 3);
+  } finally {
+    db.get = origDbGet;
+    db.set = origDbSet;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
