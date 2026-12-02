@@ -316,7 +316,8 @@ async function bootstrap() {
     webPushManager: services.webPushManager,
     deliveryBillingParser: services.deliveryBillingParser,
     securitySystem: services.securitySystem,
-    emailSender: services.emailSender
+    emailSender: services.emailSender,
+    gmailHub: services.gmailHub
   }).catch((err) => console.warn('⚠️ [Notifier] Init background:', err.message));
   services.nestCaster.init().catch((err) => console.warn('⚠️ [NestCaster] Init background:', err.message));
   services.securitySystem.initSentinel({ notifier: services.notifier, iliadboxClient: services.iliadboxClient }).catch((err) => console.warn('⚠️ [Sentinel] Init background:', err.message));

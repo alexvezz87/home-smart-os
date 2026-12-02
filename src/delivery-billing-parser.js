@@ -285,16 +285,29 @@ Rispondi SOLO con JSON valido: {"items":[ ... ]}\n\n${digest}`;
       ? `trk:${String(item.trackingNumber).trim()}`
       : `msg:${msg.id}`;
 
+    const existing = this.deliveries.find((d) => d.id === id);
+    const prevIds = Array.isArray(existing?.gmailMessageIds)
+      ? existing.gmailMessageIds
+      : (existing?.gmailMessageId ? [existing.gmailMessageId] : []);
+    const gmailMessageIds = Array.from(
+      new Set([...prevIds, ...(msg?.id ? [String(msg.id)] : [])])
+    ).slice(-10);
+
     const entry = {
       id,
       account: msg.account,
+      gmailAccount: msg?.account || existing?.gmailAccount || null,
+      gmailMessageId: msg?.id ? String(msg.id) : (existing?.gmailMessageId || null),
+      gmailMessageIds,
       recipient: item.recipient || (msg.account === 'cinzia' ? 'Cinzia' : 'Alex'),
       store: item.store || 'Negozio',
       courier: item.courier || 'Corriere',
       trackingNumber: item.trackingNumber || '',
       itemsDescription: item.itemsDescription || msg.subject || 'Pacco',
       expectedDate: item.expectedDate || new Date().toISOString().slice(0, 10),
-      status: ['in_transit', 'out_for_delivery', 'delivered'].includes(item.status) ? item.status : 'in_transit',
+      status: existing?.status === 'delivered'
+        ? 'delivered'
+        : (['in_transit', 'out_for_delivery', 'delivered'].includes(item.status) ? item.status : 'in_transit'),
       mailSubject: String(msg?.subject || '').slice(0, 180),
       mailFrom: String(msg?.from || '').slice(0, 140),
       mailDate: msg?.date || '',
@@ -317,9 +330,19 @@ Rispondi SOLO con JSON valido: {"items":[ ... ]}\n\n${digest}`;
     const id = `bill:${providerKey}:${item.dueDate || msg.id}`;
 
     const existing = this.bills.find((b) => b.id === id);
+    const prevIds = Array.isArray(existing?.gmailMessageIds)
+      ? existing.gmailMessageIds
+      : (existing?.gmailMessageId ? [existing.gmailMessageId] : []);
+    const gmailMessageIds = Array.from(
+      new Set([...prevIds, ...(msg?.id ? [String(msg.id)] : [])])
+    ).slice(-10);
+
     const entry = {
       id,
       account: msg.account,
+      gmailAccount: msg?.account || existing?.gmailAccount || null,
+      gmailMessageId: msg?.id ? String(msg.id) : (existing?.gmailMessageId || null),
+      gmailMessageIds,
       recipient: item.recipient || 'Casa',
       provider: item.provider || 'Fornitore',
       serviceType: item.serviceType || 'other',
@@ -415,6 +438,7 @@ Rispondi SOLO con JSON valido: {"items":[ ... ]}\n\n${digest}`;
   async _syncDeliveriesAndBillsToNotifierFeed() {
     if (!this.notifier || typeof this.notifier.upsertFeedItem !== 'function') return;
     for (const d of this.deliveries) {
+      if (d.status === 'delivered') continue;
       await this.notifier.upsertFeedItem({
         sourceKey: `delivery:${d.id}`,
         sourceType: 'mail_delivery',
@@ -434,6 +458,9 @@ Rispondi SOLO con JSON valido: {"items":[ ... ]}\n\n${digest}`;
           expectedDate: d.expectedDate,
           recipient: d.recipient,
           deliveryStatus: d.status,
+          gmailAccount: d.gmailAccount || d.account || null,
+          gmailMessageId: d.gmailMessageId || null,
+          gmailMessageIds: Array.isArray(d.gmailMessageIds) ? d.gmailMessageIds : (d.gmailMessageId ? [d.gmailMessageId] : []),
           mailSubject: d.mailSubject || '',
           mailFrom: d.mailFrom || '',
           mailDate: d.mailDate || '',
@@ -462,6 +489,9 @@ Rispondi SOLO con JSON valido: {"items":[ ... ]}\n\n${digest}`;
           dueDate: b.dueDate,
           billStatus: b.status,
           recipient: b.recipient,
+          gmailAccount: b.gmailAccount || b.account || null,
+          gmailMessageId: b.gmailMessageId || null,
+          gmailMessageIds: Array.isArray(b.gmailMessageIds) ? b.gmailMessageIds : (b.gmailMessageId ? [b.gmailMessageId] : []),
           mailSubject: b.mailSubject || '',
           mailFrom: b.mailFrom || '',
           mailDate: b.mailDate || '',

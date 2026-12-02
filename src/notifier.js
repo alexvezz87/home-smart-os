@@ -23,7 +23,10 @@ const DEFAULT_CONFIG = {
   },
   defaultCooldownMs: 5 * 60 * 1000,
   mutedUntil: {},
-  autoPrune: { ...DEFAULT_AUTO_PRUNE }
+  autoPrune: { ...DEFAULT_AUTO_PRUNE },
+  gmailSync: {
+    trashOnRead: true
+  }
 };
 
 class Notifier {
@@ -69,6 +72,16 @@ class Notifier {
     };
   }
 
+  _normalizeGmailSyncConfig(patch = {}, current = DEFAULT_CONFIG.gmailSync) {
+    const base = current && typeof current === 'object' ? current : DEFAULT_CONFIG.gmailSync;
+    const src = patch && typeof patch === 'object' ? patch : {};
+    return {
+      trashOnRead: src.trashOnRead !== undefined
+        ? Boolean(src.trashOnRead)
+        : Boolean(base.trashOnRead ?? true)
+    };
+  }
+
   async init(deps = {}) {
     this.deps = deps;
     await this.loadConfig();
@@ -93,13 +106,16 @@ class Notifier {
             ...(saved.categories || {})
           },
           mutedUntil: saved.mutedUntil || {},
-          autoPrune: this._normalizeAutoPruneConfig(saved.autoPrune, DEFAULT_AUTO_PRUNE)
+          autoPrune: this._normalizeAutoPruneConfig(saved.autoPrune, DEFAULT_AUTO_PRUNE),
+          gmailSync: this._normalizeGmailSyncConfig(saved.gmailSync, DEFAULT_CONFIG.gmailSync)
         };
       } else {
         this.config.autoPrune = this._normalizeAutoPruneConfig({}, DEFAULT_AUTO_PRUNE);
+        this.config.gmailSync = this._normalizeGmailSyncConfig({}, DEFAULT_CONFIG.gmailSync);
       }
     } catch (_) {
       this.config.autoPrune = this._normalizeAutoPruneConfig(this.config.autoPrune, DEFAULT_AUTO_PRUNE);
+      this.config.gmailSync = this._normalizeGmailSyncConfig(this.config.gmailSync, DEFAULT_CONFIG.gmailSync);
     }
     return this.config;
   }
@@ -121,6 +137,9 @@ class Notifier {
     if (patch.autoPrune && typeof patch.autoPrune === 'object') {
       this.config.autoPrune = this._normalizeAutoPruneConfig(patch.autoPrune, this.config.autoPrune);
       autoPruneChanged = true;
+    }
+    if (patch.gmailSync && typeof patch.gmailSync === 'object') {
+      this.config.gmailSync = this._normalizeGmailSyncConfig(patch.gmailSync, this.config.gmailSync);
     }
     await db.set(CONFIG_KEY, this.config, false);
     if (autoPruneChanged) {
@@ -707,8 +726,18 @@ class Notifier {
     if (removedCount > 0) {
       this.feed = kept;
       for (const { item, reason } of removed) {
-        if (reason === 'resolvedMail' && item?.sourceKey) {
-          this.dismissedSourceKeys.add(item.sourceKey);
+        const sk = String(item?.sourceKey || '');
+        if (
+          sk &&
+          (
+            reason === 'resolvedMail' ||
+            item?.sourceType === 'mail_delivery' ||
+            item?.sourceType === 'mail_bill' ||
+            sk.startsWith('delivery:') ||
+            sk.startsWith('bill:')
+          )
+        ) {
+          this.dismissedSourceKeys.add(sk);
         }
       }
     }
@@ -807,7 +836,11 @@ class Notifier {
       maxFeed: this.maxFeed,
       eligibleNow,
       eligibleBreakdown,
-      protectedPendingCount
+      protectedPendingCount,
+      gmailSync: {
+        trashOnRead: Boolean(this.config.gmailSync?.trashOnRead ?? true),
+        accounts: this.deps.gmailHub?.getStatus?.()?.accounts || null
+      }
     };
   }
 
@@ -969,12 +1002,104 @@ class Notifier {
     };
   }
 
+  _extractGmailTargets(item) {
+    const meta = item?.metadata || {};
+    const account = meta.gmailAccount || meta.account || 'alex';
+    const rawIds = [];
+    if (Array.isArray(meta.gmailMessageIds)) {
+      rawIds.push(...meta.gmailMessageIds);
+    }
+    if (meta.gmailMessageId) {
+      rawIds.push(meta.gmailMessageId);
+    }
+    const deliveryId = String(meta.deliveryId || '');
+    if (deliveryId.startsWith('msg:')) {
+      rawIds.push(deliveryId.slice(4));
+    }
+    const sourceKey = String(item?.sourceKey || '');
+    if (sourceKey.startsWith('delivery:msg:')) {
+      rawIds.push(sourceKey.slice('delivery:msg:'.length));
+    } else if (sourceKey.startsWith('msg:')) {
+      rawIds.push(sourceKey.slice(4));
+    }
+    const messageIds = Array.from(
+      new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean))
+    );
+    return { account, messageIds };
+  }
+
+  _attachGmailTrashResult(target, result) {
+    this._lastGmailTrash = result || null;
+    if (target && typeof target === 'object') {
+      Object.defineProperty(target, '_gmailTrashResult', {
+        value: result,
+        enumerable: false,
+        configurable: true,
+        writable: true
+      });
+    }
+  }
+
+  async _maybeTrashGmailForItem(item, { trigger = 'read' } = {}) {
+    if (!this.config.gmailSync?.trashOnRead) {
+      return { skipped: true, reason: 'disabled', trashedCount: 0, needsReauth: false };
+    }
+    if (!item || item.metadata?.gmailTrashed) {
+      return { skipped: true, reason: 'already_trashed', trashedCount: 0, needsReauth: false };
+    }
+    const { account, messageIds } = this._extractGmailTargets(item);
+    if (messageIds.length === 0) {
+      return { skipped: true, reason: 'no_gmail_message', trashedCount: 0, needsReauth: false };
+    }
+    if (!this.deps.gmailHub || typeof this.deps.gmailHub.trashMessages !== 'function') {
+      return { skipped: true, reason: 'no_gmail_hub', trashedCount: 0, needsReauth: false };
+    }
+    try {
+      const res = await this.deps.gmailHub.trashMessages(account, messageIds);
+      const trashedCount = Array.isArray(res?.trashed) ? res.trashed.length : 0;
+      const alreadyGoneCount = Array.isArray(res?.alreadyGone) ? res.alreadyGone.length : 0;
+      const failedCount = Array.isArray(res?.failed) ? res.failed.length : 0;
+      const needsReauth = Boolean(res?.needsReauth);
+      if ((trashedCount > 0 || alreadyGoneCount > 0) && failedCount === 0) {
+        item.metadata = {
+          ...(item.metadata || {}),
+          gmailTrashed: true,
+          gmailTrashedAt: new Date().toISOString()
+        };
+      }
+      return {
+        skipped: false,
+        trigger,
+        account,
+        trashedCount,
+        alreadyGoneCount,
+        failedCount,
+        needsReauth,
+        reason: res?.reason || null
+      };
+    } catch (err) {
+      logger.warn('Errore spostamento email nel cestino Gmail', { trigger, error: err?.message }, 'notifier');
+      return {
+        skipped: false,
+        trigger,
+        account,
+        trashedCount: 0,
+        alreadyGoneCount: 0,
+        failedCount: messageIds.length,
+        needsReauth: false,
+        reason: 'error'
+      };
+    }
+  }
+
   async markAsRead(id) {
     const item = this.feed.find((i) => i.id === id);
     if (!item) return null;
     item.read = true;
     item.readAt = new Date().toISOString();
     item.updatedAt = item.readAt;
+    const gmailTrash = await this._maybeTrashGmailForItem(item, { trigger: 'read' });
+    this._attachGmailTrashResult(item, gmailTrash);
     await this._persistFeed();
     const unreadCount = this.feed.filter((i) => !i.read).length;
     eventBus.publish('notifications:updated', { unreadCount });
@@ -983,13 +1108,30 @@ class Notifier {
 
   async markAllAsRead() {
     const now = new Date().toISOString();
+    let trashedCount = 0;
+    let needsReauth = false;
+    let attempted = 0;
     for (const item of this.feed) {
       if (!item.read) {
         item.read = true;
         item.readAt = now;
         item.updatedAt = now;
+        const targets = this._extractGmailTargets(item);
+        if (targets.messageIds.length > 0) {
+          const res = await this._maybeTrashGmailForItem(item, { trigger: 'read_all' });
+          if (!res.skipped) {
+            attempted += 1;
+            trashedCount += Number(res.trashedCount) || 0;
+            if (res.needsReauth) needsReauth = true;
+          }
+        }
       }
     }
+    this._lastGmailTrash = {
+      skipped: attempted === 0,
+      trashedCount,
+      needsReauth
+    };
     await this._persistFeed();
     eventBus.publish('notifications:updated', { unreadCount: 0 });
     return 0;
@@ -1002,6 +1144,12 @@ class Notifier {
     if (removed && removed.sourceKey) {
       this.dismissedSourceKeys.add(removed.sourceKey);
     }
+    const gmailTrash = await this._maybeTrashGmailForItem(removed, { trigger: 'delete' }).catch(() => ({
+      skipped: true,
+      trashedCount: 0,
+      needsReauth: false
+    }));
+    this._lastGmailTrash = gmailTrash;
     await this._persistFeed();
     const unreadCount = this.feed.filter((i) => !i.read).length;
     eventBus.publish('notifications:updated', { unreadCount });
@@ -1026,7 +1174,11 @@ class Notifier {
       item.read = true;
       item.readAt = now;
       item.updatedAt = now;
+      const gmailTrash = await this._maybeTrashGmailForItem(item, { trigger: 'package_received' });
+      this._attachGmailTrashResult(item, gmailTrash);
       await this._persistFeed();
+    } else {
+      this._lastGmailTrash = { skipped: true, trashedCount: 0, needsReauth: false };
     }
 
     const unreadCount = this.feed.filter((i) => !i.read).length;
@@ -1046,6 +1198,9 @@ class Notifier {
 
     const now = new Date().toISOString();
     let updated = false;
+    let trashedCount = 0;
+    let needsReauth = false;
+    let attempted = 0;
     for (const nf of this.feed) {
       if (nf.id === idOrBillId || (billId && (nf.metadata?.billId === billId || nf.sourceKey === `bill:${billId}`))) {
         nf.metadata = { ...(nf.metadata || {}), billStatus: 'paid', paidAt: now };
@@ -1054,9 +1209,22 @@ class Notifier {
         nf.read = true;
         nf.readAt = now;
         nf.updatedAt = now;
+        const res = await this._maybeTrashGmailForItem(nf, { trigger: 'bill_paid' });
+        if (!res.skipped) {
+          attempted += 1;
+          trashedCount += Number(res.trashedCount) || 0;
+          if (res.needsReauth) needsReauth = true;
+        }
         updated = true;
       }
     }
+
+    const summary = {
+      skipped: attempted === 0,
+      trashedCount,
+      needsReauth
+    };
+    this._attachGmailTrashResult(item, summary);
 
     if (updated) {
       await this._persistFeed();

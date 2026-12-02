@@ -10,25 +10,37 @@ const autoPruneForm = reactive({
   readDays: 7,
   informativeDays: 14,
   intervalMinutes: 60,
-  preservePendingActionable: true
+  preservePendingActionable: true,
+  trashOnRead: true
 });
 
 watch(
-  () => store.autoPrune?.config,
-  (cfg) => {
-    if (!cfg || typeof cfg !== 'object') return;
-    autoPruneForm.enabled = cfg.enabled !== false;
-    autoPruneForm.resolvedMailDays = Number(cfg.resolvedMailDays) || 3;
-    autoPruneForm.readDays = Number(cfg.readDays) || 7;
-    autoPruneForm.informativeDays = Number(cfg.informativeDays) || 14;
-    autoPruneForm.intervalMinutes = Number(cfg.intervalMinutes) || 60;
-    autoPruneForm.preservePendingActionable = cfg.preservePendingActionable !== false;
+  () => store.autoPrune,
+  (ap) => {
+    const cfg = ap?.config;
+    if (cfg && typeof cfg === 'object') {
+      autoPruneForm.enabled = cfg.enabled !== false;
+      autoPruneForm.resolvedMailDays = Number(cfg.resolvedMailDays) || 3;
+      autoPruneForm.readDays = Number(cfg.readDays) || 7;
+      autoPruneForm.informativeDays = Number(cfg.informativeDays) || 14;
+      autoPruneForm.intervalMinutes = Number(cfg.intervalMinutes) || 60;
+      autoPruneForm.preservePendingActionable = cfg.preservePendingActionable !== false;
+    }
+    if (ap?.gmailSync && typeof ap.gmailSync === 'object') {
+      autoPruneForm.trashOnRead = ap.gmailSync.trashOnRead !== false;
+    }
   },
   { immediate: true, deep: true }
 );
 
 const autoPruneEnabled = computed(() => store.autoPrune?.config?.enabled ?? autoPruneForm.enabled);
 const autoPruneEligible = computed(() => Number(store.autoPrune?.eligibleNow) || 0);
+const gmailNeedsReauth = computed(() => {
+  if (!autoPruneForm.trashOnRead) return false;
+  const accounts = store.autoPrune?.gmailSync?.accounts;
+  if (!accounts || typeof accounts !== 'object') return false;
+  return Object.values(accounts).some((acc) => acc && acc.connected && !acc.canTrashMail);
+});
 
 function saveAutoPruneRules() {
   store.saveAutoPruneConfig({
@@ -37,7 +49,10 @@ function saveAutoPruneRules() {
     readDays: Number(autoPruneForm.readDays) || 7,
     informativeDays: Number(autoPruneForm.informativeDays) || 14,
     intervalMinutes: Number(autoPruneForm.intervalMinutes) || 60,
-    preservePendingActionable: Boolean(autoPruneForm.preservePendingActionable)
+    preservePendingActionable: Boolean(autoPruneForm.preservePendingActionable),
+    gmailSync: {
+      trashOnRead: Boolean(autoPruneForm.trashOnRead)
+    }
   });
 }
 
@@ -340,6 +355,10 @@ function feedbackClass(type) {
               <input v-model="autoPruneForm.preservePendingActionable" type="checkbox" class="rounded border-slate-600 bg-slate-950 text-cyan-500" />
               <span>Preserva sempre notifiche urgenti o actionable pendenti</span>
             </label>
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input v-model="autoPruneForm.trashOnRead" type="checkbox" class="rounded border-slate-600 bg-slate-950 text-cyan-500" />
+              <span>Sposta l'email nel Cestino Gmail quando segno come letta / ricevuta / pagata</span>
+            </label>
           </div>
 
           <div class="flex items-center gap-2">
@@ -362,6 +381,14 @@ function feedbackClass(type) {
               <span>Pulisci ora</span>
             </button>
           </div>
+        </div>
+
+        <div
+          v-if="gmailNeedsReauth"
+          class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center gap-2"
+        >
+          <i class="fa-solid fa-triangle-exclamation text-amber-400"></i>
+          <span>Permesso Cestino Gmail non ancora autorizzato su uno o più account: clicca Ricollega OAuth in Amministrazione → Mail &amp; Google.</span>
         </div>
       </div>
 

@@ -96,6 +96,27 @@ export const useNotificationsStore = defineStore('notifications', {
       this.actionFeedback = null;
     },
 
+    applyGmailTrashFeedback(gmailTrash, baseMsg = '', baseType = 'success') {
+      if (gmailTrash?.needsReauth) {
+        const reauthMsg = 'Notifica aggiornata. Per spostare anche l\'email nel Cestino Gmail, ricollega OAuth in Amministrazione.';
+        this.setFeedback('info', reauthMsg);
+        window.showToast?.(reauthMsg, 'info');
+        return;
+      }
+      if (Number(gmailTrash?.trashedCount) > 0) {
+        const msg = baseMsg
+          ? `${baseMsg} (email spostata nel Cestino Gmail)`
+          : 'Notifica segnata come letta (email spostata nel Cestino Gmail)';
+        this.setFeedback(baseType, msg);
+        window.showToast?.(msg, baseType);
+        return;
+      }
+      if (baseMsg) {
+        this.setFeedback(baseType, baseMsg);
+        window.showToast?.(baseMsg, baseType);
+      }
+    },
+
     async refreshBadgeAndFeed(silent = true) {
       if (!silent) {
         this.loading = true;
@@ -177,6 +198,7 @@ export const useNotificationsStore = defineStore('notifications', {
           this.closeDetails();
         }
         await this.refreshBadgeAndFeed(true);
+        this.applyGmailTrashFeedback(json.gmailTrash, '', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -195,9 +217,7 @@ export const useNotificationsStore = defineStore('notifications', {
           return;
         }
         await this.refreshBadgeAndFeed(true);
-        const msg = 'Tutte le notifiche segnate come lette.';
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
+        this.applyGmailTrashFeedback(json.gmailTrash, 'Tutte le notifiche segnate come lette.', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -220,9 +240,7 @@ export const useNotificationsStore = defineStore('notifications', {
           this.closeDetails();
         }
         await this.refreshBadgeAndFeed(true);
-        const msg = 'Notifica eliminata.';
-        this.setFeedback('info', msg);
-        window.showToast?.(msg, 'info');
+        this.applyGmailTrashFeedback(json.gmailTrash, 'Notifica eliminata.', 'info');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -273,9 +291,7 @@ export const useNotificationsStore = defineStore('notifications', {
         }
         await this.refreshBadgeAndFeed(true);
         window.calendarManager?.loadOverview?.();
-        const msg = '📦 Pacco segnato come ricevuto!';
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
+        this.applyGmailTrashFeedback(json.gmailTrash, '📦 Pacco segnato come ricevuto!', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -301,9 +317,7 @@ export const useNotificationsStore = defineStore('notifications', {
         }
         await this.refreshBadgeAndFeed(true);
         window.calendarManager?.loadOverview?.();
-        const msg = '✓ Bolletta segnata come pagata!';
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
+        this.applyGmailTrashFeedback(json.gmailTrash, '✓ Bolletta segnata come pagata!', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
