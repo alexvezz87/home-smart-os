@@ -571,7 +571,7 @@ class TelegramBotManager {
       const securitySystem = this.deps.securitySystem || require('./security-system');
       await securitySystem.setTrustedGuest(true, { source: 'telegram' });
       await this.answerCallbackQuery(cb.id, 'Persona fidata accreditata fino al rientro');
-      await this.sendMessage('🤝 <b>Persona Fidata accreditata</b>: notifiche di sicurezza e analisi AI Sentinella sospese fino al rientro a casa di Alex o Cinzia.', { chatId, silent: true });
+      await this.sendMessage('🤝 <b>Persona Fidata accreditata</b>: notifiche di sicurezza e analisi AI Sentinella sospese, e climatizzazione mantenuta in modalità comfort fino al rientro a casa di Alex o Cinzia.', { chatId, silent: true });
       return { handled: true };
     }
 

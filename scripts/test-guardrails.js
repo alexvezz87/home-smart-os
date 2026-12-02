@@ -9858,3 +9858,157 @@ test('#247 Anti-ricomparsa notifiche mail & cestino Gmail automatico alla lettur
     db.set = origDbSet;
   }
 });
+
+test('#245 Clima ECO con Persona Fidata accreditata e zero rimbalzo al rientro residente', async () => {
+  const db = require('../src/db');
+  const eventBus = require('../src/event-bus');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const securitySystem = require('../src/security-system');
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const origPresence = JSON.parse(JSON.stringify(iliadboxClient.presence));
+  const origAlexMacs = [...iliadboxClient.config.alexMacs];
+  const origCinziaMacs = [...iliadboxClient.config.cinziaMacs];
+  const origSentinelCfg = securitySystem._sentinelConfig
+    ? JSON.parse(JSON.stringify(securitySystem._sentinelConfig))
+    : null;
+  const origSecMode = securitySystem.mode;
+  const origSecIliad = securitySystem._iliadboxClient;
+
+  let opt = null;
+  let trustedListener = null;
+
+  try {
+    const memDb = new Map();
+    db.get = async (k) => (memDb.has(k) ? memDb.get(k) : null);
+    db.set = async (k, v) => { memDb.set(k, v); return true; };
+
+    iliadboxClient.config.alexMacs = ['AA:BB:CC:DD:EE:01'];
+    iliadboxClient.config.cinziaMacs = ['AA:BB:CC:DD:EE:02'];
+    iliadboxClient.presence = {
+      alex: { status: 'away', lastSeen: null, awaySince: null, activeMacs: [] },
+      cinzia: { status: 'away', lastSeen: null, awaySince: null, activeMacs: [] },
+      anyHome: false,
+      lastUpdated: new Date().toISOString()
+    };
+
+    securitySystem._iliadboxClient = iliadboxClient;
+    securitySystem.mode = 'away';
+    await securitySystem.initSentinel();
+    await securitySystem.setTrustedGuest(false, { source: 'test-245-init' });
+
+    let boschSetpoint = 20.5;
+    const setCalls = [];
+    const evalReasons = [];
+    const fakeHub = {
+      getUnifiedStatus: () => ({
+        bosch: {
+          connected: true,
+          zones: [{ id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: boschSetpoint }]
+        }
+      }),
+      setBoschZoneSetpoint: async (zoneId, temp) => {
+        setCalls.push({ zoneId, temp });
+        boschSetpoint = temp;
+      }
+    };
+
+    opt = new ClimateOptimizer({ evClimateHub: fakeHub, securitySystem });
+    opt.fetchWeatherForecast = async () => ({ sunny: false, outdoorTemp: 10, cloudCover: 80, weatherCode: 3 });
+    opt.persistState = async () => {};
+    await opt.init({ evClimateHub: fakeHub, securitySystem });
+    opt.config.enabled = true;
+    opt.config.enablePresenceTrim = true;
+    opt.config.enableNightShift = false;
+    opt.config.enableSolarTrim = false;
+    opt.config.enableHybridAc = false;
+
+    const origEval = opt.evaluateNow.bind(opt);
+    opt.evaluateNow = async (args = {}) => {
+      evalReasons.push(args.reason || 'manual');
+      return origEval(args);
+    };
+
+    // 1. Casa vuota + trustedGuest inattivo -> _isAllAway() === true e dryRun produce eco_away
+    assert.equal(opt._isAllAway(), true);
+    const dryRes = await opt.evaluateNow({ dryRun: true, nowMs: Date.parse('2026-11-14T14:00:00Z') });
+    assert.equal(dryRes.allAway, true);
+    assert.equal(dryRes.trustedGuestActive, false);
+    assert.equal(dryRes.results[0].badge, 'eco_away');
+
+    // Applica ciclo reale per abbassare setpoint in eco_away e registrare baseline 20.5°C
+    await opt.evaluateNow({ reason: 'manual', nowMs: Date.parse('2026-11-14T14:00:00Z') });
+    assert.ok(boschSetpoint < 20.5, 'in eco_away il setpoint deve scendere verso 19.0°C');
+
+    // 2. Attivazione setTrustedGuest(true) a casa vuota -> esce da eco_away e ripristina comfort
+    await securitySystem.setTrustedGuest(true, { source: 'test-245' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(opt._isAllAway(), false);
+    assert.equal(opt.getStatus().trustedGuestActive, true);
+    assert.equal(opt.getStatus().allAway, false);
+    assert.ok(evalReasons.includes('trusted_guest_changed'));
+    assert.notEqual(opt.zoneStates.zn10?.badge, 'eco_away');
+    assert.ok(boschSetpoint > 19.0, 'con Persona Fidata attiva deve risalire verso il comfort/baseline');
+
+    // 3. Revoca setTrustedGuest(false) a casa ancora vuota -> torna in eco_away
+    await securitySystem.setTrustedGuest(false, { source: 'test-245-revoke' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(opt._isAllAway(), true);
+    assert.equal(opt.getStatus().trustedGuestActive, false);
+    assert.equal(opt.zoneStates.zn10?.badge, 'eco_away');
+
+    // 4. Rientro residente con trustedGuest attivo: anyHome=true PRIMA di presence:changed -> zero rimbalzo
+    await securitySystem.setTrustedGuest(true, { source: 'test-245-return' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(securitySystem.isTrustedGuestActive(), true);
+    assert.equal(opt._isAllAway(), false);
+
+    const allAwaySnapshotsOnTrustedChange = [];
+    trustedListener = () => {
+      allAwaySnapshotsOnTrustedChange.push({
+        anyHome: iliadboxClient.getPresenceState().anyHome,
+        allAway: opt._isAllAway(),
+        trusted: securitySystem.isTrustedGuestActive()
+      });
+    };
+    eventBus.on('security:trusted_guest_changed', trustedListener);
+
+    // Simula rientro di Alex su Iliadbox mentre securitySystem.mode viene aggiornato a home al rientro
+    securitySystem.mode = 'home';
+    iliadboxClient.evaluatePresenceFromDevices(
+      [{ mac: 'AA:BB:CC:DD:EE:01', active: true, reachable: true }],
+      Date.now()
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(iliadboxClient.getPresenceState().anyHome, true);
+    assert.equal(securitySystem.isTrustedGuestActive(), false);
+    assert.equal(opt._isAllAway(), false);
+    assert.ok(allAwaySnapshotsOnTrustedChange.length >= 1, 'deve emettere security:trusted_guest_changed al rientro');
+    for (const snap of allAwaySnapshotsOnTrustedChange) {
+      assert.equal(snap.anyHome, true, 'anyHome deve essere già true prima della revoca trustedGuest');
+      assert.equal(snap.allAway, false, 'zero rimbalzo in eco_away durante il rientro residente');
+    }
+  } finally {
+    if (trustedListener && typeof eventBus.off === 'function') {
+      eventBus.off('security:trusted_guest_changed', trustedListener);
+    } else if (trustedListener && typeof eventBus.removeListener === 'function') {
+      eventBus.removeListener('security:trusted_guest_changed', trustedListener);
+    }
+    if (opt) {
+      opt.stop();
+      opt.config.enabled = false;
+      opt.config.enableHybridAc = false;
+    }
+    iliadboxClient.presence = origPresence;
+    iliadboxClient.config.alexMacs = origAlexMacs;
+    iliadboxClient.config.cinziaMacs = origCinziaMacs;
+    securitySystem._sentinelConfig = origSentinelCfg;
+    securitySystem.mode = origSecMode;
+    securitySystem._iliadboxClient = origSecIliad;
+    db.get = origDbGet;
+    db.set = origDbSet;
+  }
+});
