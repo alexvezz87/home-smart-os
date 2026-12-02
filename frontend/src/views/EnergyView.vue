@@ -720,42 +720,61 @@ function activePlugLive(plug) {
                       activePlugLive(p) ? 'border-emerald-500/30' : 'border-slate-800'
                     ]"
                   >
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-xs font-bold text-white truncate">{{ p.name }}</span>
-                      <div class="flex items-center gap-1.5 shrink-0">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-xs font-bold text-white truncate">{{ p.name }}</div>
                         <span
                           v-if="p.isStandbyVampire"
-                          class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                          class="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
                         >
                           Standby
                         </span>
-                        <button
-                          type="button"
-                          role="switch"
-                          :aria-checked="activePlugLive(p)"
-                          :aria-label="`${activePlugLive(p) ? 'Spegni' : 'Accendi'} ${p.name}`"
-                          :disabled="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
-                          @click.stop="store.togglePlug(p)"
-                          @keydown.stop
-                          :class="[
-                            'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all disabled:opacity-60',
-                            activePlugLive(p)
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
-                              : 'bg-slate-800/90 text-slate-400 border-slate-700 hover:bg-slate-700/80 hover:text-slate-200'
-                          ]"
+                        <span
+                          v-else
+                          class="inline-block mt-1 text-[10px]"
+                          :class="activePlugLive(p) ? 'text-emerald-400/90' : 'text-slate-500'"
+                        >
+                          {{ activePlugLive(p) ? 'Accesa' : 'Spenta' }}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        :aria-checked="activePlugLive(p)"
+                        :aria-label="`${activePlugLive(p) ? 'Spegni' : 'Accendi'} ${p.name}`"
+                        :title="activePlugLive(p) ? 'Clicca per spegnere' : 'Clicca per accendere'"
+                        :disabled="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
+                        @click.stop="store.togglePlug(p)"
+                        @keydown.stop
+                        :class="[
+                          'relative inline-flex items-center shrink-0 w-12 h-6 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 disabled:opacity-60',
+                          activePlugLive(p)
+                            ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]'
+                            : 'bg-slate-700/90 hover:bg-slate-600'
+                        ]"
+                      >
+                        <span
+                          class="absolute left-1.5 text-[9px] font-black tracking-tight text-white transition-opacity"
+                          :class="activePlugLive(p) ? 'opacity-100' : 'opacity-0'"
+                        >
+                          ON
+                        </span>
+                        <span
+                          class="absolute right-1.5 text-[9px] font-black tracking-tight text-slate-300 transition-opacity"
+                          :class="activePlugLive(p) ? 'opacity-0' : 'opacity-100'"
+                        >
+                          OFF
+                        </span>
+                        <span
+                          class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white shadow-md transform transition-transform duration-200"
+                          :class="activePlugLive(p) ? 'translate-x-7' : 'translate-x-1'"
                         >
                           <i
                             v-if="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
-                            class="fa-solid fa-circle-notch fa-spin text-[9px]"
+                            class="fa-solid fa-circle-notch fa-spin text-[8px] text-slate-700"
                           ></i>
-                          <span
-                            v-else
-                            class="w-1.5 h-1.5 rounded-full"
-                            :class="activePlugLive(p) ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]' : 'bg-slate-500'"
-                          ></span>
-                          <span>{{ activePlugLive(p) ? 'ON' : 'OFF' }}</span>
-                        </button>
-                      </div>
+                        </span>
+                      </button>
                     </div>
                     <div class="text-xl font-black font-mono text-cyan-300">{{ Number(p.powerW || 0).toFixed(1) }} W</div>
                     <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
