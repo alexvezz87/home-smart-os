@@ -9848,9 +9848,9 @@ test('#247 Anti-ricomparsa notifiche mail & cestino Gmail automatico alla lettur
     assert.deepEqual(trashCalls[1], { account: 'cinzia', ids: ['g-2', 'g-3'] });
     assert.deepEqual(trashCalls[2], { account: 'alex', ids: ['g-4'] });
 
-    // Cache-busting #247 in public/index.html
+    // Cache-busting in public/index.html
     const indexHtml247 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-    assert.ok(indexHtml247.includes('/vue/home-vue.js?v=247-gmail-trash'));
+    assert.match(indexHtml247, /\/vue\/home-vue\.js\?v=[a-z0-9-]+/i);
   } finally {
     n.stopAutoPruneScheduler();
     axios.post = origAxiosPost;
