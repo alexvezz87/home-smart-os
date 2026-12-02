@@ -9376,3 +9376,294 @@ test('#221 Sezione dedicata Log & Diagnostica: extractModule, subscribe SSE, fil
     fs.rmSync(tmpLogDir, { recursive: true, force: true });
   }
 });
+
+test('#220 Auto-Prune / TTL Centro Notifiche: regole TTL, protezione pendenti, dismissedSourceKeys, endpoint HTTP e UI Vue 3', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const http = require('http');
+  const express = require('express');
+  const { Notifier, DEFAULT_AUTO_PRUNE } = require('../src/notifier');
+  const registerMailNotificationsRoutes = require('../src/routes/mail-notifications.routes');
+  const db = require('../src/db');
+
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const memDb = new Map();
+  db.get = async (k) => (memDb.has(k) ? JSON.parse(JSON.stringify(memDb.get(k))) : null);
+  db.set = async (k, v) => { memDb.set(k, JSON.parse(JSON.stringify(v))); };
+
+  const n = new Notifier();
+  let server = null;
+
+  try {
+    // 1. Clamp sicuro di _normalizeAutoPruneConfig
+    const norm = n._normalizeAutoPruneConfig({
+      enabled: 0,
+      resolvedMailDays: 999,
+      readDays: -5,
+      informativeDays: 500,
+      intervalMinutes: 2,
+      preservePendingActionable: false
+    });
+    assert.deepEqual(norm, {
+      enabled: false,
+      resolvedMailDays: 90,
+      readDays: 1,
+      informativeDays: 180,
+      preservePendingActionable: false,
+      intervalMinutes: 15
+    });
+    assert.deepEqual(n._normalizeAutoPruneConfig({}), DEFAULT_AUTO_PRUNE);
+
+    const nowMs = Date.parse('2026-12-02T10:00:00.000Z');
+    const daysAgoIso = (days) => new Date(nowMs - days * 86400000).toISOString();
+
+    n.feed = [
+      // resolvedMail scaduti (>= 3g)
+      {
+        id: 'deliv-old',
+        sourceKey: 'delivery:pkg-1',
+        sourceType: 'mail_delivery',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(4),
+        metadata: { deliveryId: 'pkg-1', deliveryStatus: 'delivered', receivedAt: daysAgoIso(4) }
+      },
+      {
+        id: 'bill-old',
+        sourceKey: 'bill:b-1',
+        sourceType: 'mail_bill',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(5),
+        metadata: { billId: 'b-1', billStatus: 'paid', paidAt: daysAgoIso(5) }
+      },
+      // resolvedMail sotto soglia (< 3g) -> preservato
+      {
+        id: 'deliv-fresh',
+        sourceKey: 'delivery:pkg-2',
+        sourceType: 'mail_delivery',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(2),
+        metadata: { deliveryId: 'pkg-2', deliveryStatus: 'delivered', receivedAt: daysAgoIso(2) }
+      },
+      // read scaduta (>= 7g) e sotto soglia (< 7g)
+      {
+        id: 'read-old',
+        sourceKey: 'climate:salone:20',
+        sourceType: 'climate',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(8),
+        createdAt: daysAgoIso(9)
+      },
+      {
+        id: 'read-fresh',
+        sourceKey: 'climate:cucina:20',
+        sourceType: 'climate',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(6),
+        createdAt: daysAgoIso(6)
+      },
+      // informative / automation scaduta (>= 14g) e sotto soglia (< 14g)
+      {
+        id: 'info-old',
+        sourceKey: 'presence:home',
+        sourceType: 'automation',
+        level: 'info',
+        attentionTier: 'informative',
+        read: false,
+        createdAt: daysAgoIso(15),
+        updatedAt: daysAgoIso(15)
+      },
+      {
+        id: 'info-fresh',
+        sourceKey: 'hue:scene:relax',
+        sourceType: 'automation',
+        level: 'info',
+        attentionTier: 'informative',
+        read: false,
+        createdAt: daysAgoIso(10),
+        updatedAt: daysAgoIso(10)
+      },
+      // urgent / actionable / critical pendenti vecchi 60g -> protetti
+      {
+        id: 'urgent-pending',
+        sourceKey: 'auth:alert:1',
+        sourceType: 'security',
+        level: 'critical',
+        attentionTier: 'urgent',
+        read: false,
+        createdAt: daysAgoIso(60),
+        updatedAt: daysAgoIso(60)
+      },
+      {
+        id: 'actionable-pending',
+        sourceKey: 'delivery:pkg-3',
+        sourceType: 'mail_delivery',
+        level: 'warning',
+        attentionTier: 'actionable',
+        read: false,
+        createdAt: daysAgoIso(60),
+        updatedAt: daysAgoIso(60),
+        metadata: { deliveryId: 'pkg-3', deliveryStatus: 'out_for_delivery' }
+      },
+      // timestamp mancante -> preservato
+      {
+        id: 'no-ts',
+        sourceKey: 'system:no-ts',
+        sourceType: 'automation',
+        level: 'info',
+        attentionTier: 'informative',
+        read: false
+      }
+    ];
+
+    // 2. Dry-run non muta feed né stats
+    const dry = await n.pruneFeed({ trigger: 'manual', dryRun: true, nowMs });
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.removedCount, 4);
+    assert.deepEqual(dry.breakdown, { resolvedMail: 2, read: 1, informative: 1 });
+    assert.equal(dry.remainingCount, 6);
+    assert.equal(n.feed.length, 10);
+    assert.equal(n.autoPruneStats.lastRunAt, null);
+
+    // 3. Esecuzione reale pruneFeed
+    const run = await n.pruneFeed({ trigger: 'manual', dryRun: false, nowMs });
+    assert.equal(run.dryRun, false);
+    assert.equal(run.removedCount, 4);
+    assert.deepEqual(run.breakdown, { resolvedMail: 2, read: 1, informative: 1 });
+    assert.equal(n.feed.length, 6);
+    const remainingIds = n.feed.map((i) => i.id);
+    assert.ok(remainingIds.includes('deliv-fresh'));
+    assert.ok(remainingIds.includes('read-fresh'));
+    assert.ok(remainingIds.includes('info-fresh'));
+    assert.ok(remainingIds.includes('urgent-pending'));
+    assert.ok(remainingIds.includes('actionable-pending'));
+    assert.ok(remainingIds.includes('no-ts'));
+
+    // 4. dismissedSourceKeys popolato SOLO per resolvedMail
+    assert.equal(n.dismissedSourceKeys.has('delivery:pkg-1'), true);
+    assert.equal(n.dismissedSourceKeys.has('bill:b-1'), true);
+    assert.equal(n.dismissedSourceKeys.has('climate:salone:20'), false);
+    assert.equal(n.dismissedSourceKeys.has('presence:home'), false);
+
+    // 5. Persistenza autoPruneStats al reload
+    const n2 = new Notifier();
+    await n2.loadFeed();
+    assert.equal(n2.feed.length, 6);
+    assert.equal(n2.autoPruneStats.lastRemovedCount, 4);
+    assert.equal(n2.autoPruneStats.totalRemovedCount, 4);
+    assert.equal(n2.autoPruneStats.lastTrigger, 'manual');
+    assert.deepEqual(n2.autoPruneStats.lastBreakdown, { resolvedMail: 2, read: 1, informative: 1 });
+
+    // 6. Test endpoint HTTP reali su Express effimero
+    const app = express();
+    app.use(express.json());
+    registerMailNotificationsRoutes(app, {
+      notifier: n,
+      gmailHub: { getStatus: () => ({}) },
+      deliveryBillingParser: { getDeliveries: () => [], getBills: () => [] },
+      webPushManager: { getPublicKey: () => null, getStatus: () => ({}) },
+      telegramBot: { getStatus: () => ({}) },
+      securitySystem: { getSentinelConfig: () => ({}), getPetReferences: () => [] },
+      calendarHub: { getStatus: () => ({}) },
+      powerWatchdog: { getStatus: () => ({}) },
+      emailSender: { getStatus: () => ({}) }
+    });
+
+    await new Promise((resolve) => {
+      server = http.createServer(app);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const port = server.address().port;
+    const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+      const payload = body ? JSON.stringify(body) : null;
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method,
+        headers: payload
+          ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+          : {}
+      }, (res) => {
+        let raw = '';
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: JSON.parse(raw) });
+          } catch (err) {
+            reject(new Error(`Invalid JSON (${res.statusCode}) from ${method} ${urlPath}: ${raw.slice(0, 200)}`));
+          }
+        });
+      });
+      req.on('error', reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+
+    const feedRes = await reqJson('GET', '/api/notifications/feed?filter=unread&limit=20');
+    assert.equal(feedRes.status, 200);
+    assert.equal(feedRes.data.success, true);
+    assert.ok(feedRes.data.autoPrune && typeof feedRes.data.autoPrune === 'object');
+    assert.equal(feedRes.data.autoPrune.protectedPendingCount, 2);
+
+    const statusRes = await reqJson('GET', '/api/notifications/auto-prune');
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.data.success, true);
+    assert.equal(statusRes.data.feedCount, 6);
+
+    const cfgRes = await reqJson('POST', '/api/notifications/auto-prune/config', {
+      readDays: 5,
+      intervalMinutes: 30,
+      enabled: false
+    });
+    assert.equal(cfgRes.status, 200);
+    assert.equal(cfgRes.data.success, true);
+    assert.equal(cfgRes.data.config.readDays, 5);
+    assert.equal(cfgRes.data.config.intervalMinutes, 30);
+    assert.equal(cfgRes.data.config.enabled, false);
+
+    const legacyCfgRes = await reqJson('POST', '/api/notifications/config', {
+      autoPrune: { informativeDays: 21 }
+    });
+    assert.equal(legacyCfgRes.status, 200);
+    assert.equal(legacyCfgRes.data.notifier.autoPrune.informativeDays, 21);
+
+    const runDryRes = await reqJson('POST', '/api/notifications/auto-prune/run', { dryRun: true });
+    assert.equal(runDryRes.status, 200);
+    assert.equal(runDryRes.data.success, true);
+    assert.equal(runDryRes.data.result.dryRun, true);
+
+    const runRealRes = await reqJson('POST', '/api/notifications/auto-prune/run', { dryRun: false });
+    assert.equal(runRealRes.status, 200);
+    assert.equal(runRealRes.data.success, true);
+    assert.equal(runRealRes.data.result.dryRun, false);
+
+    // 7. Marker UI Vue 3 & cache-busting
+    const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'views', 'NotificationsView.vue'), 'utf8');
+    assert.ok(viewSrc.includes('Auto-pulizia') && viewSrc.includes('Auto-Pulizia &amp; TTL'));
+    assert.ok(viewSrc.includes('saveAutoPruneRules') && viewSrc.includes('runAutoPruneNow'));
+
+    const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'notificationsStore.js'), 'utf8');
+    assert.ok(storeSrc.includes('/api/notifications/auto-prune/config') && storeSrc.includes('/api/notifications/auto-prune/run'));
+
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('/vue/home-vue.js?v=220-autoprune'));
+  } finally {
+    n.stopAutoPruneScheduler();
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    db.get = origDbGet;
+    db.set = origDbSet;
+  }
+});

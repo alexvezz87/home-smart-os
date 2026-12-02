@@ -1,8 +1,45 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import { useNotificationsStore } from '../stores/notificationsStore';
 
 const store = useNotificationsStore();
+
+const autoPruneForm = reactive({
+  enabled: true,
+  resolvedMailDays: 3,
+  readDays: 7,
+  informativeDays: 14,
+  intervalMinutes: 60,
+  preservePendingActionable: true
+});
+
+watch(
+  () => store.autoPrune?.config,
+  (cfg) => {
+    if (!cfg || typeof cfg !== 'object') return;
+    autoPruneForm.enabled = cfg.enabled !== false;
+    autoPruneForm.resolvedMailDays = Number(cfg.resolvedMailDays) || 3;
+    autoPruneForm.readDays = Number(cfg.readDays) || 7;
+    autoPruneForm.informativeDays = Number(cfg.informativeDays) || 14;
+    autoPruneForm.intervalMinutes = Number(cfg.intervalMinutes) || 60;
+    autoPruneForm.preservePendingActionable = cfg.preservePendingActionable !== false;
+  },
+  { immediate: true, deep: true }
+);
+
+const autoPruneEnabled = computed(() => store.autoPrune?.config?.enabled ?? autoPruneForm.enabled);
+const autoPruneEligible = computed(() => Number(store.autoPrune?.eligibleNow) || 0);
+
+function saveAutoPruneRules() {
+  store.saveAutoPruneConfig({
+    enabled: Boolean(autoPruneForm.enabled),
+    resolvedMailDays: Number(autoPruneForm.resolvedMailDays) || 3,
+    readDays: Number(autoPruneForm.readDays) || 7,
+    informativeDays: Number(autoPruneForm.informativeDays) || 14,
+    intervalMinutes: Number(autoPruneForm.intervalMinutes) || 60,
+    preservePendingActionable: Boolean(autoPruneForm.preservePendingActionable)
+  });
+}
 
 const filterTabs = computed(() => [
   { id: 'unread', label: 'Da leggere', count: store.counts.unread },
@@ -162,6 +199,169 @@ function feedbackClass(type) {
             <i v-if="store.busyActionKey === 'clear-archive'" class="fa-solid fa-circle-notch fa-spin mr-1"></i>
             <span>🗑️ Svuota archivio lette</span>
           </button>
+
+          <button
+            type="button"
+            @click="store.toggleAutoPrunePanel()"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all flex items-center gap-1.5"
+            :class="store.autoPrunePanelOpen
+              ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+              : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'"
+            title="Configura pulizia automatica periodica (Auto-Prune / TTL)"
+          >
+            <i class="fa-solid fa-broom text-amber-400"></i>
+            <span>Auto-pulizia</span>
+            <span
+              class="px-1.5 py-0.2 rounded-full text-[10px] font-bold"
+              :class="autoPruneEnabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-700 text-slate-400'"
+            >
+              {{ autoPruneEnabled ? 'ON' : 'OFF' }}
+            </span>
+            <span
+              v-if="autoPruneEligible > 0"
+              class="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-amber-500 text-slate-950 font-bold"
+            >
+              {{ autoPruneEligible }}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Pannello Collassabile Auto-Pulizia & TTL -->
+      <div
+        v-if="store.autoPrunePanelOpen"
+        class="rounded-xl bg-slate-900/75 border border-slate-800 p-4 space-y-4"
+      >
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h3 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <i class="fa-solid fa-clock-rotate-left text-amber-400"></i>
+              <span>Auto-Pulizia &amp; TTL</span>
+            </h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              Rimozione automatica periodica delle notifiche scadute con protezione delle urgenze pendenti.
+            </p>
+          </div>
+          <button
+            type="button"
+            @click="store.toggleAutoPrunePanel(false)"
+            class="text-xs text-slate-400 hover:text-white px-2 py-1"
+            title="Chiudi pannello"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Riepilogo Stato -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div class="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+            <div class="text-[10px] text-slate-400 uppercase">Occupazione feed</div>
+            <div class="text-sm font-bold font-mono text-white mt-0.5">
+              {{ store.autoPrune?.feedCount ?? store.counts.total }} / {{ store.autoPrune?.maxFeed ?? 150 }}
+            </div>
+          </div>
+          <div class="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+            <div class="text-[10px] text-slate-400 uppercase">Pendenti protette</div>
+            <div class="text-sm font-bold font-mono text-rose-300 mt-0.5">
+              {{ store.autoPrune?.protectedPendingCount ?? 0 }}
+            </div>
+          </div>
+          <div class="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+            <div class="text-[10px] text-slate-400 uppercase">Scadute pronte</div>
+            <div class="text-sm font-bold font-mono text-amber-300 mt-0.5">
+              {{ autoPruneEligible }}
+            </div>
+          </div>
+          <div class="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+            <div class="text-[10px] text-slate-400 uppercase">Ultima / Prossima</div>
+            <div class="text-[11px] text-slate-200 mt-0.5 truncate">
+              <span v-if="store.autoPrune?.stats?.lastRunAt">
+                {{ formatDateIt(store.autoPrune.stats.lastRunAt) }} ({{ store.autoPrune.stats.lastTrigger || 'auto' }}, -{{ store.autoPrune.stats.lastRemovedCount ?? 0 }})
+              </span>
+              <span v-else class="text-slate-500">Nessuna esecuzione</span>
+            </div>
+            <div class="text-[10px] text-slate-400 truncate mt-0.5">
+              Prossima: {{ store.autoPrune?.stats?.nextRunAt ? formatDateIt(store.autoPrune.stats.nextRunAt) : 'Disattiva' }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Form Regole Configurabili -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <label class="flex flex-col gap-1">
+            <span class="text-[11px] text-slate-300 font-semibold">Pacchi consegnati / bollette pagate (giorni)</span>
+            <input
+              v-model.number="autoPruneForm.resolvedMailDays"
+              type="number"
+              min="1"
+              max="90"
+              class="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700 text-slate-100 font-mono focus:border-cyan-400 focus:outline-none"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-[11px] text-slate-300 font-semibold">Notifiche già lette (giorni)</span>
+            <input
+              v-model.number="autoPruneForm.readDays"
+              type="number"
+              min="1"
+              max="90"
+              class="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700 text-slate-100 font-mono focus:border-cyan-400 focus:outline-none"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-[11px] text-slate-300 font-semibold">Notifiche informative / automazioni (giorni)</span>
+            <input
+              v-model.number="autoPruneForm.informativeDays"
+              type="number"
+              min="1"
+              max="180"
+              class="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700 text-slate-100 font-mono focus:border-cyan-400 focus:outline-none"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-[11px] text-slate-300 font-semibold">Frequenza controllo (minuti)</span>
+            <input
+              v-model.number="autoPruneForm.intervalMinutes"
+              type="number"
+              min="15"
+              max="1440"
+              class="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700 text-slate-100 font-mono focus:border-cyan-400 focus:outline-none"
+            />
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between flex-wrap gap-3 pt-1 border-t border-slate-800/80">
+          <div class="flex items-center gap-4 flex-wrap text-xs text-slate-200">
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input v-model="autoPruneForm.enabled" type="checkbox" class="rounded border-slate-600 bg-slate-950 text-cyan-500" />
+              <span>Auto-pulizia periodica attiva</span>
+            </label>
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input v-model="autoPruneForm.preservePendingActionable" type="checkbox" class="rounded border-slate-600 bg-slate-950 text-cyan-500" />
+              <span>Preserva sempre notifiche urgenti o actionable pendenti</span>
+            </label>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              :disabled="store.savingAutoPrune"
+              @click="saveAutoPruneRules()"
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-cyan-600/90 hover:bg-cyan-500 text-white transition-all disabled:opacity-60 flex items-center gap-1.5"
+            >
+              <i v-if="store.savingAutoPrune" class="fa-solid fa-circle-notch fa-spin"></i>
+              <span>Salva regole</span>
+            </button>
+            <button
+              type="button"
+              :disabled="store.runningAutoPrune"
+              @click="store.runAutoPruneNow()"
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-600/90 hover:bg-amber-500 text-white transition-all disabled:opacity-60 flex items-center gap-1.5"
+            >
+              <i v-if="store.runningAutoPrune" class="fa-solid fa-circle-notch fa-spin"></i>
+              <span>Pulisci ora</span>
+            </button>
+          </div>
         </div>
       </div>
 
