@@ -168,6 +168,14 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 - **Configurazione `.env` & Endpoint**: `EmailSender` (`src/email-sender.js`) legge `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` e `ALERT_EMAIL_TO` (fallback `ALLOWED_GOOGLE_EMAILS`) senza mai esporre la password via API. Endpoint protetti: `GET /api/power-watchdog/status`, `POST /api/power-watchdog/config`, `POST /api/power-watchdog/test-email`.
 - **Probe TCP Attivi LAN (`30s`, `#236`)**: `_collectProbeSnapshot()` esegue esclusivamente probe TCP diretti ogni `30s` (3 check = ~90s con isteresi default) su Iliadbox (`host:port`, senza fallback temporale stale da 150s), Hue Bridge (`:80`/`:443`, mai bypassato da `sseConnected` half-open) e telecamere LAN (`Map`, `Array` o plain `Object`, porta `rtspPort || 554`, deduplica `ip:port`; esclusa `:56800` Haier). La connessione Cloud MQTT Meross (`isConnected`) è esclusa dal conteggio nodi 230V e il carico casa legge `totalWatts ?? totalPowerW`. Gli avvisi blackout/ripristino usano `force: true` su `Notifier` con fallback diretto su `emailSender.sendAlertEmail()`.
 
+### Diario Giornaliero Volvo EX30 — Geocoding & Routing (`src/trips-geo-service.js`, `#227`)
+- **Zero API Key & Privacy**:
+  - **OpenStreetMap Nominatim** (primario, rate-limited `1050ms`) + **Photon Komoot** (fallback) + retry senza numero civico per risolvere gli indirizzi dei viaggi in coordinate `{ lat, lng }`.
+  - **Cache TiDB Cloud (`kv_store`: `volvo-trips-geocode-cache`)**: ogni indirizzo è geocodificato una sola volta e persistito cifrato AES-256-GCM su TiDB (negative cache 7 giorni), senza mai scrivere indirizzi o coordinate sul filesystem locale.
+  - **OSRM (`router.project-osrm.org`)**: calcolo percorso stradale GeoJSON (`overview=simplified`) con cache LRU in RAM (500 tratte) e fallback automatico a linea diretta in caso di timeout/offline.
+  - **CartoDB Dark Matter & Google Maps URL**: render su mappa scura Leaflet (`L.divIcon` senza asset PNG esterni) e link diretto `https://www.google.com/maps/dir/?api=1&...` per aprire l'itinerario completo su Google Maps.
+- **Endpoint API**: `GET /api/ev-climate/volvo/trips/calendar`, `GET /api/ev-climate/volvo/trips/daily`, `GET /api/ev-climate/volvo/trips/daily/route`.
+
 ### Comfort Boost Vocale & Routine Google Home (`#138`)
 - **Endpoint Protetto `POST /api/assistant/comfort-boost`**: accetta `{ intent: 'cold'|'hot', room?, deltaC?, text?, humanConfirmed? }` e delega a `handleComfortBoost()` (`src/assistant.js`) con risoluzione stanza a cascata, rispetto dei guardrail `ai-gateway`, estensione override `45–60 min` su `ClimateOptimizer` ed evento `climate:manual_override` su `EventBus`.
 

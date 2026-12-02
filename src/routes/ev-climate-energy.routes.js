@@ -95,6 +95,34 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
     }
   });
 
+  app.get('/api/ev-climate/volvo/trips/calendar', (req, res) => {
+    try {
+      const { category } = req.query || {};
+      res.json({ success: true, data: services.volvoTripsSync.getCalendarIndex({ category }) });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/ev-climate/volvo/trips/daily', (req, res) => {
+    try {
+      const { date, category } = req.query || {};
+      res.json({ success: true, data: services.volvoTripsSync.getDailyTimeline({ date, category }) });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/ev-climate/volvo/trips/daily/route', async (req, res) => {
+    try {
+      const { date, category } = req.query || {};
+      const data = await services.volvoTripsSync.getDailyRoute({ date, category });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
   app.get('/api/ev-climate/volvo/trips/drive-oauth', async (req, res) => {
     try {
       const { folder } = req.query || {};
