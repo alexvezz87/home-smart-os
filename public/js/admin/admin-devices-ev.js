@@ -191,24 +191,39 @@ Object.assign(window.AdminManager.prototype, {
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             ${plugs.map(p => {
-              const isKitchen = p.name && p.name.toLowerCase().includes('cucina');
+              const isKitchen = Boolean(p.name && p.name.toLowerCase().includes('cucina'));
+              const plugId = p.uuid || p.id || p.name || '';
+              const isOn = typeof p.isOn === 'boolean' ? p.isOn : Number(p.powerW || 0) > 0;
+              const escAttr = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+              const escId = escAttr(plugId);
+              const escName = escAttr(p.name || plugId);
               return `
-                <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/30 bg-amber-950/10' : 'border-slate-800'} space-y-2">
-                  <div class="flex items-center justify-between">
+                <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/30 bg-amber-950/10' : isOn ? 'border-emerald-500/30' : 'border-slate-800'} space-y-2">
+                  <div class="flex items-center justify-between gap-2">
                     <span class="font-bold text-white text-xs truncate flex items-center gap-1.5">
                       <i class="fa-solid fa-plug text-sky-400 text-[10px]"></i>
-                      <span class="truncate">${p.name}</span>
+                      <span class="truncate">${escName}</span>
                     </span>
-                    <span class="w-2 h-2 rounded-full ${p.powerW > 5 ? 'bg-amber-400 animate-ping' : 'bg-slate-600'}"></span>
+                    <button type="button"
+                            role="switch"
+                            aria-checked="${isOn}"
+                            aria-label="${isOn ? 'Spegni' : 'Accendi'} ${escName}"
+                            data-plug-id="${escId}"
+                            data-plug-name="${escName}"
+                            onclick="event.stopPropagation(); window.energyManager?.togglePlug(this.dataset.plugId, this.dataset.plugName, ${!isOn}, event, this)"
+                            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all shrink-0 ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30' : 'bg-slate-800/90 text-slate-400 border-slate-700 hover:bg-slate-700/80 hover:text-slate-200'}">
+                      <span class="w-1.5 h-1.5 rounded-full ${isOn ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
+                      <span>${isOn ? 'ON' : 'OFF'}</span>
+                    </button>
                   </div>
 
                   <div class="flex items-baseline justify-between pt-1 border-t border-slate-800/80">
                     <div>
                       <span class="text-lg font-black text-amber-300 font-mono">${p.powerW || 0} W</span>
-                      <span class="text-[10px] text-slate-400 font-mono block">${p.voltage || 230} V</span>
+                      <span class="text-[10px] text-slate-400 font-mono block">${p.voltageV || p.voltage || 230} V</span>
                     </div>
-                    <span class="text-[10.5px] font-bold ${p.powerW > 0 ? 'text-emerald-400' : 'text-slate-500'}">
-                      ${p.powerW > 0 ? 'In funzione' : 'Standby'}
+                    <span class="text-[10.5px] font-bold ${isOn ? 'text-emerald-400' : 'text-slate-500'}">
+                      ${isOn ? (Number(p.powerW || 0) > 0 ? 'In funzione' : 'Accesa') : 'Spenta'}
                     </span>
                   </div>
                 </div>

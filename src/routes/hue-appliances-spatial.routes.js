@@ -683,7 +683,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         ? Boolean(req.body.on)
         : Boolean(req.body.state);
       await services.mcp.toggleDevice(id, targetState);
-      res.json({ success: true, message: `Dispositivo impostato a ${targetState ? 'acceso' : 'spento'}` });
+      res.json({ success: true, isOn: targetState, message: `Dispositivo impostato a ${targetState ? 'acceso' : 'spento'}` });
     } catch (error) {
       console.error('[API /api/device/toggle Error]:', error.message);
       res.status(500).json({ success: false, error: error.message });

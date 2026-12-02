@@ -4688,7 +4688,7 @@ test('MerossEnergy (#153): togglePlugByName risolve alias Angolo Lettura -> Ango
   merossEnergy.metricsByName.set('angolo bar', { name: 'Angolo bar', uuid: 'uuid-angolo-bar', powerW: 0, isOn: false });
 
   const res = await merossEnergy.togglePlugByName('Angolo Lettura', true);
-  assert.deepEqual(res, { success: true, name: 'Angolo bar', state: true });
+  assert.deepEqual(res, { success: true, uuid: 'uuid-angolo-bar', name: 'Angolo bar', state: true });
   assert.deepEqual(toggledState, { ch: 0, state: true });
   assert.equal(merossEnergy.relayStateByName.get('angolo bar'), true);
   assert.equal(merossEnergy.metricsByName.get('angolo bar').isOn, true);
@@ -4708,7 +4708,7 @@ test('MerossEnergy (#153): togglePlugByName risolve alias Angolo Lettura -> Ango
     }
   });
   const resRenamed = await merossEnergy.togglePlugByName('Angolo Lettura', false);
-  assert.deepEqual(resRenamed, { success: true, name: 'Angolo lettura', state: false });
+  assert.deepEqual(resRenamed, { success: true, uuid: 'uuid-angolo-lettura', name: 'Angolo lettura', state: false });
   assert.deepEqual(toggledRenamed, { ch: 0, state: false });
   assert.equal(merossEnergy.relayStateByName.get('angolo lettura'), false);
 });
@@ -10010,5 +10010,93 @@ test('#245 Clima ECO con Persona Fidata accreditata e zero rimbalzo al rientro r
     securitySystem._iliadboxClient = origSecIliad;
     db.get = origDbGet;
     db.set = origDbSet;
+  }
+});
+
+test('#219 Toggle diretto ON/OFF sulle card Prese Smart Meross (backend + Vue 3 + legacy/admin)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const merossEnergy = require('../src/meross-energy');
+
+  const root = path.join(__dirname, '..');
+  const testUuid = 'test-uuid-plug-219';
+  const testName = 'Presa Test 219';
+  const testNameLower = testName.toLowerCase();
+
+  const hadDevice = merossEnergy.devicesMap.has(testUuid);
+  const prevDevice = merossEnergy.devicesMap.get(testUuid);
+  const hadMetric = merossEnergy.metricsByName.has(testNameLower);
+  const prevMetric = merossEnergy.metricsByName.get(testNameLower);
+  const hadRelay = merossEnergy.relayStateByName.has(testNameLower);
+  const prevRelay = merossEnergy.relayStateByName.get(testNameLower);
+  const prevQueryElectricity = merossEnergy.queryDeviceElectricity;
+
+  try {
+    const calls = [];
+    merossEnergy.queryDeviceElectricity = () => {};
+    merossEnergy.devicesMap.set(testUuid, {
+      def: { uuid: testUuid, devName: testName, onlineStatus: 1 },
+      device: {
+        controlToggleX(channel, state, cb) {
+          calls.push({ channel, state });
+          cb(null, { ok: true });
+        }
+      }
+    });
+    merossEnergy.metricsByName.set(testNameLower, {
+      name: testName,
+      isOn: false,
+      powerW: 120.5,
+      currentA: 0.52,
+      voltageV: 230,
+      updatedAt: 0
+    });
+
+    // 1. Accensione tramite UUID
+    const onRes = await merossEnergy.togglePlugByName(testUuid, true);
+    assert.deepEqual(onRes, { success: true, uuid: testUuid, name: testName, state: true });
+    assert.deepEqual(calls[0], { channel: 0, state: true });
+    assert.equal(merossEnergy.relayStateByName.get(testNameLower), true);
+    assert.equal(merossEnergy.metricsByName.get(testNameLower).isOn, true);
+
+    // 2. Spegnimento tramite UUID -> azzera powerW e currentA
+    const offRes = await merossEnergy.togglePlugByName(testUuid, false);
+    assert.deepEqual(offRes, { success: true, uuid: testUuid, name: testName, state: false });
+    assert.deepEqual(calls[1], { channel: 0, state: false });
+    assert.equal(merossEnergy.relayStateByName.get(testNameLower), false);
+    const mAfterOff = merossEnergy.metricsByName.get(testNameLower);
+    assert.equal(mAfterOff.isOn, false);
+    assert.equal(mAfterOff.powerW, 0);
+    assert.equal(mAfterOff.currentA, 0);
+
+    // 3. Guardrail route POST /api/device/:id/toggle include isOn
+    const routeSrc = fs.readFileSync(path.join(root, 'src/routes/hue-appliances-spatial.routes.js'), 'utf8');
+    assert.match(routeSrc, /res\.json\(\{\s*success:\s*true,\s*isOn:\s*targetState/);
+
+    // 4. Guardrail Vue 3 store & view
+    const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+    assert.match(storeSrc, /async togglePlug\(plug/);
+    assert.match(storeSrc, /\/api\/device\/\$\{encodeURIComponent\(identifier\)\}\/toggle/);
+
+    const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+    assert.match(viewSrc, /<div[\s\S]*?v-for="p in store\.plugs"[\s\S]*?role="button"/);
+    assert.match(viewSrc, /<button[\s\S]*?role="switch"[\s\S]*?@click\.stop="store\.togglePlug\(p\)"/);
+
+    // 5. Guardrail Legacy & Admin JS
+    const legacyEnergySrc = fs.readFileSync(path.join(root, 'public/js/energy.js'), 'utf8');
+    assert.match(legacyEnergySrc, /async togglePlug\(/);
+    assert.match(legacyEnergySrc, /event\.stopPropagation\(\);\s*window\.energyManager\.togglePlug\(/);
+
+    const adminDevicesSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+    assert.match(adminDevicesSrc, /role="switch"/);
+    assert.match(adminDevicesSrc, /event\.stopPropagation\(\);\s*window\.energyManager\?\.togglePlug\(/);
+  } finally {
+    merossEnergy.queryDeviceElectricity = prevQueryElectricity;
+    if (hadDevice) merossEnergy.devicesMap.set(testUuid, prevDevice);
+    else merossEnergy.devicesMap.delete(testUuid);
+    if (hadMetric) merossEnergy.metricsByName.set(testNameLower, prevMetric);
+    else merossEnergy.metricsByName.delete(testNameLower);
+    if (hadRelay) merossEnergy.relayStateByName.set(testNameLower, prevRelay);
+    else merossEnergy.relayStateByName.delete(testNameLower);
   }
 });
