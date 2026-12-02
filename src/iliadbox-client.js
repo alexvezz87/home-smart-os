@@ -273,6 +273,7 @@ class IliadboxClient {
     const previousAnyHome = this.presence.lastUpdated ? this.presence.anyHome : null;
     let stateChanged = false;
     const graceMs = Math.max(0, Number(this.config.awayGraceSeconds ?? DEFAULT_GRACE_SECONDS)) * 1000;
+    const pendingEvents = [];
 
     const updatePerson = (key, label, configuredMacs) => {
       const person = this.presence[key];
@@ -290,7 +291,7 @@ class IliadboxClient {
           const prev = person.status;
           person.status = 'home';
           stateChanged = true;
-          eventBus.publish('presence:changed', {
+          pendingEvents.push({
             person: label,
             status: 'home',
             previous: prev,
@@ -307,7 +308,7 @@ class IliadboxClient {
             person.status = 'away';
             person.awaySince = null;
             stateChanged = true;
-            eventBus.publish('presence:changed', {
+            pendingEvents.push({
               person: label,
               status: 'away',
               previous: 'home',
@@ -326,6 +327,13 @@ class IliadboxClient {
     updatePerson('cinzia', 'Cinzia', this.config.cinziaMacs);
 
     const currentAnyHome = this.presence.alex.status === 'home' || this.presence.cinzia.status === 'home';
+    this.presence.anyHome = currentAnyHome;
+    this.presence.lastUpdated = new Date(nowMs).toISOString();
+
+    for (const evt of pendingEvents) {
+      eventBus.publish('presence:changed', evt);
+    }
+
     if (previousAnyHome !== null && previousAnyHome !== currentAnyHome) {
       eventBus.publish('presence:changed', {
         person: 'Casa',
@@ -335,9 +343,6 @@ class IliadboxClient {
         source: 'iliadbox'
       });
     }
-
-    this.presence.anyHome = currentAnyHome;
-    this.presence.lastUpdated = new Date(nowMs).toISOString();
 
     if (stateChanged) {
       db.set(STATE_DB_KEY, {

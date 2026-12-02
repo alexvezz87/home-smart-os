@@ -161,7 +161,7 @@ module.exports = {
         armedWhileHome: !awayNow
       };
       this.stopSentinelPatrol();
-      eventLogger.log('security', '🤝 Persona fidata accreditata temporaneamente: notifiche e analisi AI Sentinella sospese fino al rientro', { source });
+      eventLogger.log('security', '🤝 Persona fidata accreditata temporaneamente: notifiche, analisi AI Sentinella sospese e climatizzazione mantenuta in modalità comfort fino al rientro', { source });
     } else {
       this._sentinelConfig.trustedGuest = {
         active: false,
@@ -173,7 +173,7 @@ module.exports = {
       if (this._sentinelConfig.enabled && this._isCasaAway()) {
         this.startSentinelPatrol();
       }
-      eventLogger.log('security', '🛡️ Accredito temporaneo Persona Fidata terminato: Sentinella riattivata', { source });
+      eventLogger.log('security', '🛡️ Accredito temporaneo Persona Fidata terminato: Sentinella riattivata e climatizzazione allineata alla presenza reale', { source });
     }
 
     await db.set('sentinel-config', this._sentinelConfig, false);
