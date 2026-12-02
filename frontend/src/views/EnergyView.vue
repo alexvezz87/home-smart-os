@@ -314,7 +314,7 @@ function billDueBadge(bill) {
 }
 
 function activePlugLive(plug) {
-  return Number(plug?.powerW) > 0;
+  return typeof plug?.isOn === 'boolean' ? plug.isOn : Number(plug?.powerW) > 0;
 }
 </script>
 
@@ -707,21 +707,55 @@ function activePlugLive(plug) {
                   Nessuna presa Meross rilevata.
                 </div>
                 <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <button
+                  <div
                     v-for="p in store.plugs"
                     :key="p.uuid || p.id || p.name"
-                    type="button"
+                    role="button"
+                    tabindex="0"
                     @click="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
-                    class="p-4 rounded-xl bg-slate-900/75 hover:bg-slate-800/80 border border-slate-800 text-left space-y-2 transition-all"
+                    @keydown.enter.self="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
+                    @keydown.space.self.prevent="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
+                    :class="[
+                      'p-4 rounded-xl bg-slate-900/75 hover:bg-slate-800/80 border text-left space-y-2 transition-all cursor-pointer',
+                      activePlugLive(p) ? 'border-emerald-500/30' : 'border-slate-800'
+                    ]"
                   >
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-xs font-bold text-white truncate">{{ p.name }}</span>
-                      <span
-                        v-if="p.isStandbyVampire"
-                        class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                      >
-                        Standby
-                      </span>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <span
+                          v-if="p.isStandbyVampire"
+                          class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                        >
+                          Standby
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          :aria-checked="activePlugLive(p)"
+                          :aria-label="`${activePlugLive(p) ? 'Spegni' : 'Accendi'} ${p.name}`"
+                          :disabled="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
+                          @click.stop="store.togglePlug(p)"
+                          @keydown.stop
+                          :class="[
+                            'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all disabled:opacity-60',
+                            activePlugLive(p)
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                              : 'bg-slate-800/90 text-slate-400 border-slate-700 hover:bg-slate-700/80 hover:text-slate-200'
+                          ]"
+                        >
+                          <i
+                            v-if="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
+                            class="fa-solid fa-circle-notch fa-spin text-[9px]"
+                          ></i>
+                          <span
+                            v-else
+                            class="w-1.5 h-1.5 rounded-full"
+                            :class="activePlugLive(p) ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]' : 'bg-slate-500'"
+                          ></span>
+                          <span>{{ activePlugLive(p) ? 'ON' : 'OFF' }}</span>
+                        </button>
+                      </div>
                     </div>
                     <div class="text-xl font-black font-mono text-cyan-300">{{ Number(p.powerW || 0).toFixed(1) }} W</div>
                     <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
@@ -734,7 +768,7 @@ function activePlugLive(plug) {
                     >
                       ☕ Angolo Snack &amp; Colazione
                     </div>
-                  </button>
+                  </div>
                 </div>
               </div>
             </template>

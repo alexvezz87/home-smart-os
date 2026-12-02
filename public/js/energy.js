@@ -317,6 +317,15 @@ class EnergyManager {
     `;
   }
 
+  _escAttr(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
   _renderPlugsPane(plugs) {
     return `
       <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-4">
@@ -334,21 +343,37 @@ class EnergyManager {
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           ${plugs.map(p => {
-            const isKitchen = p.name && p.name.toLowerCase().includes('cucina');
+            const isKitchen = Boolean(p.name && p.name.toLowerCase().includes('cucina'));
+            const plugId = p.uuid || p.id || p.name || '';
+            const isOn = typeof p.isOn === 'boolean' ? p.isOn : Number(p.powerW || 0) > 0;
+            const escId = this._escAttr(plugId);
+            const escName = this._escAttr(p.name || plugId);
             return `
-              <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/40 bg-amber-950/10' : 'border-slate-800'} hover:border-sky-500/40 transition-colors cursor-pointer space-y-2 flex flex-col justify-between"
-                   onclick="window.energyManager.openPlugDetail('${p.name}', '${p.id}', ${Boolean(p.powerW > 0)}, ${isKitchen})">
+              <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/40 bg-amber-950/10' : isOn ? 'border-emerald-500/30' : 'border-slate-800'} hover:border-sky-500/40 transition-colors cursor-pointer space-y-2 flex flex-col justify-between"
+                   data-plug-id="${escId}"
+                   data-plug-name="${escName}"
+                   onclick="window.energyManager.openPlugDetail(this.dataset.plugName, this.dataset.plugId, ${isOn}, ${isKitchen})">
                 <div>
-                  <div class="flex items-center justify-between mb-1.5">
+                  <div class="flex items-center justify-between gap-2 mb-1.5">
                     <span class="font-bold text-white text-xs truncate flex items-center gap-1.5">
                       <i class="fa-solid fa-plug text-sky-400 text-[10px]"></i>
-                      <span class="truncate">${p.name}</span>
+                      <span class="truncate">${this._escapeHtml(p.name)}</span>
                     </span>
-                    <span class="w-2 h-2 rounded-full ${p.powerW > 5 ? 'bg-amber-400 animate-ping' : 'bg-slate-600'}"></span>
+                    <button type="button"
+                            role="switch"
+                            aria-checked="${isOn}"
+                            aria-label="${isOn ? 'Spegni' : 'Accendi'} ${escName}"
+                            data-plug-id="${escId}"
+                            data-plug-name="${escName}"
+                            onclick="event.stopPropagation(); window.energyManager.togglePlug(this.dataset.plugId, this.dataset.plugName, ${!isOn}, event, this)"
+                            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all shrink-0 ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30' : 'bg-slate-800/90 text-slate-400 border-slate-700 hover:bg-slate-700/80 hover:text-slate-200'}">
+                      <span class="w-1.5 h-1.5 rounded-full ${isOn ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
+                      <span>${isOn ? 'ON' : 'OFF'}</span>
+                    </button>
                   </div>
                   <div class="flex items-baseline justify-between">
                     <span class="text-xl font-black text-amber-300 font-mono">${p.powerW || 0} W</span>
-                    <span class="text-[10px] text-slate-400 font-mono">${p.voltage || 230}V</span>
+                    <span class="text-[10px] text-slate-400 font-mono">${p.voltageV || p.voltage || 230}V</span>
                   </div>
 
                   ${isKitchen ? `
@@ -1326,6 +1351,74 @@ class EnergyManager {
       this.loadExtraBills('all');
     } catch (err) {
       window.showToast?.(this._escapeHtml(err.message), 'error');
+    }
+  }
+
+  async togglePlug(identifier, name, targetState, evt, btnEl) {
+    evt?.stopPropagation?.();
+    const id = String(identifier || name || '').trim();
+    const plugName = name || id;
+    if (!id) return false;
+
+    const nextState = Boolean(targetState);
+    const prevHtml = btnEl ? btnEl.innerHTML : null;
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.classList.add('opacity-60');
+      btnEl.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-[9px]"></i><span>...</span>';
+    }
+
+    try {
+      const res = await fetch(`/api/device/${encodeURIComponent(id)}/toggle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetState: nextState, state: nextState })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || `Errore comando presa ${plugName}`);
+      }
+
+      const matchesPlug = (item) => {
+        if (!item) return false;
+        const itemId = String(item.uuid || item.id || item.name || '').trim();
+        return itemId === id || (plugName && item.name === plugName);
+      };
+
+      const applyLocalState = (list) => {
+        if (!Array.isArray(list)) return;
+        const found = list.find(matchesPlug);
+        if (found) {
+          found.isOn = nextState;
+          if (!nextState) {
+            found.powerW = 0;
+            found.currentA = 0;
+            found.hourlyCostEur = 0;
+          }
+        }
+      };
+
+      applyLocalState(this._energyAiCache?.plugs);
+      applyLocalState(window.homeData?.energySummary?.plugs);
+
+      window.showToast?.(`${plugName}: ${nextState ? 'Accesa' : 'Spenta'}`, 'success');
+      this.renderView(true);
+      if (document.getElementById('admin-view') && !document.getElementById('admin-view').classList.contains('hidden')) {
+        window.adminManager?.renderView?.();
+      }
+      setTimeout(() => {
+        this.renderView(false);
+        window.loadDashboard?.();
+      }, 900);
+      return true;
+    } catch (err) {
+      window.showToast?.(err?.message || `Errore comando presa ${plugName}`, 'error');
+      if (btnEl && prevHtml !== null) {
+        btnEl.disabled = false;
+        btnEl.classList.remove('opacity-60');
+        btnEl.innerHTML = prevHtml;
+      }
+      return false;
     }
   }
 }

@@ -913,10 +913,24 @@ class MerossEnergyService {
           resolve(res);
         });
       });
+      const matchedUuid = partialMatch.def?.uuid || Array.from(this.devicesMap.entries()).find(([, v]) => v === partialMatch)?.[0] || null;
       this.relayStateByName.set(devName, Boolean(targetState));
       const m = this.metricsByName.get(devName);
-      if (m) m.isOn = Boolean(targetState);
-      return { success: true, name: partialMatch.def.devName, state: Boolean(targetState) };
+      if (m) {
+        m.isOn = Boolean(targetState);
+        m.updatedAt = Date.now();
+        if (!targetState) {
+          m.powerW = 0;
+          m.currentA = 0;
+        }
+      }
+      if (matchedUuid) {
+        const t = setTimeout(() => {
+          this.queryDeviceElectricity(matchedUuid, partialMatch.device, partialMatch.def?.devName || '');
+        }, 800);
+        if (typeof t.unref === 'function') t.unref();
+      }
+      return { success: true, uuid: matchedUuid, name: partialMatch.def?.devName || '', state: Boolean(targetState) };
     }
     return null;
   }

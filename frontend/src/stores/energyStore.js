@@ -3,6 +3,10 @@ import { defineStore } from 'pinia';
 const MONTH_SHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
 const MONTH_LOWER = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 
+function isPlugOn(plug) {
+  return typeof plug?.isOn === 'boolean' ? plug.isOn : Number(plug?.powerW) > 0;
+}
+
 export const useEnergyStore = defineStore('energy', {
   state: () => ({
     activeTab: typeof localStorage !== 'undefined'
@@ -494,6 +498,87 @@ export const useEnergyStore = defineStore('energy', {
 
     closePlugDetail() {
       this.plugDetailModal.open = false;
+    },
+
+    async togglePlug(plug, forcedState) {
+      const identifier = String(plug?.uuid || plug?.id || plug?.name || '').trim();
+      const plugName = plug?.name || identifier;
+      if (!identifier) return false;
+
+      const currentOn = isPlugOn(plug);
+      const targetState = typeof forcedState === 'boolean' ? forcedState : !currentOn;
+      const actionKey = `plug:${identifier}`;
+      if (this.busyActionKey === actionKey) return false;
+
+      this.busyActionKey = actionKey;
+      try {
+        const res = await fetch(`/api/device/${encodeURIComponent(identifier)}/toggle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetState, state: targetState })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success) {
+          const msg = json?.error || `Errore comando presa ${plugName}`;
+          this.setFeedback('error', msg);
+          if (typeof window !== 'undefined') window.showToast?.(msg, 'error');
+          return false;
+        }
+
+        const matchesPlug = (item) => {
+          if (!item) return false;
+          const itemId = String(item.uuid || item.id || item.name || '').trim();
+          return itemId === identifier || (plugName && item.name === plugName);
+        };
+
+        if (Array.isArray(this.energyAi?.plugs)) {
+          const found = this.energyAi.plugs.find(matchesPlug);
+          if (found) {
+            found.isOn = targetState;
+            if (!targetState) {
+              found.powerW = 0;
+              found.currentA = 0;
+              found.hourlyCostEur = 0;
+            }
+          }
+        }
+
+        if (typeof window !== 'undefined' && Array.isArray(window.homeData?.energySummary?.plugs)) {
+          const homeFound = window.homeData.energySummary.plugs.find(matchesPlug);
+          if (homeFound) {
+            homeFound.isOn = targetState;
+            if (!targetState) {
+              homeFound.powerW = 0;
+              homeFound.currentA = 0;
+              homeFound.hourlyCostEur = 0;
+            }
+          }
+        }
+
+        if (
+          this.plugDetailModal.open &&
+          (this.plugDetailModal.identifier === identifier || (plugName && this.plugDetailModal.name === plugName))
+        ) {
+          this.plugDetailModal.isOn = targetState;
+        }
+
+        if (typeof window !== 'undefined') {
+          window.showToast?.(`${plugName}: ${targetState ? 'Accesa' : 'Spenta'}`, 'success');
+        }
+
+        setTimeout(() => {
+          this.loadIntelligence({ silent: true });
+          if (typeof window !== 'undefined') window.loadDashboard?.();
+        }, 900);
+        return true;
+      } catch (err) {
+        const msg = err?.message || `Errore di rete comando presa ${plugName}`;
+        this.setFeedback('error', msg);
+        if (typeof window !== 'undefined') window.showToast?.(msg, 'error');
+        return false;
+      } finally {
+        if (this.busyActionKey === actionKey) this.busyActionKey = null;
+      }
     },
 
     async loadThermalAnalytics({ silent = false } = {}) {
