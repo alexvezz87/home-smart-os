@@ -3001,7 +3001,7 @@ test('Google Calendar (Alex): scope differenziato, promemoria, 1-tap da Gmail e 
   const urlAlex = await gmail.getAuthUrl('alex');
   const urlCinzia = await gmail.getAuthUrl('cinzia');
   assert.ok(decodeURIComponent(urlAlex).includes('calendar.events'), 'Alex deve includere scope calendar.events');
-  assert.ok(decodeURIComponent(urlCinzia).includes('gmail.readonly'), 'Cinzia deve includere gmail.readonly');
+  assert.ok(decodeURIComponent(urlCinzia).includes('gmail.modify'), 'Cinzia deve includere gmail.modify');
   assert.ok(!decodeURIComponent(urlCinzia).includes('calendar.events'), 'Cinzia NON deve includere calendar.events');
 
   // 2. CalendarHub.checkUpcomingReminders(nowMs): evento +20m inviato una sola volta, evento +90m ignorato
@@ -9657,12 +9657,203 @@ test('#220 Auto-Prune / TTL Centro Notifiche: regole TTL, protezione pendenti, d
     assert.ok(storeSrc.includes('/api/notifications/auto-prune/config') && storeSrc.includes('/api/notifications/auto-prune/run'));
 
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-    assert.ok(indexHtml.includes('/vue/home-vue.js?v=220-autoprune'));
+    assert.ok(indexHtml.includes('/vue/home-vue.js?v='));
   } finally {
     n.stopAutoPruneScheduler();
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
+    db.get = origDbGet;
+    db.set = origDbSet;
+  }
+});
+
+test('#247 Anti-ricomparsa notifiche mail & cestino Gmail automatico alla lettura', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const axios = require('axios');
+  const db = require('../src/db');
+  const { GmailHub } = require('../src/gmail-hub');
+  const { DeliveryBillingParser } = require('../src/delivery-billing-parser');
+  const { Notifier } = require('../src/notifier');
+
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const origAxiosPost = axios.post;
+  const memDb = new Map();
+  db.get = async (k) => (memDb.has(k) ? JSON.parse(JSON.stringify(memDb.get(k))) : null);
+  db.set = async (k, v) => { memDb.set(k, JSON.parse(JSON.stringify(v))); return true; };
+
+  const n = new Notifier();
+  try {
+    // 1. _upsertDelivery preserva status === 'delivered' e accumula gmailMessageIds
+    const parser = new DeliveryBillingParser();
+    const feedUpserts = [];
+    parser.notifier = {
+      upsertFeedItem: async (item) => { feedUpserts.push(item); }
+    };
+
+    const d1 = parser._upsertDelivery(
+      { trackingNumber: 'TRK-247', store: 'Shop', courier: 'DHL', status: 'in_transit' },
+      { id: 'msg-1', account: 'alex', subject: 'Spedizione partita', from: 'noreply@example.com' }
+    );
+    assert.equal(d1.status, 'in_transit');
+    assert.deepEqual(d1.gmailMessageIds, ['msg-1']);
+
+    parser.deliveries[0].status = 'delivered';
+    const d2 = parser._upsertDelivery(
+      { trackingNumber: 'TRK-247', store: 'Shop', courier: 'DHL', status: 'out_for_delivery' },
+      { id: 'msg-2', account: 'alex', subject: 'Aggiornamento', from: 'noreply@example.com' }
+    );
+    assert.equal(d2.status, 'delivered');
+    assert.deepEqual(d2.gmailMessageIds, ['msg-1', 'msg-2']);
+
+    // 2. _syncDeliveriesAndBillsToNotifierFeed() salta consegne delivered
+    parser._upsertDelivery(
+      { trackingNumber: 'TRK-248', store: 'Shop', courier: 'GLS', status: 'in_transit' },
+      { id: 'msg-3', account: 'cinzia', subject: 'In transito', from: 'noreply@example.com' }
+    );
+    await parser._syncDeliveriesAndBillsToNotifierFeed();
+    assert.equal(feedUpserts.length, 1);
+    assert.equal(feedUpserts[0].sourceKey, 'delivery:trk:TRK-248');
+    assert.equal(feedUpserts[0].metadata.gmailAccount, 'cinzia');
+    assert.deepEqual(feedUpserts[0].metadata.gmailMessageIds, ['msg-3']);
+
+    // 3. pruneFeed() aggiunge delivery:* / bill:* a dismissedSourceKeys anche per regola 'read'
+    await n.loadConfig();
+    const nowMs = Date.now();
+    const oldReadTs = new Date(nowMs - 10 * 86400000).toISOString();
+    n.feed = [
+      {
+        id: 'n-del-read',
+        sourceKey: 'delivery:trk:TRK-OLD',
+        sourceType: 'mail_delivery',
+        category: 'mail',
+        read: true,
+        readAt: oldReadTs,
+        createdAt: oldReadTs,
+        updatedAt: oldReadTs,
+        metadata: { deliveryStatus: 'in_transit' }
+      },
+      {
+        id: 'n-bill-read',
+        sourceKey: 'bill:bill:test:2026-01-01',
+        sourceType: 'mail_bill',
+        category: 'energy',
+        read: true,
+        readAt: oldReadTs,
+        createdAt: oldReadTs,
+        updatedAt: oldReadTs,
+        metadata: { billStatus: 'pending' }
+      }
+    ];
+    const pruneRes = await n.pruneFeed({ trigger: 'manual', dryRun: false, nowMs });
+    assert.equal(pruneRes.removedCount, 2);
+    assert.equal(pruneRes.breakdown.read, 2);
+    assert.equal(n.dismissedSourceKeys.has('delivery:trk:TRK-OLD'), true);
+    assert.equal(n.dismissedSourceKeys.has('bill:bill:test:2026-01-01'), true);
+
+    // 4. GmailHub.hasMailModifyAccess() e trashMessages()
+    const gh = new GmailHub();
+    gh.tokens.alex = {
+      accessToken: 'tok-ro',
+      expiresAt: Date.now() + 3600000,
+      scope: 'https://www.googleapis.com/auth/gmail.readonly',
+      authExpired: false
+    };
+    assert.equal(gh.hasMailModifyAccess('alex'), false);
+    assert.equal(gh.getStatus().accounts.alex.canTrashMail, false);
+
+    const reauthRes = await gh.trashMessages('alex', ['m-ro-1']);
+    assert.equal(reauthRes.needsReauth, true);
+    assert.equal(reauthRes.reason, 'missing_gmail_modify_scope');
+    assert.deepEqual(reauthRes.failed, ['m-ro-1']);
+
+    gh.tokens.alex = {
+      accessToken: 'tok-mod',
+      expiresAt: Date.now() + 3600000,
+      scope: 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email',
+      authExpired: false
+    };
+    assert.equal(gh.hasMailModifyAccess('alex'), true);
+    assert.equal(gh.getStatus().accounts.alex.canTrashMail, true);
+
+    const calledUrls = [];
+    axios.post = async (url) => {
+      calledUrls.push(url);
+      if (String(url).includes('/m-404/trash')) {
+        const err = new Error('Not Found');
+        err.response = { status: 404 };
+        throw err;
+      }
+      return { data: { id: 'ok', labelIds: ['TRASH'] } };
+    };
+    const trashRes = await gh.trashMessages('alex', ['m-ok-1', 'm-404', 'm-ok-1']);
+    assert.deepEqual(trashRes.trashed, ['m-ok-1']);
+    assert.deepEqual(trashRes.alreadyGone, ['m-404']);
+    assert.deepEqual(trashRes.failed, []);
+    assert.equal(trashRes.needsReauth, false);
+    assert.equal(calledUrls.length, 2);
+
+    // 5. Notifier.markAsRead() / markPackageReceived() / markBillPaid() con gmailSync.trashOnRead: true
+    const trashCalls = [];
+    n.deps = {
+      gmailHub: {
+        trashMessages: async (account, ids) => {
+          trashCalls.push({ account, ids });
+          return { trashed: ids, alreadyGone: [], failed: [], needsReauth: false, account };
+        },
+        getStatus: () => ({ accounts: { alex: { connected: true, canTrashMail: true } } })
+      },
+      deliveryBillingParser: {
+        markDeliveryReceived: async () => ({}),
+        updateBillStatus: async () => ({})
+      }
+    };
+    await n.updateConfig({ gmailSync: { trashOnRead: true } });
+
+    n.feed = [
+      {
+        id: 'notif-read',
+        sourceKey: 'delivery:trk:1',
+        sourceType: 'mail_delivery',
+        read: false,
+        metadata: { gmailAccount: 'alex', gmailMessageIds: ['g-1'] }
+      },
+      {
+        id: 'notif-pkg',
+        sourceKey: 'delivery:trk:2',
+        sourceType: 'mail_delivery',
+        read: false,
+        metadata: { deliveryId: 'trk:2', gmailAccount: 'cinzia', gmailMessageIds: ['g-2', 'g-3'] }
+      },
+      {
+        id: 'notif-bill',
+        sourceKey: 'bill:b-247',
+        sourceType: 'mail_bill',
+        read: false,
+        metadata: { billId: 'b-247', gmailAccount: 'alex', gmailMessageId: 'g-4' }
+      }
+    ];
+
+    const rItem = await n.markAsRead('notif-read');
+    assert.equal(rItem.metadata.gmailTrashed, true);
+    const pItem = await n.markPackageReceived('notif-pkg');
+    assert.equal(pItem.metadata.gmailTrashed, true);
+    const bItem = await n.markBillPaid('notif-bill');
+    assert.equal(bItem.metadata.gmailTrashed, true);
+
+    assert.equal(trashCalls.length, 3);
+    assert.deepEqual(trashCalls[0], { account: 'alex', ids: ['g-1'] });
+    assert.deepEqual(trashCalls[1], { account: 'cinzia', ids: ['g-2', 'g-3'] });
+    assert.deepEqual(trashCalls[2], { account: 'alex', ids: ['g-4'] });
+
+    // Cache-busting #247 in public/index.html
+    const indexHtml247 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(indexHtml247.includes('/vue/home-vue.js?v=247-gmail-trash'));
+  } finally {
+    n.stopAutoPruneScheduler();
+    axios.post = origAxiosPost;
     db.get = origDbGet;
     db.set = origDbSet;
   }

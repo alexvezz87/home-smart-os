@@ -98,8 +98,8 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 ---
 
 ## 📬 Gmail REST API v1 Multi-Account (`src/gmail-hub.js`, `src/delivery-billing-parser.js`)
-- **OAuth2 Condiviso**: riuso credenziali Google (`GOOGLE_AUTH_CLIENT_ID`, `GOOGLE_AUTH_CLIENT_SECRET`, `/api/auth/google/callback`) con `state` dedicato `gmail_sync:alex` e `gmail_sync:cinzia`, scope di sola lettura `gmail.readonly` + `userinfo.email`.
-- **Query Privacy & No-Persistence**: filtraggio lato Gmail API (`GMAIL_PRIVACY_QUERY`) su mittenti/oggetti di spedizioni e utenze extra-Dolomiti; i corpi email vengono elaborati solo in RAM tramite `aiGateway` (`mail_parsing` / `mail_pdf_parsing`) e mai salvati su DB.
+- **OAuth2 Condiviso**: riuso credenziali Google (`GOOGLE_AUTH_CLIENT_ID`, `GOOGLE_AUTH_CLIENT_SECRET`, `/api/auth/google/callback`) con `state` dedicato `gmail_sync:alex` e `gmail_sync:cinzia`, scope `https://www.googleapis.com/auth/gmail.modify` + `userinfo.email` (e `calendar.events` solo su `alex`). Lo scope `gmail.modify` abilita sia la lettura sia lo spostamento nel Cestino (`POST /gmail/v1/users/me/messages/{id}/trash`, recuperabile per 30 giorni) controllato da `gmailSync.trashOnRead` e verificato tramite `hasMailModifyAccess()`.
+- **Query Privacy, Finestra 45 Giorni & No-Persistence**: filtraggio lato Gmail API (`(${GMAIL_PRIVACY_QUERY}) newer_than:45d`) su mittenti/oggetti di spedizioni e utenze extra-Dolomiti; i corpi email vengono elaborati solo in RAM tramite `aiGateway` (`mail_parsing` / `mail_pdf_parsing`) e mai salvati su DB.
 - **Endpoint**: `GET /api/mail/oauth/start`, `POST /api/mail/oauth/disconnect`, `GET /api/mail/status`, `GET /api/mail/deliveries`, `GET /api/mail/bills`, `POST /api/mail/bills/:id/status`, `POST /api/mail/sync`.
 
 ---

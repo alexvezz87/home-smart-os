@@ -7,7 +7,7 @@ const GMAIL_PRIVACY_QUERY =
   'subject:(fattura OR bolletta OR scadenza OR consegna OR spedizione OR ordine OR tracking OR TARI OR assicurazione OR bollo)';
 
 const GMAIL_BASE_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/userinfo.email'
 ];
 const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
@@ -271,6 +271,13 @@ class GmailHub {
     return String(tok.scope || '').includes('calendar');
   }
 
+  hasMailModifyAccess(account = 'alex') {
+    const tok = this.tokens[account];
+    if (!tok || (!tok.accessToken && !tok.refreshToken) || tok.authExpired) return false;
+    const scope = String(tok.scope || '');
+    return scope.includes('gmail.modify') || scope.includes('https://mail.google.com/');
+  }
+
   async _getValidAccessToken(account) {
     const tok = this.tokens[account];
     if (!tok || (!tok.accessToken && !tok.refreshToken)) return null;
@@ -315,7 +322,7 @@ class GmailHub {
 
     const listRes = await axios.get('https://gmail.googleapis.com/gmail/v1/users/me/messages', {
       headers: { Authorization: `Bearer ${accessToken}` },
-      params: { q: GMAIL_PRIVACY_QUERY, maxResults },
+      params: { q: `(${GMAIL_PRIVACY_QUERY}) newer_than:45d`, maxResults },
       timeout: 12000
     });
 
@@ -395,6 +402,83 @@ class GmailHub {
     await db.set(PROCESSED_IDS_KEY, this.processedIds, false).catch(() => {});
   }
 
+  async trashMessages(account = 'alex', messageIds = []) {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(messageIds) ? messageIds : [messageIds])
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+      )
+    );
+    if (ids.length === 0) {
+      return { trashed: [], alreadyGone: [], failed: [], needsReauth: false, account };
+    }
+    if (!this.hasMailModifyAccess(account)) {
+      logger.warn(`Permesso gmail.modify mancante per spostare nel cestino (${account})`, { count: ids.length }, 'gmail-hub');
+      return {
+        trashed: [],
+        alreadyGone: [],
+        failed: ids,
+        needsReauth: true,
+        reason: 'missing_gmail_modify_scope',
+        account
+      };
+    }
+    const accessToken = await this._getValidAccessToken(account);
+    if (!accessToken) {
+      logger.warn(`Access token Gmail non disponibile per cestino (${account})`, { count: ids.length }, 'gmail-hub');
+      return {
+        trashed: [],
+        alreadyGone: [],
+        failed: ids,
+        needsReauth: true,
+        reason: 'no_access_token',
+        account
+      };
+    }
+
+    const trashed = [];
+    const alreadyGone = [];
+    const failed = [];
+    let needsReauth = false;
+
+    for (const id of ids) {
+      try {
+        await axios.post(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}/trash`,
+          {},
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            timeout: 10000
+          }
+        );
+        trashed.push(id);
+      } catch (err) {
+        const status = err?.response?.status;
+        if (status === 404) {
+          alreadyGone.push(id);
+        } else if (status === 401 || status === 403) {
+          needsReauth = true;
+          failed.push(id);
+          logger.warn(`Permesso negato spostamento email nel cestino (${account})`, { status }, 'gmail-hub');
+        } else {
+          failed.push(id);
+          logger.warn(`Errore spostamento email nel cestino (${account})`, { status: status || null, error: err?.message }, 'gmail-hub');
+        }
+      }
+    }
+
+    if (trashed.length > 0 || alreadyGone.length > 0) {
+      logger.info(`Cestino Gmail (${account}): ${trashed.length} spostate, ${alreadyGone.length} già assenti`, {
+        trashedCount: trashed.length,
+        alreadyGoneCount: alreadyGone.length,
+        failedCount: failed.length
+      }, 'gmail-hub');
+    }
+
+    return { trashed, alreadyGone, failed, needsReauth, account };
+  }
+
   getStatus() {
     const summarize = (acc) => {
       const t = this.tokens[acc];
@@ -404,6 +488,7 @@ class GmailHub {
         email: connected ? (t.email || '') : '',
         authExpired: Boolean(t?.authExpired),
         calendarEnabled: this.hasCalendarAccess(acc),
+        canTrashMail: this.hasMailModifyAccess(acc),
         lastSyncAt: t?.lastSyncAt || null
       };
     };
