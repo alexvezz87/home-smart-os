@@ -10100,3 +10100,203 @@ test('#219 Toggle diretto ON/OFF sulle card Prese Smart Meross (backend + Vue 3 
     else merossEnergy.relayStateByName.delete(testNameLower);
   }
 });
+
+test('#227 Diario Giornaliero Volvo EX30 (EV Timeline): timeline, soste, geocoding TiDB, OSRM fallback e Vue/Leaflet', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const {
+    VolvoTripsSync,
+    normalizeTripCategory,
+    buildGoogleMapsDirectionsUrl
+  } = require('../src/volvo-trips-sync');
+  const { TripsGeoService, GEOCODE_CACHE_KEY } = require('../src/trips-geo-service');
+
+  // 1. Normalizzazione categorie Privato / Privati / Lavoro
+  assert.equal(normalizeTripCategory('Privato'), 'Privati');
+  assert.equal(normalizeTripCategory('Privati'), 'Privati');
+  assert.equal(normalizeTripCategory('Lavoro'), 'Lavoro');
+
+  // 2. VolvoTripsSync: getCalendarIndex & getDailyTimeline con calcolo soste e KPI
+  const sync = new VolvoTripsSync();
+  sync.data = {
+    monthlySummaries: [
+      { year: 2026, monthIndex: 9, monthName: 'Settembre', costPerKwh: 0.22, totalChargedKwh: 100, totalCostEur: 22 }
+    ],
+    trips: [
+      {
+        id: 't2',
+        year: 2026,
+        month: 9,
+        category: 'Privato',
+        startedAt: '2026-09-30 14:00',
+        stoppedAt: '2026-09-30 14:20',
+        startAddress: 'Piazza Duomo 1, Milano',
+        endAddress: 'Corso Buenos Aires 10, Milano',
+        duration: '00:20 h',
+        distanceKm: 5.5,
+        energyKwh: 1.1,
+        notes: ''
+      },
+      {
+        id: 't1',
+        year: 2026,
+        month: 9,
+        category: 'Lavoro',
+        startedAt: '2026-09-30 08:00',
+        stoppedAt: '2026-09-30 08:30',
+        startAddress: 'Via Roma 1, Milano',
+        endAddress: 'Piazza Duomo 1, Milano',
+        duration: '00:30 h',
+        distanceKm: 12.5,
+        energyKwh: 2.5,
+        notes: 'Riunione'
+      },
+      {
+        id: 't0',
+        year: 2026,
+        month: 9,
+        category: 'Privati',
+        startedAt: '2026-09-29 18:00',
+        stoppedAt: '2026-09-29 18:15',
+        startAddress: 'Via Roma 1, Milano',
+        endAddress: 'Viale Monza 50, Milano',
+        duration: '00:15 h',
+        distanceKm: 4.0,
+        energyKwh: 0.8,
+        notes: ''
+      }
+    ]
+  };
+
+  const calAll = sync.getCalendarIndex({ category: 'all' });
+  assert.equal(calAll.latestDate, '2026-09-30');
+  assert.equal(calAll.totalDays, 2);
+  assert.equal(calAll.days['2026-09-30'].count, 2);
+  assert.equal(calAll.days['2026-09-30'].workCount, 1);
+  assert.equal(calAll.days['2026-09-30'].privateCount, 1);
+
+  const calPriv = sync.getCalendarIndex({ category: 'Privati' });
+  assert.equal(calPriv.totalTrips, 2);
+  assert.equal(calPriv.days['2026-09-30'].count, 1);
+
+  const daily = sync.getDailyTimeline({ date: '2026-09-30', category: 'all' });
+  assert.equal(daily.date, '2026-09-30');
+  assert.equal(daily.prevDate, '2026-09-29');
+  assert.equal(daily.nextDate, null);
+  assert.equal(daily.trips.length, 2);
+  // Ordine cronologico crescente: t1 (08:00) prima di t2 (14:00)
+  assert.equal(daily.trips[0].id, 't1');
+  assert.equal(daily.trips[1].id, 't2');
+  assert.equal(daily.trips[0].legIndex, 1);
+  assert.equal(daily.trips[0].durationMin, 30);
+  // Sosta tra 08:30 e 14:00 = 330 min (5h 30m)
+  assert.ok(daily.trips[0].stopAfter);
+  assert.equal(daily.trips[0].stopAfter.minutes, 330);
+  assert.equal(daily.trips[0].stopAfter.label, '5h 30m');
+  assert.equal(daily.trips[1].stopAfter, null);
+  assert.equal(daily.summary.totalKm, 18.0);
+  assert.equal(daily.summary.totalKwh, 3.6);
+  assert.equal(daily.summary.avgKwh100, 20.0);
+  assert.equal(daily.summary.totalDriveMin, 50);
+  assert.equal(daily.summary.estimatedCostEur, 0.79);
+  assert.ok(daily.googleMapsUrl.includes('https://www.google.com/maps/dir/'));
+  assert.ok(daily.googleMapsUrl.includes('waypoints='));
+
+  const gmapsSingle = buildGoogleMapsDirectionsUrl(['Via Roma 1, Milano']);
+  assert.ok(gmapsSingle.includes('https://www.google.com/maps/search/'));
+
+  // 3. TripsGeoService: cache TiDB, zero file locali, conversione GeoJSON -> Leaflet e fallback OSRM
+  const kvStoreMem = {};
+  const savedKeys = [];
+  const fakeDb = {
+    getSetting: async (k, def) => (kvStoreMem[k] !== undefined ? kvStoreMem[k] : def),
+    saveSetting: async (k, val) => {
+      savedKeys.push(k);
+      kvStoreMem[k] = val;
+    }
+  };
+
+  let nominatimCalls = 0;
+  let osrmShouldFail = false;
+  const fakeHttp = {
+    get: async (url, opts) => {
+      if (url.includes('nominatim.openstreetmap.org')) {
+        nominatimCalls++;
+        const q = String(opts?.params?.q || '');
+        if (q.includes('Via Roma')) {
+          return { data: [{ lat: '45.4642', lon: '9.1900', display_name: 'Via Roma 1, Milano' }] };
+        }
+        if (q.includes('Piazza Duomo')) {
+          return { data: [{ lat: '45.4641', lon: '9.1919', display_name: 'Piazza Duomo 1, Milano' }] };
+        }
+        return { data: [] };
+      }
+      if (url.includes('photon.komoot.io')) {
+        return { data: { features: [] } };
+      }
+      if (url.includes('router.project-osrm.org')) {
+        if (osrmShouldFail) throw new Error('OSRM timeout');
+        return {
+          data: {
+            routes: [{
+              distance: 1200,
+              geometry: {
+                coordinates: [[9.1900, 45.4642], [9.1910, 45.46415], [9.1919, 45.4641]]
+              }
+            }]
+          }
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }
+  };
+
+  const geo = new TripsGeoService({ db: fakeDb, httpClient: fakeHttp, nominatimDelayMs: 0 });
+  const r1 = await geo.resolveDailyRoute([daily.trips[0]]);
+  assert.equal(nominatimCalls, 2);
+  assert.ok(savedKeys.includes(GEOCODE_CACHE_KEY));
+  assert.equal(r1.legs.length, 1);
+  assert.equal(r1.legs[0].isFallback, false);
+  // Conversione GeoJSON [lng, lat] -> Leaflet [lat, lng]
+  assert.deepEqual(r1.legs[0].geometry[0], [45.4642, 9.19]);
+  assert.equal(r1.stops.length, 2);
+  assert.ok(Array.isArray(r1.bounds) && r1.bounds.length === 2);
+
+  // Seconda chiamata con cache TiDB già popolata -> 0 chiamate Nominatim
+  const geo2 = new TripsGeoService({ db: fakeDb, httpClient: fakeHttp, nominatimDelayMs: 0 });
+  osrmShouldFail = true;
+  const r2 = await geo2.resolveDailyRoute([daily.trips[0]]);
+  assert.equal(nominatimCalls, 2);
+  assert.equal(r2.cachedCount, 2);
+  assert.equal(r2.legs[0].isFallback, true);
+  assert.equal(r2.legs[0].geometry.length, 2);
+
+  // Nessun file cache indirizzi su disco
+  assert.equal(fs.existsSync(path.join(root, 'volvo-trips-geocode-cache.json')), false);
+
+  // 4. Guardrail rotte backend & frontend Vue 3 + Leaflet
+  const evRoutesSrc = fs.readFileSync(path.join(root, 'src/routes/ev-climate-energy.routes.js'), 'utf8');
+  for (const ep of ['/api/ev-climate/volvo/trips/calendar', '/api/ev-climate/volvo/trips/daily', '/api/ev-climate/volvo/trips/daily/route']) {
+    assert.ok(evRoutesSrc.includes(ep), `ev-climate-energy.routes.js deve esporre ${ep}`);
+  }
+
+  const timelineVueSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvDailyTimeline.vue'), 'utf8');
+  assert.ok(timelineVueSrc.includes("from 'leaflet'"), 'EvDailyTimeline.vue deve importare leaflet');
+  assert.ok(timelineVueSrc.includes('L.divIcon'), 'EvDailyTimeline.vue deve usare L.divIcon per i pin numerati');
+  assert.ok(timelineVueSrc.includes('basemaps.cartocdn.com/dark_all'), 'EvDailyTimeline.vue deve usare tile CartoDB Dark');
+
+  const mobViewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/MobilityView.vue'), 'utf8');
+  assert.ok(mobViewSrc.includes('<EvDailyTimeline'), 'MobilityView.vue deve montare EvDailyTimeline');
+
+  const mobStoreSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/mobilityStore.js'), 'utf8');
+  assert.ok(mobStoreSrc.includes('/api/ev-climate/volvo/trips/daily/route'), 'mobilityStore.js deve chiamare /daily/route');
+
+  const bundleJsPath = path.join(root, 'public/vue/home-vue.js');
+  const bundleCssPath = path.join(root, 'public/vue/home-vue.css');
+  assert.ok(fs.existsSync(bundleJsPath), 'Bundle home-vue.js deve esistere');
+  assert.ok(fs.existsSync(bundleCssPath), 'Bundle home-vue.css deve esistere');
+  assert.ok(fs.readFileSync(bundleJsPath, 'utf8').includes('loadTimelineDay'), 'Bundle home-vue.js deve includere loadTimelineDay');
+  assert.ok(fs.readFileSync(bundleCssPath, 'utf8').includes('leaflet-container'), 'Bundle home-vue.css deve includere CSS Leaflet');
+});

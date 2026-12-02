@@ -17,6 +17,7 @@ import {
 } from 'chart.js';
 import { Bar, Doughnut } from 'vue-chartjs';
 import { useMobilityStore } from '../stores/mobilityStore';
+import EvDailyTimeline from '../components/EvDailyTimeline.vue';
 
 ChartJS.register(
   CategoryScale,
@@ -1163,18 +1164,28 @@ function tabSubtitle(id) {
               <span v-else>Nessun dato mensile disponibile per i filtri selezionati.</span>
             </div>
 
-            <!-- Accordion Singoli Viaggi -->
-            <div class="glass-panel rounded-2xl border border-slate-700/60 overflow-hidden">
-              <button
-                type="button"
-                @click="store.toggleTripsList()"
-                class="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-300 hover:bg-slate-800/40 transition-colors"
-              >
-                <span><i class="fa-solid fa-list-ul text-sky-400 mr-2"></i>Dettaglio singoli viaggi ({{ fmtInt(store.tripsData?.tripsCount ?? store.filteredTrips.length) }})</span>
-                <span class="text-[11px] text-slate-400">{{ (store.showTripsList || store.tripsFilter.search.trim()) ? 'Nascondi ▲' : 'Mostra ▼' }}</span>
-              </button>
+            <!-- Diario Giornaliero Spostamenti (EV Timeline) & Lista Completa -->
+            <EvDailyTimeline />
 
-              <div v-if="store.showTripsList || Boolean(store.tripsFilter.search.trim())" class="px-5 pb-5 border-t border-slate-800/80">
+            <div
+              v-if="store.tripsViewMode === 'list' || Boolean(store.tripsFilter.search.trim())"
+              class="glass-panel rounded-2xl border border-slate-700/60 overflow-hidden"
+            >
+              <div class="px-5 py-3 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-slate-200">
+                  <i class="fa-solid fa-list-ul text-sky-400 mr-2"></i>Dettaglio singoli viaggi ({{ fmtInt(store.tripsData?.tripsCount ?? store.filteredTrips.length) }})
+                </span>
+                <button
+                  v-if="store.tripsFilter.search.trim()"
+                  type="button"
+                  @click="store.updateTripsFilter('search', ''); store.setTripsViewMode('timeline')"
+                  class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30"
+                >
+                  Torna al Diario Giornaliero
+                </button>
+              </div>
+
+              <div class="px-5 pb-5">
                 <div v-if="store.filteredTrips.length > 0" class="divide-y divide-slate-800/70">
                   <div
                     v-for="(t, idx) in store.filteredTrips"
@@ -1186,6 +1197,15 @@ function tabSubtitle(id) {
                         <span class="font-mono text-slate-300">{{ t.startedAt }}</span>
                         <span v-if="t.duration">• {{ t.duration }}</span>
                         <span v-if="t.category" class="px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 text-[10px]">{{ t.category }}</span>
+                        <button
+                          v-if="t.startedAt"
+                          type="button"
+                          @click="store.openDayInTimeline(String(t.startedAt).slice(0, 10))"
+                          class="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-[10px] font-semibold transition-colors"
+                          title="Apri questo giorno nel Diario & Mappa"
+                        >
+                          <i class="fa-solid fa-route mr-1"></i>Diario
+                        </button>
                       </div>
                       <div class="text-xs text-slate-100 mt-1 truncate" :title="`${t.startAddress} → ${t.endAddress}`">
                         {{ t.startAddress || '--' }} <i class="fa-solid fa-arrow-right text-slate-500 mx-1 text-[10px]"></i> {{ t.endAddress || '--' }}

@@ -148,6 +148,10 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
   - **Comandi Remoti & Location v1**: blocco/sblocco porte, climatizzazione ON/OFF, lampeggio luci, clacson & luci (`honk_flash`), posizione GPS con indirizzo e link Google Maps sicuro.
 - **Wallbox ABB Terra AC**: potenza istantanea, corrente/tensione, energia sessione, avvio/stop ricarica, **preset rapidi `6A · 10A · 13A · 16A`** + slider continuo, e Auto Load Balance Casa + EV.
 - **Storico Viaggi & Consumi (`src/volvo-trips-sync.js`) & Storico Wallbox PDF (`src/wallbox-sync.js`)**: filtri anno/mese, **ricerca live istantanea** su viaggi (`Cerca via o note...` con debounce 300ms) e sessioni PDF Wallbox (`Cerca data o file PDF...`), riepilogo costi/risparmio vs termico e ripartizione Alex/Cinzia.
+- **Diario Giornaliero Spostamenti Volvo EX30 — "EV Timeline" (`#227`)**: in **Storico Viaggi**, il componente `EvDailyTimeline.vue` sostituisce la tabella piatta con un diario interattivo giorno-per-giorno stile Google Timeline:
+  - **Navigatore Giorno & Mini-Calendario**: pulsanti `◀`/`▶` per saltare tra giorni con viaggi e popover calendario mensile con indicatori colorati per categoria (`Lavoro` / `Privati`).
+  - **Filtro Categoria & 5 KPI Giornalieri**: switch `Tutti | Lavoro | Privati` (con normalizzazione `Privato`/`Privati`), km totali, kWh consumati, media `kWh/100km`, tempo di guida + soste e costo stimato `€` calcolato sulla tariffa effettiva del mese.
+  - **Timeline Cronologica con Soste & Mappa Dark Leaflet**: elenco verticale cronologico delle tratte con calcolo automatico del tempo di sosta tra una tappa e la successiva, pin numerati (`L.divIcon`) e percorsi stradali OSRM su mappa scura **CartoDB Dark Matter**, zoom/evidenziazione singola tratta al click e pulsante diretto **Apri in Google Maps** (senza API Key). Switch rapido verso la **Lista completa** con pulsante `Diario` su ogni riga.
 
 ---
 

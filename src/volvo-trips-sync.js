@@ -6,12 +6,95 @@ const XLSX = require('xlsx');
 const db = require('./db');
 const auth = require('./auth');
 const eventLogger = require('./event-logger');
+const tripsGeoService = require('./trips-geo-service');
 
 const CONFIG_KEY = 'volvo-drive-config';
 const DATA_KEY = 'volvo-trips-data';
 const LOCAL_CONFIG_PATH = path.resolve(__dirname, '../volvo-drive-config.json');
 const LOCAL_CACHE_PATH = path.resolve(__dirname, '../volvo-trips-cache.json');
 const DAILY_SYNC_MS = 24 * 60 * 60 * 1000;
+const LEG_COLORS = ['#38bdf8', '#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#2dd4bf'];
+
+function normalizeTripCategory(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (!val) return 'Privati';
+  if (val.includes('lavor') || val === 'work' || val === 'business') return 'Lavoro';
+  if (val.includes('privat') || val === 'personal') return 'Privati';
+  return 'Privati';
+}
+
+function parseTripDateTimeMs(str) {
+  const s = String(str || '').trim();
+  if (!s) return null;
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) {
+    const parsed = Date.parse(s);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4] || 0);
+  const min = Number(m[5] || 0);
+  const sec = Number(m[6] || 0);
+  return Date.UTC(year, month - 1, day, hour, min, sec);
+}
+
+function parseDurationMinutes(durationStr, startedAt, stoppedAt) {
+  const raw = String(durationStr || '').trim().toLowerCase();
+  if (raw) {
+    const hhmmMatch = raw.match(/^(\d{1,2}):(\d{2})\s*h?$/);
+    if (hhmmMatch) {
+      return (Number(hhmmMatch[1]) * 60) + Number(hhmmMatch[2]);
+    }
+    const hmMatch = raw.match(/(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?/);
+    if (hmMatch && (hmMatch[1] || hmMatch[2])) {
+      return (Number(hmMatch[1] || 0) * 60) + Number(hmMatch[2] || 0);
+    }
+  }
+  const startMs = parseTripDateTimeMs(startedAt);
+  const stopMs = parseTripDateTimeMs(stoppedAt);
+  if (startMs !== null && stopMs !== null && stopMs >= startMs) {
+    return Math.round((stopMs - startMs) / 60000);
+  }
+  return 0;
+}
+
+function formatDurationMinutes(mins) {
+  const total = Math.max(0, Math.round(Number(mins) || 0));
+  if (total < 60) return `${total} min`;
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function buildGoogleMapsDirectionsUrl(addresses = []) {
+  const cleaned = [];
+  for (const raw of addresses) {
+    const addr = String(raw || '').trim();
+    if (!addr) continue;
+    if (cleaned.length > 0 && cleaned[cleaned.length - 1].toLowerCase() === addr.toLowerCase()) {
+      continue;
+    }
+    cleaned.push(addr);
+  }
+  if (cleaned.length === 0) return '';
+  if (cleaned.length === 1) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleaned[0])}`;
+  }
+  const origin = cleaned[0];
+  const destination = cleaned[cleaned.length - 1];
+  const middle = cleaned.slice(1, -1).slice(0, 9);
+  const params = new URLSearchParams({
+    api: '1',
+    origin,
+    destination
+  });
+  if (middle.length > 0) {
+    params.set('waypoints', middle.join('|'));
+  }
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
 
 const ITALIAN_MONTHS = [
   'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
@@ -745,6 +828,223 @@ class VolvoTripsSync {
       trips: filteredTrips.slice(0, Math.min(500, Math.max(10, Number(limit) || 150)))
     };
   }
+
+  getEffectiveCostPerKwh(year, month) {
+    const summaries = Array.isArray(this.data.monthlySummaries) ? this.data.monthlySummaries : [];
+    const exact = summaries.find((m) => Number(m.year) === Number(year) && Number(m.monthIndex) === Number(month));
+    const pickRate = (m) => {
+      if (!m) return null;
+      if (Number.isFinite(Number(m.costPerKwh)) && Number(m.costPerKwh) > 0) return Number(m.costPerKwh);
+      const charged = Number(m.totalChargedKwh || 0);
+      const cost = Number(m.totalCostEur || 0);
+      if (charged > 0 && cost > 0) return cost / charged;
+      return null;
+    };
+
+    const exactRate = pickRate(exact);
+    if (exactRate !== null) return +exactRate.toFixed(4);
+
+    const sameYear = summaries.filter((m) => Number(m.year) === Number(year));
+    const yearRates = sameYear.map(pickRate).filter((r) => r !== null);
+    if (yearRates.length > 0) {
+      return +(yearRates.reduce((a, b) => a + b, 0) / yearRates.length).toFixed(4);
+    }
+
+    const allRates = summaries.map(pickRate).filter((r) => r !== null);
+    if (allRates.length > 0) {
+      return +(allRates.reduce((a, b) => a + b, 0) / allRates.length).toFixed(4);
+    }
+
+    return 0.25;
+  }
+
+  _normalizeFilterCategory(category) {
+    const raw = String(category || 'all').trim().toLowerCase();
+    if (!raw || raw === 'all' || raw === 'tutti') return 'all';
+    if (raw.includes('lavor') || raw === 'work') return 'Lavoro';
+    if (raw.includes('privat') || raw === 'personal') return 'Privati';
+    return 'all';
+  }
+
+  getCalendarIndex({ category = 'all' } = {}) {
+    const normCat = this._normalizeFilterCategory(category);
+    const days = {};
+    let totalTrips = 0;
+
+    for (const t of (this.data.trips || [])) {
+      const dateStr = String(t.startedAt || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+      const tCat = normalizeTripCategory(t.category);
+      if (normCat !== 'all' && tCat !== normCat) continue;
+
+      if (!days[dateStr]) {
+        days[dateStr] = { count: 0, km: 0, kwh: 0, workCount: 0, privateCount: 0 };
+      }
+      const entry = days[dateStr];
+      entry.count += 1;
+      entry.km = +(entry.km + (Number(t.distanceKm) || 0)).toFixed(1);
+      entry.kwh = +(entry.kwh + (Number(t.energyKwh) || 0)).toFixed(2);
+      if (tCat === 'Lavoro') entry.workCount += 1;
+      else entry.privateCount += 1;
+      totalTrips += 1;
+    }
+
+    const sortedDates = Object.keys(days).sort();
+    const latestDate = sortedDates.length > 0 ? sortedDates[sortedDates.length - 1] : null;
+
+    return {
+      category: normCat,
+      days,
+      sortedDates,
+      latestDate,
+      totalDays: sortedDates.length,
+      totalTrips
+    };
+  }
+
+  getDailyTimeline({ date = null, category = 'all' } = {}) {
+    const normCat = this._normalizeFilterCategory(category);
+    const cal = this.getCalendarIndex({ category: normCat });
+    const reqDate = String(date || '').trim();
+    const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(reqDate) ? reqDate : cal.latestDate;
+
+    let prevDate = null;
+    let nextDate = null;
+    if (selectedDate && cal.sortedDates.length > 0) {
+      for (const d of cal.sortedDates) {
+        if (d < selectedDate) prevDate = d;
+        else if (d > selectedDate) {
+          nextDate = d;
+          break;
+        }
+      }
+    }
+
+    const dayTrips = selectedDate
+      ? (this.data.trips || [])
+          .filter((t) => {
+            if (String(t.startedAt || '').slice(0, 10) !== selectedDate) return false;
+            const tCat = normalizeTripCategory(t.category);
+            if (normCat !== 'all' && tCat !== normCat) return false;
+            return true;
+          })
+          .sort((a, b) => String(a.startedAt || '').localeCompare(String(b.startedAt || '')))
+      : [];
+
+    const year = selectedDate ? Number(selectedDate.slice(0, 4)) : new Date().getFullYear();
+    const month = selectedDate ? Number(selectedDate.slice(5, 7)) : (new Date().getMonth() + 1);
+    const costPerKwhUsed = this.getEffectiveCostPerKwh(year, month);
+
+    let totalKm = 0;
+    let totalKwh = 0;
+    let totalDriveMin = 0;
+    let totalStopMin = 0;
+    let workCount = 0;
+    let privateCount = 0;
+    const allAddresses = [];
+
+    const enrichedTrips = dayTrips.map((t, idx) => {
+      const normalizedCategory = normalizeTripCategory(t.category);
+      if (normalizedCategory === 'Lavoro') workCount += 1;
+      else privateCount += 1;
+
+      const distKm = Number(t.distanceKm) || 0;
+      const energyKwh = Number(t.energyKwh) || 0;
+      const durationMin = parseDurationMinutes(t.duration, t.startedAt, t.stoppedAt);
+      const avgKwh100 = distKm > 0 ? +((energyKwh / distKm) * 100).toFixed(1) : null;
+      const estimatedCostEur = +(energyKwh * costPerKwhUsed).toFixed(2);
+      const startTime = String(t.startedAt || '').slice(11, 16);
+      const endTime = String(t.stoppedAt || '').slice(11, 16);
+
+      totalKm += distKm;
+      totalKwh += energyKwh;
+      totalDriveMin += durationMin;
+
+      if (t.startAddress) allAddresses.push(t.startAddress);
+      if (t.endAddress) allAddresses.push(t.endAddress);
+
+      let stopAfter = null;
+      const nextTrip = dayTrips[idx + 1];
+      if (nextTrip) {
+        const currentStopMs = parseTripDateTimeMs(t.stoppedAt) ?? parseTripDateTimeMs(t.startedAt);
+        const nextStartMs = parseTripDateTimeMs(nextTrip.startedAt);
+        if (currentStopMs !== null && nextStartMs !== null && nextStartMs > currentStopMs) {
+          const gapMin = Math.round((nextStartMs - currentStopMs) / 60000);
+          if (gapMin >= 1) {
+            totalStopMin += gapMin;
+            stopAfter = {
+              minutes: gapMin,
+              label: formatDurationMinutes(gapMin),
+              fromTime: endTime,
+              toTime: String(nextTrip.startedAt || '').slice(11, 16),
+              address: t.endAddress || nextTrip.startAddress || ''
+            };
+          }
+        }
+      }
+
+      return {
+        ...t,
+        legIndex: idx + 1,
+        color: LEG_COLORS[idx % LEG_COLORS.length],
+        normalizedCategory,
+        startTime,
+        endTime,
+        durationMin,
+        durationLabel: formatDurationMinutes(durationMin),
+        avgKwh100,
+        estimatedCostEur,
+        googleMapsLegUrl: buildGoogleMapsDirectionsUrl([t.startAddress, t.endAddress]),
+        stopAfter
+      };
+    });
+
+    totalKm = +totalKm.toFixed(1);
+    totalKwh = +totalKwh.toFixed(2);
+    const avgKwh100 = totalKm > 0 ? +((totalKwh / totalKm) * 100).toFixed(1) : null;
+    const estimatedCostEur = +(totalKwh * costPerKwhUsed).toFixed(2);
+
+    return {
+      date: selectedDate,
+      category: normCat,
+      prevDate,
+      nextDate,
+      latestDate: cal.latestDate,
+      summary: {
+        tripsCount: enrichedTrips.length,
+        totalKm,
+        totalKwh,
+        avgKwh100,
+        totalDriveMin,
+        totalDriveLabel: formatDurationMinutes(totalDriveMin),
+        totalStopMin,
+        totalStopLabel: formatDurationMinutes(totalStopMin),
+        estimatedCostEur,
+        costPerKwhUsed,
+        workCount,
+        privateCount
+      },
+      googleMapsUrl: buildGoogleMapsDirectionsUrl(allAddresses),
+      trips: enrichedTrips
+    };
+  }
+
+  async getDailyRoute({ date = null, category = 'all' } = {}) {
+    const timeline = this.getDailyTimeline({ date, category });
+    const routeData = await tripsGeoService.resolveDailyRoute(timeline.trips);
+    return {
+      date: timeline.date,
+      category: timeline.category,
+      ...routeData
+    };
+  }
 }
 
 module.exports = new VolvoTripsSync();
+module.exports.VolvoTripsSync = VolvoTripsSync;
+module.exports.LEG_COLORS = LEG_COLORS;
+module.exports.normalizeTripCategory = normalizeTripCategory;
+module.exports.parseTripDateTimeMs = parseTripDateTimeMs;
+module.exports.parseDurationMinutes = parseDurationMinutes;
+module.exports.formatDurationMinutes = formatDurationMinutes;
+module.exports.buildGoogleMapsDirectionsUrl = buildGoogleMapsDirectionsUrl;
