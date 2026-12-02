@@ -143,10 +143,11 @@ module.exports = function registerMailNotificationsRoutes(app, services) {
   app.post('/api/notifications/config', async (req, res) => {
     try {
       const body = req.body || {};
-      if (body.categories || typeof body.defaultCooldownMs === 'number') {
+      if (body.categories || typeof body.defaultCooldownMs === 'number' || (body.autoPrune && typeof body.autoPrune === 'object')) {
         await services.notifier.updateConfig({
           categories: body.categories,
-          defaultCooldownMs: body.defaultCooldownMs
+          defaultCooldownMs: body.defaultCooldownMs,
+          autoPrune: body.autoPrune
         });
       }
       if (body.telegramToken) {
@@ -216,6 +217,33 @@ module.exports = function registerMailNotificationsRoutes(app, services) {
     try {
       const unreadCount = await services.notifier.markAllAsRead();
       res.json({ success: true, unreadCount });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/notifications/auto-prune', (req, res) => {
+    try {
+      res.json({ success: true, ...services.notifier.getAutoPruneStatus() });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/notifications/auto-prune/config', async (req, res) => {
+    try {
+      await services.notifier.updateConfig({ autoPrune: req.body || {} });
+      res.json({ success: true, ...services.notifier.getAutoPruneStatus() });
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/notifications/auto-prune/run', async (req, res) => {
+    try {
+      const dryRun = Boolean(req.body?.dryRun);
+      const result = await services.notifier.pruneFeed({ trigger: 'manual', dryRun });
+      res.json({ success: true, result, autoPrune: services.notifier.getAutoPruneStatus() });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
     }

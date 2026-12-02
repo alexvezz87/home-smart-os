@@ -5,6 +5,15 @@ const eventBus = require('./event-bus');
 const CONFIG_KEY = 'notifications-config';
 const FEED_KEY = 'notifications-feed';
 
+const DEFAULT_AUTO_PRUNE = {
+  enabled: true,
+  readDays: 7,
+  informativeDays: 14,
+  resolvedMailDays: 3,
+  preservePendingActionable: true,
+  intervalMinutes: 60
+};
+
 const DEFAULT_CONFIG = {
   categories: {
     security: true,
@@ -13,7 +22,8 @@ const DEFAULT_CONFIG = {
     system: true
   },
   defaultCooldownMs: 5 * 60 * 1000,
-  mutedUntil: {}
+  mutedUntil: {},
+  autoPrune: { ...DEFAULT_AUTO_PRUNE }
 };
 
 class Notifier {
@@ -27,12 +37,46 @@ class Notifier {
     this.dismissedSourceKeys = new Set();
     this.deps = {};
     this.listenersAttached = false;
+    this.pruneTimer = null;
+    this.autoPruneStats = {
+      lastRunAt: null,
+      lastTrigger: null,
+      lastRemovedCount: 0,
+      lastBreakdown: { resolvedMail: 0, read: 0, informative: 0 },
+      totalRemovedCount: 0,
+      nextRunAt: null
+    };
+  }
+
+  _normalizeAutoPruneConfig(patch = {}, current = DEFAULT_AUTO_PRUNE) {
+    const base = current && typeof current === 'object' ? current : DEFAULT_AUTO_PRUNE;
+    const src = patch && typeof patch === 'object' ? patch : {};
+    const clampInt = (val, fallback, min, max) => {
+      if (val === undefined || val === null || val === '') return fallback;
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, Math.round(n)));
+    };
+    return {
+      enabled: src.enabled !== undefined ? Boolean(src.enabled) : Boolean(base.enabled ?? DEFAULT_AUTO_PRUNE.enabled),
+      resolvedMailDays: clampInt(src.resolvedMailDays, base.resolvedMailDays ?? DEFAULT_AUTO_PRUNE.resolvedMailDays, 1, 90),
+      readDays: clampInt(src.readDays, base.readDays ?? DEFAULT_AUTO_PRUNE.readDays, 1, 90),
+      informativeDays: clampInt(src.informativeDays, base.informativeDays ?? DEFAULT_AUTO_PRUNE.informativeDays, 1, 180),
+      preservePendingActionable: src.preservePendingActionable !== undefined
+        ? Boolean(src.preservePendingActionable)
+        : Boolean(base.preservePendingActionable ?? DEFAULT_AUTO_PRUNE.preservePendingActionable),
+      intervalMinutes: clampInt(src.intervalMinutes, base.intervalMinutes ?? DEFAULT_AUTO_PRUNE.intervalMinutes, 15, 1440)
+    };
   }
 
   async init(deps = {}) {
     this.deps = deps;
     await this.loadConfig();
     await this.loadFeed();
+    if (this.config.autoPrune?.enabled) {
+      await this.pruneFeed({ trigger: 'startup' }).catch(() => {});
+    }
+    this._startAutoPruneScheduler();
     this._attachEventListeners();
     logger.info('Notifier Hub inizializzato', { categories: this.config.categories, feedCount: this.feed.length }, 'notifier');
   }
@@ -48,10 +92,15 @@ class Notifier {
             ...DEFAULT_CONFIG.categories,
             ...(saved.categories || {})
           },
-          mutedUntil: saved.mutedUntil || {}
+          mutedUntil: saved.mutedUntil || {},
+          autoPrune: this._normalizeAutoPruneConfig(saved.autoPrune, DEFAULT_AUTO_PRUNE)
         };
+      } else {
+        this.config.autoPrune = this._normalizeAutoPruneConfig({}, DEFAULT_AUTO_PRUNE);
       }
-    } catch (_) {}
+    } catch (_) {
+      this.config.autoPrune = this._normalizeAutoPruneConfig(this.config.autoPrune, DEFAULT_AUTO_PRUNE);
+    }
     return this.config;
   }
 
@@ -68,7 +117,15 @@ class Notifier {
     if (patch.mutedUntil && typeof patch.mutedUntil === 'object') {
       this.config.mutedUntil = { ...this.config.mutedUntil, ...patch.mutedUntil };
     }
+    let autoPruneChanged = false;
+    if (patch.autoPrune && typeof patch.autoPrune === 'object') {
+      this.config.autoPrune = this._normalizeAutoPruneConfig(patch.autoPrune, this.config.autoPrune);
+      autoPruneChanged = true;
+    }
     await db.set(CONFIG_KEY, this.config, false);
+    if (autoPruneChanged) {
+      this._startAutoPruneScheduler();
+    }
     return this.config;
   }
 
@@ -530,6 +587,23 @@ class Notifier {
         if (Array.isArray(saved.dismissedKeys)) {
           this.dismissedSourceKeys = new Set(saved.dismissedKeys.slice(-300));
         }
+        if (saved.autoPruneStats && typeof saved.autoPruneStats === 'object') {
+          const lb = saved.autoPruneStats.lastBreakdown && typeof saved.autoPruneStats.lastBreakdown === 'object'
+            ? saved.autoPruneStats.lastBreakdown
+            : {};
+          this.autoPruneStats = {
+            lastRunAt: saved.autoPruneStats.lastRunAt || null,
+            lastTrigger: saved.autoPruneStats.lastTrigger || null,
+            lastRemovedCount: Number(saved.autoPruneStats.lastRemovedCount) || 0,
+            lastBreakdown: {
+              resolvedMail: Number(lb.resolvedMail) || 0,
+              read: Number(lb.read) || 0,
+              informative: Number(lb.informative) || 0
+            },
+            totalRemovedCount: Number(saved.autoPruneStats.totalRemovedCount) || 0,
+            nextRunAt: this.autoPruneStats.nextRunAt || null
+          };
+        }
       }
     } catch (_) {}
     return this.feed;
@@ -539,9 +613,202 @@ class Notifier {
     try {
       await db.set(FEED_KEY, {
         items: this.feed.slice(0, this.maxFeed),
-        dismissedKeys: Array.from(this.dismissedSourceKeys).slice(-300)
+        dismissedKeys: Array.from(this.dismissedSourceKeys).slice(-300),
+        autoPruneStats: {
+          ...this.autoPruneStats,
+          lastBreakdown: { ...(this.autoPruneStats.lastBreakdown || { resolvedMail: 0, read: 0, informative: 0 }) }
+        }
       }, false);
     } catch (_) {}
+  }
+
+  _evaluatePruneRule(item, nowMs = Date.now(), cfg = this.config.autoPrune || DEFAULT_AUTO_PRUNE) {
+    if (!item || typeof item !== 'object') return null;
+    const meta = item.metadata && typeof item.metadata === 'object'
+      ? item.metadata
+      : (item.meta && typeof item.meta === 'object' ? item.meta : {});
+
+    // 1. resolvedMail: pacchi consegnati o bollette pagate
+    const isDelivered = (item.sourceType === 'mail_delivery' || Boolean(meta.deliveryId)) && meta.deliveryStatus === 'delivered';
+    const isPaidBill = (item.sourceType === 'mail_bill' || Boolean(meta.billId)) && meta.billStatus === 'paid';
+    if (isDelivered || isPaidBill) {
+      const refTs = meta.receivedAt || meta.paidAt || item.readAt || item.updatedAt || item.createdAt || item.timestamp;
+      const refMs = refTs ? Date.parse(refTs) : NaN;
+      if (!Number.isFinite(refMs)) return null;
+      return (nowMs - refMs >= (cfg.resolvedMailDays ?? DEFAULT_AUTO_PRUNE.resolvedMailDays) * 86400000)
+        ? 'resolvedMail'
+        : null;
+    }
+
+    // 2. Protezione urgent / actionable pendenti
+    if (
+      cfg.preservePendingActionable !== false &&
+      !item.read &&
+      (item.attentionTier === 'urgent' || item.attentionTier === 'actionable' || item.level === 'critical')
+    ) {
+      return null;
+    }
+
+    // 3. read: notifiche già lette
+    if (item.read === true) {
+      const refTs = item.readAt || item.updatedAt || item.createdAt || item.timestamp;
+      const refMs = refTs ? Date.parse(refTs) : NaN;
+      if (!Number.isFinite(refMs)) return null;
+      return (nowMs - refMs >= (cfg.readDays ?? DEFAULT_AUTO_PRUNE.readDays) * 86400000)
+        ? 'read'
+        : null;
+    }
+
+    // 4. informative: notifiche informative / automazioni non lette
+    if (
+      !item.read &&
+      (item.attentionTier === 'informative' || item.sourceType === 'automation' || (!item.attentionTier && item.level === 'info'))
+    ) {
+      const refTs = item.updatedAt || item.createdAt || item.timestamp;
+      const refMs = refTs ? Date.parse(refTs) : NaN;
+      if (!Number.isFinite(refMs)) return null;
+      return (nowMs - refMs >= (cfg.informativeDays ?? DEFAULT_AUTO_PRUNE.informativeDays) * 86400000)
+        ? 'informative'
+        : null;
+    }
+
+    return null;
+  }
+
+  async pruneFeed({ trigger = 'manual', dryRun = false, nowMs = Date.now() } = {}) {
+    const cfg = this._normalizeAutoPruneConfig(this.config.autoPrune, DEFAULT_AUTO_PRUNE);
+    const breakdown = { resolvedMail: 0, read: 0, informative: 0 };
+    const kept = [];
+    const removed = [];
+
+    for (const item of this.feed) {
+      const reason = this._evaluatePruneRule(item, nowMs, cfg);
+      if (reason) {
+        breakdown[reason] += 1;
+        removed.push({ item, reason });
+      } else {
+        kept.push(item);
+      }
+    }
+
+    const removedCount = removed.length;
+    const unreadCount = kept.filter((i) => !i.read).length;
+
+    if (dryRun) {
+      return {
+        dryRun: true,
+        removedCount,
+        breakdown,
+        remainingCount: kept.length,
+        unreadCount
+      };
+    }
+
+    if (removedCount > 0) {
+      this.feed = kept;
+      for (const { item, reason } of removed) {
+        if (reason === 'resolvedMail' && item?.sourceKey) {
+          this.dismissedSourceKeys.add(item.sourceKey);
+        }
+      }
+    }
+
+    if (removedCount > 0 || trigger !== 'startup') {
+      this.autoPruneStats = {
+        ...this.autoPruneStats,
+        lastRunAt: new Date(nowMs).toISOString(),
+        lastTrigger: trigger,
+        lastRemovedCount: removedCount,
+        lastBreakdown: { ...breakdown },
+        totalRemovedCount: (Number(this.autoPruneStats.totalRemovedCount) || 0) + removedCount
+      };
+    }
+
+    if (removedCount > 0) {
+      await this._persistFeed();
+      eventBus.publish('notifications:updated', { unreadCount });
+      logger.recordAudit({
+        level: 'info',
+        source: 'notifier',
+        action: 'notifications:auto_prune',
+        message: `Auto-Prune (${trigger}): rimosse ${removedCount} notifiche scadute`,
+        meta: { trigger, removedCount, breakdown },
+        persistDb: true
+      });
+    } else if (trigger !== 'startup') {
+      await this._persistFeed();
+    }
+
+    return {
+      dryRun: false,
+      removedCount,
+      breakdown,
+      remainingCount: this.feed.length,
+      unreadCount,
+      stats: {
+        ...this.autoPruneStats,
+        lastBreakdown: { ...this.autoPruneStats.lastBreakdown }
+      }
+    };
+  }
+
+  _startAutoPruneScheduler() {
+    this.stopAutoPruneScheduler();
+    const cfg = this._normalizeAutoPruneConfig(this.config.autoPrune, DEFAULT_AUTO_PRUNE);
+    this.config.autoPrune = cfg;
+    if (!cfg.enabled) {
+      this.autoPruneStats.nextRunAt = null;
+      return;
+    }
+    const intervalMs = cfg.intervalMinutes * 60 * 1000;
+    this.autoPruneStats.nextRunAt = new Date(Date.now() + intervalMs).toISOString();
+    this.pruneTimer = setInterval(() => {
+      this.autoPruneStats.nextRunAt = new Date(Date.now() + intervalMs).toISOString();
+      this.pruneFeed({ trigger: 'scheduler' }).catch(() => {});
+    }, intervalMs);
+    this.pruneTimer.unref?.();
+  }
+
+  stopAutoPruneScheduler() {
+    if (this.pruneTimer) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+    this.autoPruneStats.nextRunAt = null;
+  }
+
+  getAutoPruneStatus(nowMs = Date.now()) {
+    const cfg = this._normalizeAutoPruneConfig(this.config.autoPrune, DEFAULT_AUTO_PRUNE);
+    const eligibleBreakdown = { resolvedMail: 0, read: 0, informative: 0 };
+    let eligibleNow = 0;
+    let protectedPendingCount = 0;
+
+    for (const item of this.feed) {
+      const reason = this._evaluatePruneRule(item, nowMs, cfg);
+      if (reason) {
+        eligibleBreakdown[reason] += 1;
+        eligibleNow += 1;
+      } else if (
+        cfg.preservePendingActionable !== false &&
+        !item?.read &&
+        (item?.attentionTier === 'urgent' || item?.attentionTier === 'actionable' || item?.level === 'critical')
+      ) {
+        protectedPendingCount += 1;
+      }
+    }
+
+    return {
+      config: { ...cfg },
+      stats: {
+        ...this.autoPruneStats,
+        lastBreakdown: { ...(this.autoPruneStats.lastBreakdown || { resolvedMail: 0, read: 0, informative: 0 }) }
+      },
+      feedCount: this.feed.length,
+      maxFeed: this.maxFeed,
+      eligibleNow,
+      eligibleBreakdown,
+      protectedPendingCount
+    };
   }
 
   _enrichIntelligence(entry = {}) {
@@ -697,7 +964,8 @@ class Notifier {
         total: this.feed.length
       },
       unreadPreview: unreadItems.slice(0, 5),
-      items: items.slice(0, Math.max(1, Number(limit) || 60))
+      items: items.slice(0, Math.max(1, Number(limit) || 60)),
+      autoPrune: this.getAutoPruneStatus()
     };
   }
 
@@ -835,3 +1103,4 @@ class Notifier {
 
 module.exports = new Notifier();
 module.exports.Notifier = Notifier;
+module.exports.DEFAULT_AUTO_PRUNE = DEFAULT_AUTO_PRUNE;
