@@ -363,12 +363,14 @@ class EnergyManager {
                             role="switch"
                             aria-checked="${isOn}"
                             aria-label="${isOn ? 'Spegni' : 'Accendi'} ${escName}"
+                            title="${isOn ? 'Clicca per spegnere' : 'Clicca per accendere'}"
                             data-plug-id="${escId}"
                             data-plug-name="${escName}"
                             onclick="event.stopPropagation(); window.energyManager.togglePlug(this.dataset.plugId, this.dataset.plugName, ${!isOn}, event, this)"
-                            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all shrink-0 ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30' : 'bg-slate-800/90 text-slate-400 border-slate-700 hover:bg-slate-700/80 hover:text-slate-200'}">
-                      <span class="w-1.5 h-1.5 rounded-full ${isOn ? 'bg-emerald-400' : 'bg-slate-500'}"></span>
-                      <span>${isOn ? 'ON' : 'OFF'}</span>
+                            class="relative inline-flex items-center shrink-0 w-12 h-6 rounded-full transition-colors duration-200 ${isOn ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]' : 'bg-slate-700/90 hover:bg-slate-600'}">
+                      <span class="absolute left-1.5 text-[9px] font-black tracking-tight text-white ${isOn ? 'opacity-100' : 'opacity-0'}">ON</span>
+                      <span class="absolute right-1.5 text-[9px] font-black tracking-tight text-slate-300 ${isOn ? 'opacity-0' : 'opacity-100'}">OFF</span>
+                      <span class="inline-block w-4 h-4 rounded-full bg-white shadow-md transform transition-transform duration-200 ${isOn ? 'translate-x-7' : 'translate-x-1'}"></span>
                     </button>
                   </div>
                   <div class="flex items-baseline justify-between">
