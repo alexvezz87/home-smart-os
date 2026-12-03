@@ -140,6 +140,8 @@ export const useMobilityStore = defineStore('mobility', {
     timelineRouteLoading: false,
     timelineRouteError: null,
     selectedLegId: null,
+    mapsConfig: null,
+    mapsConfigLoaded: false,
     wallboxHistoryData: null,
     wallboxHistoryLoading: false,
     wallboxFilter: { year: 'all', month: 'all', limit: 60 },
@@ -479,6 +481,9 @@ export const useMobilityStore = defineStore('mobility', {
       this.syncViewportWidth();
       await this.refreshEvStatus({ fetchRemote: false });
       if (this.activeTab === 'trips') {
+        if (!this.mapsConfigLoaded) {
+          this.loadMapsConfig();
+        }
         if (!this.tripsData && !this.tripsLoading) {
           await this.loadTripsData();
         }
@@ -500,6 +505,9 @@ export const useMobilityStore = defineStore('mobility', {
         localStorage.setItem('mobility_active_tab', this.activeTab);
       }
       if (this.activeTab === 'trips') {
+        if (!this.mapsConfigLoaded) {
+          this.loadMapsConfig();
+        }
         if (!this.tripsData && !this.tripsLoading) {
           this.loadTripsData();
         }
@@ -831,7 +839,26 @@ export const useMobilityStore = defineStore('mobility', {
       }
     },
 
+    async loadMapsConfig(force = false) {
+      if (this.mapsConfigLoaded && !force) return this.mapsConfig;
+      try {
+        const res = await fetch('/api/ev-climate/volvo/trips/maps-config');
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.mapsConfig = json.data || null;
+          this.mapsConfigLoaded = true;
+          if (force && this.timelineDate) {
+            this.loadTimelineRoute(this.timelineDate);
+          }
+        }
+      } catch (_) {}
+      return this.mapsConfig;
+    },
+
     async loadTimelineCalendar({ autoLoadDaily = true } = {}) {
+      if (!this.mapsConfigLoaded) {
+        this.loadMapsConfig();
+      }
       this.timelineCalendarLoading = true;
       try {
         const params = new URLSearchParams({

@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const tripsGeoService = require('../trips-geo-service');
 
 /**
  * Route protette per Garage EV (Wallbox ABB Terra AC + Volvo EX30),
@@ -120,6 +121,25 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/ev-climate/volvo/trips/maps-config', async (req, res) => {
+    try {
+      const data = await tripsGeoService.getMapsConfig({ includeKey: true });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/ev-climate/volvo/trips/maps-config', async (req, res) => {
+    try {
+      const { apiKey, clear } = req.body || {};
+      const data = await tripsGeoService.saveMapsApiKey(clear ? '' : apiKey);
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
     }
   });
 

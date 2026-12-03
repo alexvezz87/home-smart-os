@@ -2,6 +2,7 @@ const axios = require('axios');
 const defaultDb = require('./db');
 
 const GEOCODE_CACHE_KEY = 'volvo-trips-geocode-cache';
+const MAPS_CONFIG_KEY = 'volvo-maps-config';
 const NEGATIVE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ROUTE_CACHE_MAX_SIZE = 500;
 const DEFAULT_NOMINATIM_DELAY_MS = 1050;
@@ -51,9 +52,87 @@ class TripsGeoService {
     this._cacheLoaded = false;
     this._loadPromise = null;
     this._geocodeCache = {};
+    this._mapsConfigLoaded = false;
+    this._mapsApiKeyFromDb = '';
     this._inflightGeocode = new Map();
     this._routeCache = new Map();
     this._lastNominatimCallMs = 0;
+  }
+
+  async ensureMapsConfigLoaded() {
+    if (this._mapsConfigLoaded) return;
+    try {
+      if (this.db && typeof this.db.getSetting === 'function') {
+        const cfg = await this.db.getSetting(MAPS_CONFIG_KEY, null);
+        if (cfg && typeof cfg === 'object') {
+          const decrypted = cfg.apiKeyEnc && typeof this.db.decryptSecret === 'function'
+            ? this.db.decryptSecret(cfg.apiKeyEnc)
+            : (cfg.apiKey || '');
+          this._mapsApiKeyFromDb = String(decrypted || '').trim();
+        }
+      }
+    } catch (err) {
+      console.warn('[TripsGeoService] Impossibile leggere config Google Maps da TiDB:', err.message);
+    } finally {
+      this._mapsConfigLoaded = true;
+    }
+  }
+
+  async getEffectiveMapsApiKey() {
+    await this.ensureMapsConfigLoaded();
+    return this._mapsApiKeyFromDb || String(process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  }
+
+  async getMapsConfig({ includeKey = false } = {}) {
+    await this.ensureMapsConfigLoaded();
+    const envKey = String(process.env.GOOGLE_MAPS_API_KEY || '').trim();
+    const dbKey = this._mapsApiKeyFromDb;
+    const apiKey = dbKey || envKey;
+    const source = dbKey ? 'tidb' : (envKey ? 'env' : 'none');
+    const configured = Boolean(apiKey);
+    const keyPreview = configured
+      ? (apiKey.length > 8 ? `${apiKey.slice(0, 6)}…${apiKey.slice(-4)}` : '••••')
+      : null;
+
+    return {
+      configured,
+      source,
+      keyPreview,
+      ...(includeKey ? { apiKey } : {})
+    };
+  }
+
+  async saveMapsApiKey(rawKey) {
+    await this.ensureLoaded();
+    const trimmed = String(rawKey || '').trim();
+    this._mapsApiKeyFromDb = trimmed;
+    this._mapsConfigLoaded = true;
+
+    if (this.db && typeof this.db.saveSetting === 'function') {
+      const apiKeyEnc = trimmed && typeof this.db.encryptSecret === 'function'
+        ? this.db.encryptSecret(trimmed)
+        : trimmed;
+      await this.db.saveSetting(
+        MAPS_CONFIG_KEY,
+        { apiKeyEnc, updatedAt: new Date().toISOString() },
+        Boolean(process.env.ENCRYPTION_KEY)
+      );
+    }
+
+    if (trimmed) {
+      let cleared = 0;
+      for (const [k, v] of Object.entries(this._geocodeCache)) {
+        if (v && v.notFound) {
+          delete this._geocodeCache[k];
+          cleared++;
+        }
+      }
+      if (cleared > 0) {
+        await this._persistCache();
+      }
+    }
+
+    return this.getMapsConfig({ includeKey: false });
   }
 
   async ensureLoaded() {
@@ -163,11 +242,38 @@ class TripsGeoService {
     return null;
   }
 
+  async _queryGoogleGeocoding(query) {
+    const apiKey = await this.getEffectiveMapsApiKey();
+    if (!apiKey) return null;
+    try {
+      const res = await this.httpClient.get('https://maps.googleapis.com/maps/api/geocode/json', {
+        params: { address: query, language: 'it', region: 'it', key: apiKey },
+        timeout: 6000
+      });
+      if (res?.data?.status === 'OK') {
+        const first = Array.isArray(res.data.results) ? res.data.results[0] : null;
+        const loc = first?.geometry?.location;
+        if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))) {
+          return {
+            lat: Number(loc.lat),
+            lng: Number(loc.lng),
+            displayName: String(first.formatted_address || query),
+            provider: 'google'
+          };
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async _geocodeLive(rawAddress) {
     const primaryQuery = String(rawAddress || '').trim();
     if (!primaryQuery) return null;
 
-    let hit = await this._queryNominatim(primaryQuery);
+    let hit = await this._queryGoogleGeocoding(primaryQuery);
+    if (hit) return hit;
+
+    hit = await this._queryNominatim(primaryQuery);
     if (hit) return hit;
 
     hit = await this._queryPhoton(primaryQuery);
@@ -488,5 +594,6 @@ const instance = new TripsGeoService();
 module.exports = instance;
 module.exports.TripsGeoService = TripsGeoService;
 module.exports.GEOCODE_CACHE_KEY = GEOCODE_CACHE_KEY;
+module.exports.MAPS_CONFIG_KEY = MAPS_CONFIG_KEY;
 module.exports.normalizeAddressKey = normalizeAddressKey;
 module.exports.haversineMeters = haversineMeters;
