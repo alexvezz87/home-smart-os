@@ -10301,4 +10301,47 @@ test('#227 Diario Giornaliero Volvo EX30 (EV Timeline): timeline, soste, geocodi
   assert.ok(fs.existsSync(bundleCssPath), 'Bundle home-vue.css deve esistere');
   assert.ok(fs.readFileSync(bundleJsPath, 'utf8').includes('loadTimelineDay'), 'Bundle home-vue.js deve includere loadTimelineDay');
   assert.ok(fs.readFileSync(bundleCssPath, 'utf8').includes('leaflet-container'), 'Bundle home-vue.css deve includere CSS Leaflet');
+
+  // 5. Guardrail #256: Referrer-Policy + Google Maps API (Mappa + Geocoding + Admin UI)
+  const serverSrc = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  assert.match(serverSrc, /referrerPolicy:\s*\{\s*policy:\s*'strict-origin-when-cross-origin'\s*\}/);
+
+  assert.ok(evRoutesSrc.includes('/api/ev-climate/volvo/trips/maps-config'), 'ev-climate-energy.routes.js deve esporre /maps-config');
+  assert.ok(timelineVueSrc.includes('maps.googleapis.com/maps/api/js'), 'EvDailyTimeline.vue deve supportare Google Maps JS SDK');
+  assert.ok(timelineVueSrc.includes('gm_authFailure'), 'EvDailyTimeline.vue deve gestire fallback automatico gm_authFailure verso Leaflet');
+
+  const adminEvSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+  assert.ok(adminEvSrc.includes('saveGoogleMapsKey') && adminEvSrc.includes('clearGoogleMapsKey'), 'admin-devices-ev.js deve esporre saveGoogleMapsKey/clearGoogleMapsKey');
+
+  // Test unitario saveMapsApiKey + Google Geocoding mockato + invalidazione notFound
+  const geoGoogle = new TripsGeoService({
+    db: {
+      getSetting: async (k, def) => (kvStoreMem[k] !== undefined ? kvStoreMem[k] : def),
+      saveSetting: async (k, val) => { kvStoreMem[k] = val; },
+      encryptSecret: (s) => `enc:${s}`,
+      decryptSecret: (s) => (String(s).startsWith('enc:') ? String(s).slice(4) : s)
+    },
+    httpClient: {
+      get: async (url) => {
+        if (url.includes('maps.googleapis.com/maps/api/geocode/json')) {
+          return {
+            data: {
+              status: 'OK',
+              results: [{ geometry: { location: { lat: 45.47, lng: 9.18 } }, formatted_address: 'Via Test 1, Milano' }]
+            }
+          };
+        }
+        return { data: [] };
+      }
+    },
+    nominatimDelayMs: 0
+  });
+  geoGoogle._geocodeCache['via test 1, milano'] = { notFound: true, cachedAt: Date.now() };
+  const savedCfg = await geoGoogle.saveMapsApiKey('AIzaFakeTestKey12345');
+  assert.equal(savedCfg.configured, true);
+  assert.equal(savedCfg.source, 'tidb');
+  assert.equal(geoGoogle._geocodeCache['via test 1, milano'], undefined, 'saveMapsApiKey deve pulire le entry notFound');
+  const gHit = await geoGoogle.geocodeAddress('Via Test 1, Milano');
+  assert.equal(gHit.coords.provider, 'google');
+  assert.equal(gHit.coords.lat, 45.47);
 });

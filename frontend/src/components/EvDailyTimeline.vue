@@ -7,7 +7,9 @@ import { useMobilityStore } from '../stores/mobilityStore';
 const store = useMobilityStore();
 
 const mapContainerRef = ref(null);
-const mapDarkTheme = ref(true);
+const gmapContainerRef = ref(null);
+const mapMode = ref('dark'); // 'dark' | 'light' | 'satellite'
+const googleMapsFailed = ref(false);
 const calendarPopoverOpen = ref(false);
 const calendarPopoverRef = ref(null);
 const calMonthYear = ref({ year: new Date().getFullYear(), month: new Date().getMonth() });
@@ -17,6 +19,30 @@ let legsLayerGroup = null;
 let stopsLayerGroup = null;
 let resizeObserver = null;
 const polylineByTripId = new Map();
+
+// Google Maps state
+let gmapInstance = null;
+let gmapInfoWindow = null;
+const gmapPolylines = new Map();
+const gmapMarkers = [];
+let gmapSdkPromise = null;
+let gmapLoadedKey = '';
+
+const DARK_GOOGLE_MAP_STYLES = [
+  { elementType: 'geometry', stylers: [{ color: '#0b1220' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0b1220' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#8ea3bf' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#cbd5e1' }] },
+  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#64748b' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#0f211c' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1e293b' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#0f172a' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#2b3b55' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1e293b' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#172554' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#030917' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#475569' }] }
+];
 
 const IT_WEEKDAYS_SHORT = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
 const IT_WEEKDAYS_MON = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
@@ -32,6 +58,9 @@ const trips = computed(() => (Array.isArray(daily.value?.trips) ? daily.value.tr
 const routeData = computed(() => store.timelineRoute || null);
 const googleMapsHref = computed(() => store.safeUrl(daily.value?.googleMapsUrl));
 const calendarDaysMap = computed(() => store.timelineCalendar?.days || {});
+const useGoogleMaps = computed(() => Boolean(
+  store.mapsConfig?.configured && store.mapsConfig?.apiKey && !googleMapsFailed.value
+));
 
 const formattedDateLabel = computed(() => {
   const dateStr = store.timelineDate || daily.value?.date;
@@ -50,7 +79,7 @@ const calendarMonthLabel = computed(() => (
 const calendarGridCells = computed(() => {
   const { year, month } = calMonthYear.value;
   const firstDay = new Date(Date.UTC(year, month, 1));
-  const startDow = (firstDay.getUTCDay() + 6) % 7; // 0 = Lun .. 6 = Dom
+  const startDow = (firstDay.getUTCDay() + 6) % 7;
   const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
   const cells = [];
@@ -128,6 +157,236 @@ function handleDocumentClick(ev) {
   }
 }
 
+function buildLegPopupHtml(leg) {
+  return `
+    <div style="background:#0f172a;color:#f1f5f9;padding:8px 10px;border-radius:8px;min-width:190px;font-family:sans-serif;font-size:12px;">
+      <div style="font-weight:700;display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;">
+        <span>Tratta #${escapeHtml(leg.legIndex)}</span>
+        <span style="font-family:monospace;color:#7dd3fc;">${escapeHtml(leg.startTime)} → ${escapeHtml(leg.endTime)}</span>
+      </div>
+      <div style="color:#cbd5e1;">${escapeHtml(leg.startAddress)}</div>
+      <div style="color:#94a3b8;font-size:11px;margin-top:2px;">→ ${escapeHtml(leg.endAddress)}</div>
+      <div style="margin-top:6px;padding-top:6px;border-top:1px solid #334155;display:flex;justify-content:space-between;font-size:11px;color:#6ee7b7;font-weight:600;">
+        <span>${fmtNum(leg.distanceKm, 1)} km</span>
+        <span>${fmtNum(leg.energyKwh, 2)} kWh</span>
+      </div>
+    </div>
+  `;
+}
+
+function buildStopPopupHtml(st) {
+  return `
+    <div style="background:#0f172a;color:#f1f5f9;padding:8px 10px;border-radius:8px;max-width:240px;font-family:sans-serif;font-size:12px;">
+      <div style="font-weight:700;margin-bottom:4px;">Tappa #${escapeHtml(st.stopNumber)}</div>
+      <div style="color:#e2e8f0;line-height:1.35;">${escapeHtml(st.address)}</div>
+      ${st.stopLabel ? `<div style="margin-top:4px;font-size:11px;color:#7dd3fc;font-family:monospace;">${escapeHtml(st.stopLabel)}</div>` : ''}
+    </div>
+  `;
+}
+
+// ============================================================================
+// GOOGLE MAPS ENGINE
+// ============================================================================
+function loadGoogleMapsSdk(apiKey) {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  if (window.google?.maps?.Map) return Promise.resolve(window.google.maps);
+  if (gmapSdkPromise && gmapLoadedKey === apiKey) return gmapSdkPromise;
+
+  gmapLoadedKey = apiKey;
+  window.gm_authFailure = () => {
+    googleMapsFailed.value = true;
+    cleanupGoogleMap();
+    nextTick().then(() => {
+      initLeafletMap();
+      renderRouteOnLeaflet();
+    });
+  };
+
+  gmapSdkPromise = new Promise((resolve, reject) => {
+    const existing = document.getElementById('ev-google-maps-sdk');
+    if (existing) existing.remove();
+    const cbName = '__evGmapsReady';
+    window[cbName] = () => {
+      delete window[cbName];
+      resolve(window.google.maps);
+    };
+    const script = document.createElement('script');
+    script.id = 'ev-google-maps-sdk';
+    script.async = true;
+    script.defer = true;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&language=it&region=IT&callback=${cbName}`;
+    script.onerror = () => {
+      delete window[cbName];
+      reject(new Error('Errore caricamento Google Maps SDK'));
+    };
+    document.head.appendChild(script);
+  });
+  return gmapSdkPromise;
+}
+
+function applyGoogleMapTheme() {
+  if (!gmapInstance || !window.google?.maps) return;
+  if (mapMode.value === 'satellite') {
+    gmapInstance.setMapTypeId('hybrid');
+    gmapInstance.setOptions({ styles: [] });
+  } else if (mapMode.value === 'light') {
+    gmapInstance.setMapTypeId('roadmap');
+    gmapInstance.setOptions({ styles: [] });
+  } else {
+    gmapInstance.setMapTypeId('roadmap');
+    gmapInstance.setOptions({ styles: DARK_GOOGLE_MAP_STYLES });
+  }
+}
+
+function makePinSvgUrl(num) {
+  const safeNum = String(num).replace(/[^0-9A-Za-z]/g, '');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30"><circle cx="15" cy="15" r="12.5" fill="#0f172a" stroke="#38bdf8" stroke-width="2.5"/><text x="15" y="19" text-anchor="middle" fill="#f8fafc" font-family="Arial,sans-serif" font-size="12" font-weight="bold">${safeNum}</text></svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+async function initGoogleMap() {
+  if (!gmapContainerRef.value || !store.mapsConfig?.apiKey) return;
+  try {
+    const gmaps = await loadGoogleMapsSdk(store.mapsConfig.apiKey);
+    if (!gmapContainerRef.value || googleMapsFailed.value) return;
+    if (!gmapInstance) {
+      gmapInstance = new gmaps.Map(gmapContainerRef.value, {
+        center: { lat: 45.4642, lng: 9.19 },
+        zoom: 11,
+        mapTypeControl: false,
+        streetViewControl: false,
+        fullscreenControl: false,
+        zoomControl: true,
+        backgroundColor: '#020617',
+        styles: DARK_GOOGLE_MAP_STYLES
+      });
+      gmapInfoWindow = new gmaps.InfoWindow();
+    }
+    applyGoogleMapTheme();
+  } catch (_) {
+    googleMapsFailed.value = true;
+    await nextTick();
+    initLeafletMap();
+    renderRouteOnLeaflet();
+  }
+}
+
+function clearGoogleMapOverlays() {
+  for (const entry of gmapPolylines.values()) {
+    entry.poly.setMap(null);
+  }
+  gmapPolylines.clear();
+  while (gmapMarkers.length) {
+    gmapMarkers.pop().setMap(null);
+  }
+}
+
+function cleanupGoogleMap() {
+  clearGoogleMapOverlays();
+  if (gmapInfoWindow) {
+    gmapInfoWindow.close();
+    gmapInfoWindow = null;
+  }
+  gmapInstance = null;
+}
+
+function renderRouteOnGoogleMap() {
+  if (!gmapInstance || !window.google?.maps) return;
+  const gmaps = window.google.maps;
+  clearGoogleMapOverlays();
+
+  const data = routeData.value;
+  if (!data || (!Array.isArray(data.legs) && !Array.isArray(data.stops))) return;
+
+  for (const leg of (data.legs || [])) {
+    const geom = Array.isArray(leg.geometry) ? leg.geometry : [];
+    if (geom.length < 2) continue;
+
+    const path = geom.map((pt) => ({ lat: Number(pt[0]), lng: Number(pt[1]) }));
+    const opts = {
+      path,
+      strokeColor: leg.color || '#38bdf8',
+      strokeOpacity: leg.isFallback ? 0 : 0.88,
+      strokeWeight: 4,
+      map: gmapInstance
+    };
+    if (leg.isFallback) {
+      opts.icons = [{
+        icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.85, strokeColor: leg.color || '#38bdf8', scale: 3 },
+        offset: '0',
+        repeat: '12px'
+      }];
+    }
+    const poly = new gmaps.Polyline(opts);
+    poly.addListener('click', (ev) => {
+      store.selectTimelineLeg(leg.tripId);
+      if (gmapInfoWindow && ev?.latLng) {
+        gmapInfoWindow.setContent(buildLegPopupHtml(leg));
+        gmapInfoWindow.setPosition(ev.latLng);
+        gmapInfoWindow.open(gmapInstance);
+      }
+    });
+    gmapPolylines.set(leg.tripId, { poly, leg, path });
+  }
+
+  for (const st of (data.stops || [])) {
+    if (!Number.isFinite(Number(st.lat)) || !Number.isFinite(Number(st.lng))) continue;
+    const marker = new gmaps.Marker({
+      position: { lat: Number(st.lat), lng: Number(st.lng) },
+      map: gmapInstance,
+      title: `Tappa #${st.stopNumber}: ${st.address || ''}`,
+      icon: {
+        url: makePinSvgUrl(st.stopNumber),
+        scaledSize: new gmaps.Size(28, 28),
+        anchor: new gmaps.Point(14, 14)
+      }
+    });
+    marker.addListener('click', () => {
+      if (gmapInfoWindow) {
+        gmapInfoWindow.setContent(buildStopPopupHtml(st));
+        gmapInfoWindow.open(gmapInstance, marker);
+      }
+    });
+    gmapMarkers.push(marker);
+  }
+
+  applyGoogleLegHighlightAndBounds();
+}
+
+function applyGoogleLegHighlightAndBounds() {
+  if (!gmapInstance || !window.google?.maps) return;
+  const gmaps = window.google.maps;
+  const selectedId = store.selectedLegId;
+
+  for (const [tripId, entry] of gmapPolylines.entries()) {
+    const isSelected = selectedId && tripId === selectedId;
+    entry.poly.setOptions({
+      strokeWeight: isSelected ? 6 : 4,
+      strokeOpacity: entry.leg.isFallback ? 0 : (selectedId ? (isSelected ? 1 : 0.25) : 0.88),
+      zIndex: isSelected ? 10 : 1
+    });
+  }
+
+  if (selectedId && gmapPolylines.has(selectedId)) {
+    const bounds = new gmaps.LatLngBounds();
+    for (const pt of gmapPolylines.get(selectedId).path) bounds.extend(pt);
+    gmapInstance.fitBounds(bounds, 45);
+    return;
+  }
+
+  const dayBounds = routeData.value?.bounds;
+  if (Array.isArray(dayBounds) && dayBounds.length === 2) {
+    const bounds = new gmaps.LatLngBounds(
+      { lat: Number(dayBounds[0][0]), lng: Number(dayBounds[0][1]) },
+      { lat: Number(dayBounds[1][0]), lng: Number(dayBounds[1][1]) }
+    );
+    gmapInstance.fitBounds(bounds, 36);
+  }
+}
+
+// ============================================================================
+// LEAFLET + OPENSTREETMAP FALLBACK ENGINE
+// ============================================================================
 function initLeafletMap() {
   if (mapInstance || !mapContainerRef.value) return;
   mapInstance = L.map(mapContainerRef.value, {
@@ -153,7 +412,21 @@ function initLeafletMap() {
   }
 }
 
-function renderRouteOnMap() {
+function cleanupLeafletMap() {
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
+  if (mapInstance) {
+    mapInstance.remove();
+    mapInstance = null;
+  }
+  legsLayerGroup = null;
+  stopsLayerGroup = null;
+  polylineByTripId.clear();
+}
+
+function renderRouteOnLeaflet() {
   if (!mapInstance || !legsLayerGroup || !stopsLayerGroup) return;
   legsLayerGroup.clearLayers();
   stopsLayerGroup.clearLayers();
@@ -175,21 +448,7 @@ function renderRouteOnMap() {
       lineCap: 'round'
     });
 
-    const popupHtml = `
-      <div class="text-xs space-y-1 min-w-[180px]">
-        <div class="font-bold text-white flex items-center justify-between gap-2">
-          <span>Tratta #${escapeHtml(leg.legIndex)}</span>
-          <span class="font-mono text-sky-300">${escapeHtml(leg.startTime)} → ${escapeHtml(leg.endTime)}</span>
-        </div>
-        <div class="text-slate-300">${escapeHtml(leg.startAddress)}</div>
-        <div class="text-slate-400 text-[11px]">→ ${escapeHtml(leg.endAddress)}</div>
-        <div class="pt-1 border-t border-slate-700/70 flex items-center justify-between text-[11px] text-emerald-300 font-semibold">
-          <span>${fmtNum(leg.distanceKm, 1)} km</span>
-          <span>${fmtNum(leg.energyKwh, 2)} kWh</span>
-        </div>
-      </div>
-    `;
-    poly.bindPopup(popupHtml);
+    poly.bindPopup(buildLegPopupHtml(leg));
     poly.on('click', () => {
       store.selectTimelineLeg(leg.tripId);
     });
@@ -206,20 +465,14 @@ function renderRouteOnMap() {
       iconAnchor: [14, 14]
     });
     const marker = L.marker([Number(st.lat), Number(st.lng)], { icon });
-    marker.bindPopup(`
-      <div class="text-xs space-y-1 max-w-[230px]">
-        <div class="font-bold text-white">Tappa #${escapeHtml(st.stopNumber)}</div>
-        <div class="text-slate-200 leading-snug">${escapeHtml(st.address)}</div>
-        ${st.stopLabel ? `<div class="text-[11px] text-sky-300 font-mono">${escapeHtml(st.stopLabel)}</div>` : ''}
-      </div>
-    `);
+    marker.bindPopup(buildStopPopupHtml(st));
     marker.addTo(stopsLayerGroup);
   }
 
-  applyLegHighlightAndBounds();
+  applyLeafletLegHighlightAndBounds();
 }
 
-function applyLegHighlightAndBounds() {
+function applyLeafletLegHighlightAndBounds() {
   if (!mapInstance) return;
   const selectedId = store.selectedLegId;
 
@@ -248,39 +501,56 @@ function applyLegHighlightAndBounds() {
   }
 }
 
-function resetMapZoom() {
-  if (store.selectedLegId) {
-    store.selectTimelineLeg(store.selectedLegId);
+// ============================================================================
+// ORCHESTRAZIONE DUAL-ENGINE
+// ============================================================================
+async function syncActiveMap() {
+  if (store.tripsViewMode !== 'timeline') return;
+  await nextTick();
+  if (useGoogleMaps.value) {
+    cleanupLeafletMap();
+    await initGoogleMap();
+    renderRouteOnGoogleMap();
   } else {
-    applyLegHighlightAndBounds();
+    cleanupGoogleMap();
+    initLeafletMap();
+    mapInstance?.invalidateSize();
+    renderRouteOnLeaflet();
   }
 }
 
-watch(
-  () => store.tripsViewMode,
-  async (mode) => {
-    if (mode === 'timeline') {
-      await nextTick();
-      if (!mapInstance && mapContainerRef.value) {
-        initLeafletMap();
-      }
-      mapInstance?.invalidateSize();
-      renderRouteOnMap();
-    }
+function setMapMode(mode) {
+  mapMode.value = mode;
+  if (useGoogleMaps.value) {
+    applyGoogleMapTheme();
   }
-);
+}
 
-watch(routeData, async () => {
-  await nextTick();
-  if (!mapInstance && mapContainerRef.value) {
-    initLeafletMap();
+function resetMapZoom() {
+  if (store.selectedLegId) {
+    store.selectTimelineLeg(store.selectedLegId);
+  } else if (useGoogleMaps.value) {
+    applyGoogleLegHighlightAndBounds();
+  } else {
+    applyLeafletLegHighlightAndBounds();
   }
-  mapInstance?.invalidateSize();
-  renderRouteOnMap();
+}
+
+watch(() => store.tripsViewMode, (mode) => {
+  if (mode === 'timeline') syncActiveMap();
+});
+
+watch(useGoogleMaps, () => {
+  syncActiveMap();
+});
+
+watch(routeData, () => {
+  syncActiveMap();
 });
 
 watch(() => store.selectedLegId, () => {
-  applyLegHighlightAndBounds();
+  if (useGoogleMaps.value) applyGoogleLegHighlightAndBounds();
+  else applyLeafletLegHighlightAndBounds();
 });
 
 watch(() => store.timelineDate, () => {
@@ -290,26 +560,18 @@ watch(() => store.timelineDate, () => {
 onMounted(async () => {
   document.addEventListener('click', handleDocumentClick);
   syncCalMonthToSelected();
+  if (!store.mapsConfigLoaded) {
+    await store.loadMapsConfig();
+  }
   if (store.tripsViewMode === 'timeline') {
-    await nextTick();
-    initLeafletMap();
-    renderRouteOnMap();
+    await syncActiveMap();
   }
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick);
-  if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
-  }
-  if (mapInstance) {
-    mapInstance.remove();
-    mapInstance = null;
-  }
-  legsLayerGroup = null;
-  stopsLayerGroup = null;
-  polylineByTripId.clear();
+  cleanupLeafletMap();
+  cleanupGoogleMap();
 });
 </script>
 
@@ -542,7 +804,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Split Timeline (Sinistra) + Mappa Dark Leaflet (Destra) -->
+      <!-- Split Timeline (Sinistra) + Mappa Interattiva (Destra) -->
       <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <!-- Timeline Cronologica Verticale -->
         <div class="lg:col-span-5 lg:max-h-[540px] lg:overflow-y-auto pr-1 space-y-1">
@@ -626,20 +888,43 @@ onBeforeUnmount(() => {
           </template>
         </div>
 
-        <!-- Mappa Dark Interattiva Leaflet -->
+        <!-- Mappa Interattiva Dual-Engine (Google Maps o Leaflet OSM) -->
         <div class="lg:col-span-7 relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 min-h-[360px] lg:min-h-[540px]">
-          <div ref="mapContainerRef" class="w-full h-full min-h-[360px] lg:min-h-[540px]" :class="{ 'ev-map-dark': mapDarkTheme }"></div>
+          <div
+            v-if="useGoogleMaps"
+            ref="gmapContainerRef"
+            class="w-full h-full min-h-[360px] lg:min-h-[540px]"
+          ></div>
+          <div
+            v-else
+            ref="mapContainerRef"
+            class="w-full h-full min-h-[360px] lg:min-h-[540px]"
+            :class="{ 'ev-map-dark': mapMode === 'dark' }"
+          ></div>
 
           <!-- Controlli Overlay Tema & Centra -->
           <div class="absolute top-3 right-3 z-[400] flex items-center gap-2">
+            <div v-if="useGoogleMaps" class="inline-flex rounded-xl bg-slate-900/90 p-0.5 border border-slate-700/80 shadow-lg backdrop-blur-md">
+              <button
+                v-for="m in [{ id: 'dark', lbl: 'Scura' }, { id: 'light', lbl: 'Chiara' }, { id: 'satellite', lbl: 'Sat' }]"
+                :key="m.id"
+                type="button"
+                @click="setMapMode(m.id)"
+                class="px-2 py-1 rounded-lg text-[11px] font-semibold transition-all"
+                :class="mapMode === m.id ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'"
+              >
+                {{ m.lbl }}
+              </button>
+            </div>
             <button
+              v-else
               type="button"
-              @click="mapDarkTheme = !mapDarkTheme"
-              :title="mapDarkTheme ? 'Passa a mappa chiara' : 'Passa a mappa scura'"
+              @click="setMapMode(mapMode === 'dark' ? 'light' : 'dark')"
+              :title="mapMode === 'dark' ? 'Passa a mappa chiara' : 'Passa a mappa scura'"
               class="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-100 border border-slate-700/80 text-[11px] font-semibold shadow-lg backdrop-blur-md flex items-center gap-1.5"
             >
-              <i class="fa-solid" :class="mapDarkTheme ? 'fa-sun text-amber-400' : 'fa-moon text-indigo-300'"></i>
-              <span>{{ mapDarkTheme ? 'Chiara' : 'Scura' }}</span>
+              <i class="fa-solid" :class="mapMode === 'dark' ? 'fa-sun text-amber-400' : 'fa-moon text-indigo-300'"></i>
+              <span>{{ mapMode === 'dark' ? 'Chiara' : 'Scura' }}</span>
             </button>
             <button
               type="button"
@@ -670,7 +955,7 @@ onBeforeUnmount(() => {
             <span>
               <i class="fa-solid fa-circle-info mr-1.5 text-amber-400"></i>
               <template v-if="store.timelineRouteError">{{ store.timelineRouteError }}</template>
-              <template v-else>{{ routeData.missingAddresses.length }} indirizz{{ routeData.missingAddresses.length === 1 ? 'o non risolto' : 'i non risolti' }} su OSM; usa "Apri in Google Maps" per la vista completa.</template>
+              <template v-else>{{ routeData.missingAddresses.length }} indirizz{{ routeData.missingAddresses.length === 1 ? 'o non risolto' : 'i non risolti' }}; usa "Apri in Google Maps" per la vista completa.</template>
             </span>
           </div>
         </div>

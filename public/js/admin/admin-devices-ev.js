@@ -484,6 +484,23 @@ Object.assign(window.AdminManager.prototype, {
             </button>
           </div>
         </div>
+
+        <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-bold text-slate-200"><i class="fa-solid fa-map-location-dot text-amber-400 mr-1.5"></i>Google Maps API (Mappa &amp; Geocoding EV Timeline)</span>
+              <div class="text-[10.5px] text-slate-400 mt-0.5">
+                Stato: <span class="${this.mapsConfigStatus?.configured ? 'text-emerald-400 font-semibold' : 'text-amber-400'}">${this.mapsConfigStatus?.configured ? 'Google Maps Attivo (' + this.escapeHtml(this.mapsConfigStatus.keyPreview || 'OK') + ')' : 'Fallback OpenStreetMap'}</span>
+                • <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" class="text-sky-400 hover:underline">Google Cloud Credentials ↗</a>
+              </div>
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="admin-google-maps-key" type="password" placeholder="${this.mapsConfigStatus?.configured ? 'Chiave Google Maps già salvata (incolla per sostituire)' : 'Incolla Google Maps API Key (Maps JS + Geocoding API)'}" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+            <button onclick="window.adminManager.saveGoogleMapsKey()" ${this.driveLoading ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0">Salva Chiave</button>
+            ${this.mapsConfigStatus?.configured ? `<button onclick="window.adminManager.clearGoogleMapsKey()" ${this.driveLoading ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-semibold shrink-0">Rimuovi</button>` : ''}
+          </div>
+        </div>
       </div>
     `;
   },
@@ -491,19 +508,71 @@ Object.assign(window.AdminManager.prototype, {
   async loadDriveTripsStatus() {
     this.driveLoading = true;
     try {
-      const [volvoRes, wbRes] = await Promise.all([
+      const [volvoRes, wbRes, mapsRes] = await Promise.all([
         fetch('/api/ev-climate/volvo/trips?limit=1'),
-        fetch('/api/ev-climate/wallbox/history?limit=1')
+        fetch('/api/ev-climate/wallbox/history?limit=1'),
+        fetch('/api/ev-climate/volvo/trips/maps-config')
       ]);
       const volvoJson = await volvoRes.json();
       const wbJson = await wbRes.json();
+      const mapsJson = await mapsRes.json();
       if (volvoJson.success) this.driveStatus = volvoJson.data?.status || null;
       if (wbJson.success) this.wallboxDriveStatus = wbJson.data?.status || null;
+      if (mapsJson.success) this.mapsConfigStatus = mapsJson.data || null;
     } catch (_) {
       // silent
     } finally {
       this.driveLoading = false;
       if (this.activeTab === 'ev') this.renderView();
+    }
+  },
+
+  async saveGoogleMapsKey() {
+    const apiKey = document.getElementById('admin-google-maps-key')?.value?.trim() || '';
+    if (!apiKey) {
+      if (typeof window.showToast === 'function') window.showToast('Inserisci la Google Maps API Key', 'error');
+      return;
+    }
+    this.driveLoading = true;
+    this.renderView();
+    try {
+      const res = await fetch('/api/ev-climate/volvo/trips/maps-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore salvataggio chiave Google Maps');
+      this.mapsConfigStatus = json.data || null;
+      window.mobilityManager?.reloadMapsConfig?.();
+      if (typeof window.showToast === 'function') window.showToast('Google Maps API Key salvata!', 'success');
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast(err.message, 'error');
+    } finally {
+      this.driveLoading = false;
+      this.renderView();
+    }
+  },
+
+  async clearGoogleMapsKey() {
+    this.driveLoading = true;
+    this.renderView();
+    try {
+      const res = await fetch('/api/ev-climate/volvo/trips/maps-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clear: true })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore rimozione chiave Google Maps');
+      this.mapsConfigStatus = json.data || null;
+      window.mobilityManager?.reloadMapsConfig?.();
+      if (typeof window.showToast === 'function') window.showToast('Chiave Google Maps rimossa (attivo fallback OSM)', 'info');
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast(err.message, 'error');
+    } finally {
+      this.driveLoading = false;
+      this.renderView();
     }
   },
 

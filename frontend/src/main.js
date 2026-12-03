@@ -237,6 +237,7 @@ function mountHomeVue() {
     stepTimelineDay: (dir) => mobilityStore.stepTimelineDay(dir),
     setTripsViewMode: (mode) => mobilityStore.setTripsViewMode(mode),
     openDayInTimeline: (dateStr) => mobilityStore.openDayInTimeline(dateStr),
+    reloadMapsConfig: () => mobilityStore.loadMapsConfig(true),
     loadWallboxHistory: () => mobilityStore.loadWallboxHistory(),
     syncWallboxFromDrive: (force = false) => mobilityStore.syncWallboxFromDrive(force),
     updateWallboxFilter: (key, val) => mobilityStore.updateWallboxFilter(key, val),
