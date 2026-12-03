@@ -36,6 +36,7 @@ class PowerOutageWatchdog {
     this.notifier = options.notifier || null;
     this.emailSender = options.emailSender || null;
     this.eventBus = options.eventBus || null;
+    this.moduleRegistry = options.moduleRegistry || null;
 
     this.config = {
       enabled: true,
@@ -66,7 +67,7 @@ class PowerOutageWatchdog {
   async init(deps = {}) {
     const keys = [
       'probeFn', 'iliadboxClient', 'hueLocal', 'merossEnergy',
-      'evClimateHub', 'securitySystem', 'notifier', 'emailSender', 'eventBus'
+      'evClimateHub', 'securitySystem', 'notifier', 'emailSender', 'eventBus', 'moduleRegistry'
     ];
     for (const k of keys) {
       if (deps[k]) this[k] = deps[k];
@@ -145,14 +146,22 @@ class PowerOutageWatchdog {
     }
   }
 
+  _getModuleRegistry() {
+    if (this.moduleRegistry) return this.moduleRegistry;
+    try { return require('./module-registry'); } catch (_) { return null; }
+  }
+
   async _collectProbeSnapshot(nowMs = Date.now()) {
     if (typeof this.probeFn === 'function') {
       return this.probeFn(nowMs);
     }
 
+    const registry = this._getModuleRegistry();
+    const isModOn = (id) => !registry || registry.isEnabled(id);
+
     // 1. Iliadbox (probe TCP diretto su host:port senza fallback stale da 150s)
-    const iliadState = this.iliadboxClient?.getPresenceState?.() || null;
-    const iliadboxConfigured = Boolean(this.iliadboxClient?.appToken || iliadState?.configured || iliadState?.lastUpdated);
+    const iliadState = isModOn('iliadbox_presence') ? (this.iliadboxClient?.getPresenceState?.() || null) : null;
+    const iliadboxConfigured = isModOn('iliadbox_presence') && Boolean(this.iliadboxClient?.appToken || iliadState?.configured || iliadState?.lastUpdated);
     let iliadboxReachable = false;
     if (iliadboxConfigured) {
       const parsedIliad = this._parseHostPort(this.iliadboxClient?.host, 80);
@@ -170,7 +179,7 @@ class PowerOutageWatchdog {
     const seenTargets = new Set();
     const probeNodes = [];
 
-    const hueIp = String(process.env.HUE_BRIDGE_IP || this.hueLocal?.bridgeIp || '').trim();
+    const hueIp = isModOn('hue_lights') ? String(process.env.HUE_BRIDGE_IP || this.hueLocal?.bridgeIp || '').trim() : '';
     if (hueIp) {
       const hueKey = `hue:${hueIp}`;
       if (!seenTargets.has(hueKey)) {
@@ -183,7 +192,7 @@ class PowerOutageWatchdog {
       }
     }
 
-    const rawCams = this.securitySystem?.cameras;
+    const rawCams = isModOn('security_cameras') ? this.securitySystem?.cameras : null;
     let cams = [];
     if (rawCams instanceof Map) {
       cams = Array.from(rawCams.values());
@@ -233,6 +242,10 @@ class PowerOutageWatchdog {
   async evaluateProbe({ probe = null, nowMs = Date.now(), persist = true } = {}) {
     if (!this.config.enabled) {
       return { skipped: true, reason: 'watchdog_disabled' };
+    }
+    const registry = this._getModuleRegistry();
+    if (registry && !registry.isEnabled('iliadbox_presence')) {
+      return { skipped: true, reason: 'module_disabled' };
     }
 
     const snap = probe || await this._collectProbeSnapshot(nowMs);

@@ -271,6 +271,16 @@ class VolvoTripsSync {
     }, DAILY_SYNC_MS);
   }
 
+  stop() {
+    if (this._scheduler) clearInterval(this._scheduler);
+    this._scheduler = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stop();
+  }
+
   _loadServiceAccount() {
     if (this._saCache !== undefined) return this._saCache;
     try {

@@ -122,6 +122,7 @@ function mountHomeVue() {
     useAdminStore,
     useFloorplanStore,
     floorplanStore,
+    syncAdminSnapshot: () => adminStore.syncFromHomeData(),
     version: '1.0.0'
   };
 

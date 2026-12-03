@@ -363,7 +363,7 @@ function evaluateServicesSnapshot(modules = {}) {
   const stObj = safeCall(() => stRef?.getPublicStatus?.(), null);
   services.push({
     id: 'smartthings',
-    category: 'cloud',
+    category: 'lan',
     name: 'Samsung SmartThings (TV & Soundbar)',
     status: stObj?.connected ? 'operational' : 'degraded',
     detail: stObj?.connected
@@ -445,6 +445,13 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  let registry = modules.moduleRegistry;
+  if (!registry) {
+    try { registry = require('./module-registry'); } catch (_) { registry = null; }
+  }
+  if (registry && typeof registry.isServiceStatusEnabled === 'function') {
+    return services.filter((srv) => registry.isServiceStatusEnabled(srv.id));
+  }
   return services;
 }
 

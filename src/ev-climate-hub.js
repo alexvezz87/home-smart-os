@@ -277,6 +277,17 @@ class EvClimateHub {
     this._pollingTimer = setInterval(() => this.syncAll().catch(() => {}), 60000);
   }
 
+  stopPolling() {
+    if (this._bootSyncTimer) {
+      clearTimeout(this._bootSyncTimer);
+      this._bootSyncTimer = null;
+    }
+    if (this._pollingTimer) {
+      clearInterval(this._pollingTimer);
+      this._pollingTimer = null;
+    }
+  }
+
   _runSingleFlight(lockKey, fn) {
     if (!this._inflightLocks) this._inflightLocks = new Map();
     if (this._inflightLocks.has(lockKey)) {
@@ -293,15 +304,21 @@ class EvClimateHub {
 
   async syncAll(options = {}) {
     return this._runSingleFlight('syncAll', async () => {
-      await Promise.allSettled([
-        this.syncAbbChargerSync(),
-        this.syncVolvoEx30({ force: Boolean(options.forceVolvo) }),
-        this.syncBoschEasyControl()
-      ]);
+      let modReg = null;
+      try { modReg = require('./module-registry'); } catch (_) {}
+      const isModOn = (id) => !modReg || modReg.isEnabled(id);
+
+      const tasks = [];
+      if (isModOn('abb_wallbox')) tasks.push(this.syncAbbChargerSync());
+      if (isModOn('volvo_ev')) tasks.push(this.syncVolvoEx30({ force: Boolean(options.forceVolvo) }));
+      if (isModOn('bosch_climate')) tasks.push(this.syncBoschEasyControl());
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
+      }
 
       // Automazione continua: esegue il vecchio profilo orario statico SOLO se esplicitamente attivo
       // e il nuovo motore Riscaldamento Intelligente (ClimateOptimizer) non è abilitato.
-      if (this.config.bosch?.babyComfortProfileActive && this.boschState.connected) {
+      if (isModOn('bosch_climate') && this.config.bosch?.babyComfortProfileActive && this.boschState.connected) {
         let optimizerEnabled = false;
         try {
           const opt = require('./climate-optimizer');

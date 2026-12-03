@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 
-export const ADMIN_TABS = ['climate', 'lights', 'plugs', 'ev', 'security', 'floorplan', 'system', 'logs'];
+export const ADMIN_TABS = ['modules', 'climate', 'lights', 'plugs', 'ev', 'security', 'floorplan', 'system', 'logs'];
 
 export const ADMIN_SEARCH_INDEX = [
   { id: 'climate-bosch', title: 'Caldaia Bosch CT200 & Termovalvole', subtitle: 'Telemetria, fiamma, pressione e zone', tab: 'climate', tabLabel: 'Clima & Caldaia', icon: 'fa-fire', keywords: 'caldaia bosch ct200 termovalvole pressione fiamma acqua calda riscaldamento' },
@@ -37,9 +37,9 @@ export function filterAdminSearchIndex(query) {
 let legacyManagerRef = null;
 
 function getInitialAdminTab() {
-  if (typeof localStorage === 'undefined') return 'climate';
+  if (typeof localStorage === 'undefined') return 'modules';
   const saved = localStorage.getItem('admin_active_tab');
-  return ADMIN_TABS.includes(saved) ? saved : 'climate';
+  return ADMIN_TABS.includes(saved) ? saved : 'modules';
 }
 
 export const useAdminStore = defineStore('admin', {
@@ -71,7 +71,18 @@ export const useAdminStore = defineStore('admin', {
     services(state) {
       const ev = state.homeSnapshot?.evClimate || {};
       const tidb = this.tidbConnected;
+      const modList = Array.isArray(state.homeSnapshot?.modules?.modules) ? state.homeSnapshot.modules.modules : [];
+      const modOnCount = modList.filter((m) => m.enabled).length;
+      const modTotalCount = modList.length || 20;
       return [
+        {
+          id: 'modules',
+          name: 'Moduli & Funzionalità',
+          icon: 'fa-sliders',
+          color: 'cyan',
+          badge: `${modList.length ? modOnCount : modTotalCount}/${modTotalCount} ON`,
+          badgeType: 'info'
+        },
         {
           id: 'climate',
           name: 'Clima & Caldaia',
@@ -215,9 +226,9 @@ export const useAdminStore = defineStore('admin', {
         this.lastRenderedTab = null;
         return;
       }
-      if (this.activeTab === 'logs') {
+      if (this.activeTab === 'logs' || this.activeTab === 'modules') {
         this.paneHtml = '';
-        this.lastRenderedTab = 'logs';
+        this.lastRenderedTab = this.activeTab;
         return;
       }
       const driveSig = `${Boolean(legacyManagerRef?.driveLoading)}:${Boolean(legacyManagerRef?.driveStatus)}:${legacyManagerRef?.driveStatus?.lastSyncAt || ''}:${Boolean(legacyManagerRef?.wallboxDriveStatus)}:${legacyManagerRef?.wallboxDriveStatus?.lastSyncAt || ''}`;

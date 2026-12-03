@@ -15,7 +15,7 @@ class AdminManager {
     this.historyCategory = 'all';
     this.isCapturingBosch = false;
     this.currentBoschOAuthUrl = BOSCH_DEFAULT_OAUTH_URL;
-    this.activeTab = localStorage.getItem('admin_active_tab') || 'climate';
+    this.activeTab = localStorage.getItem('admin_active_tab') || 'modules';
     this.systemCategory = localStorage.getItem('admin_sys_category') || 'all';
     this.systemSearchQuery = '';
     this.globalSearchQuery = '';
@@ -161,7 +161,7 @@ class AdminManager {
 
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     if (!isMobile && !this.activeTab) {
-      this.activeTab = localStorage.getItem('admin_active_tab') || 'climate';
+      this.activeTab = localStorage.getItem('admin_active_tab') || 'modules';
     }
 
     container.innerHTML = `

@@ -222,6 +222,16 @@ class PantumPrinterManager {
     }, ms);
   }
 
+  stopPolling() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stopPolling();
+  }
+
   async queryIppAttributes(ip, port = 631) {
     const paths = ['/ipp/print', '/ipp', '/'];
     const uri = `ipp://${ip}:${port}/ipp/print`;

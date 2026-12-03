@@ -89,7 +89,8 @@ const services = {
   deliveryBillingParser: null,
   calendarHub: null,
   emailSender: null,
-  powerWatchdog: null
+  powerWatchdog: null,
+  moduleRegistry: null
 };
 
 // Carica certificati SSL per HTTPS (necessario per callback OAuth2 Volvo ID su https://localhost:3000/callback)
@@ -202,6 +203,7 @@ async function bootstrap() {
 
   // Caricamento dei moduli di dominio ORA che i file JSON/cache sono garantiti da TiDB
   services.eventBus = require('./src/event-bus');
+  services.moduleRegistry = require('./src/module-registry');
   services.aiGateway = require('./src/ai-gateway');
   services.iliadboxClient = require('./src/iliadbox-client');
   services.serviceStatus = require('./src/service-status');
@@ -276,15 +278,25 @@ async function bootstrap() {
     });
   });
 
-  // Inizializza servizi hardware e telemetria
-  services.aiGateway.init().catch((err) => console.warn('⚠️ [AIGateway] Init background:', err.message));
-  services.iliadboxClient.init().catch((err) => console.warn('⚠️ [Iliadbox] Init background:', err.message));
-  services.haierAc.init().catch((err) => console.warn('⚠️ [Haier AC] Init background:', err.message));
-  services.hueSyncBox.init().catch((err) => console.warn('⚠️ [Hue Sync Box] Init background:', err.message));
-  services.samsungSoundbar.init().catch((err) => console.warn('⚠️ [Samsung Soundbar] Init background:', err.message));
-  services.samsungTvLocal.init().catch((err) => console.warn('⚠️ [Samsung TV Local] Init background:', err.message));
-  services.smartthings.init().catch((err) => console.warn('⚠️ [SmartThings] Init background:', err.message));
-  services.twinklyLocal.init().catch((err) => console.warn('⚠️ [Twinkly] Init background:', err.message));
+  await services.moduleRegistry.init({ db, eventBus: services.eventBus, services });
+  const modOn = (id) => services.moduleRegistry.isEnabled(id);
+  const bgInit = (enabled, fn, label) => {
+    if (!enabled) return;
+    try {
+      const p = fn();
+      if (p && typeof p.catch === 'function') p.catch((err) => console.warn(`⚠️ [${label}] Init background:`, err.message));
+    } catch (err) { console.warn(`⚠️ [${label}] Init:`, err.message); }
+  };
+
+  // Inizializza servizi hardware e telemetria (rispettando i Feature Toggle di ModuleRegistry)
+  bgInit(true, () => services.aiGateway.init(), 'AIGateway');
+  bgInit(modOn('iliadbox_presence'), () => services.iliadboxClient.init(), 'Iliadbox');
+  bgInit(modOn('haier_ac'), () => services.haierAc.init(), 'Haier AC');
+  bgInit(modOn('cinema_media'), () => services.hueSyncBox.init(), 'Hue Sync Box');
+  bgInit(modOn('cinema_media'), () => services.samsungSoundbar.init(), 'Samsung Soundbar');
+  bgInit(modOn('cinema_media'), () => services.samsungTvLocal.init(), 'Samsung TV Local');
+  bgInit(modOn('cinema_media'), () => services.smartthings.init(), 'SmartThings');
+  bgInit(modOn('twinkly'), () => services.twinklyLocal.init(), 'Twinkly');
   services.serviceStatus.init({
     db, aiGateway: services.aiGateway, iliadboxClient: services.iliadboxClient, mcp: services.mcp,
     hueLocal: services.hueLocal, merossEnergy: services.merossEnergy, evClimateHub: services.evClimateHub,
@@ -293,78 +305,49 @@ async function bootstrap() {
     volvoTripsSync: services.volvoTripsSync, wallboxSync: services.wallboxSync,
     dolomitiBillsSync: services.dolomitiBillsSync, telegramBot: services.telegramBot,
     webPushManager: services.webPushManager, gmailHub: services.gmailHub,
-    emailSender: services.emailSender, powerWatchdog: services.powerWatchdog
+    emailSender: services.emailSender, powerWatchdog: services.powerWatchdog,
+    moduleRegistry: services.moduleRegistry
   }).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
-  services.merossEnergy.init();
-  services.hueLocal.init();
+  if (modOn('meross_plugs')) services.merossEnergy.init();
+  if (modOn('hue_lights')) services.hueLocal.init();
   services.securitySystem.initHueSentinel(services.hueLocal, services.iliadboxClient);
-  services.webPushManager.init().catch((err) => console.warn('⚠️ [WebPush] Init background:', err.message));
-  services.telegramBot.init({ go2rtc: require('./src/go2rtc-manager'), notifier: services.notifier, calendarHub: services.calendarHub }).catch((err) => console.warn('⚠️ [Telegram] Init background:', err.message));
+  bgInit(true, () => services.webPushManager.init(), 'WebPush');
+  bgInit(modOn('telegram_bot'), () => services.telegramBot.init({ go2rtc: require('./src/go2rtc-manager'), notifier: services.notifier, calendarHub: services.calendarHub }), 'Telegram');
   services.sandboxManager.init({
-    evClimateHub: services.evClimateHub,
-    hueLocal: services.hueLocal,
-    merossEnergy: services.merossEnergy,
-    securitySystem: services.securitySystem,
-    telegramBot: services.telegramBot,
-    climateOptimizer: services.climateOptimizer,
-    thermalAnalytics: services.thermalAnalytics,
-    iliadboxClient: services.iliadboxClient,
-    gmailHub: services.gmailHub,
-    go2rtc: require('./src/go2rtc-manager')
+    evClimateHub: services.evClimateHub, hueLocal: services.hueLocal, merossEnergy: services.merossEnergy,
+    securitySystem: services.securitySystem, telegramBot: services.telegramBot, climateOptimizer: services.climateOptimizer,
+    thermalAnalytics: services.thermalAnalytics, iliadboxClient: services.iliadboxClient,
+    gmailHub: services.gmailHub, go2rtc: require('./src/go2rtc-manager')
   }).catch((err) => console.warn('⚠️ [Sandbox] Init background:', err.message));
   services.notifier.init({
-    telegramBot: services.telegramBot,
-    webPushManager: services.webPushManager,
-    deliveryBillingParser: services.deliveryBillingParser,
-    securitySystem: services.securitySystem,
-    emailSender: services.emailSender,
-    gmailHub: services.gmailHub
+    telegramBot: services.telegramBot, webPushManager: services.webPushManager, deliveryBillingParser: services.deliveryBillingParser,
+    securitySystem: services.securitySystem, emailSender: services.emailSender, gmailHub: services.gmailHub
   }).catch((err) => console.warn('⚠️ [Notifier] Init background:', err.message));
-  services.nestCaster.init().catch((err) => console.warn('⚠️ [NestCaster] Init background:', err.message));
+  bgInit(modOn('nest_speakers'), () => services.nestCaster.init(), 'NestCaster');
   services.securitySystem.initSentinel({ notifier: services.notifier, iliadboxClient: services.iliadboxClient }).catch((err) => console.warn('⚠️ [Sentinel] Init background:', err.message));
-  services.gmailHub.init().catch((err) => console.warn('⚠️ [GmailHub] Init background:', err.message));
-  services.deliveryBillingParser.init({
-    gmailHub: services.gmailHub,
-    notifier: services.notifier,
-    telegramBot: services.telegramBot
-  }).catch((err) => console.warn('⚠️ [MailParser] Init background:', err.message));
-  services.calendarHub.init({
-    gmailHub: services.gmailHub,
-    deliveryBillingParser: services.deliveryBillingParser,
-    notifier: services.notifier
-  }).catch((err) => console.warn('⚠️ [CalendarHub] Init background:', err.message));
-  services.emailSender.init().catch((err) => console.warn('⚠️ [EmailSender] Init background:', err.message));
+  bgInit(modOn('gmail_hub'), () => services.gmailHub.init(), 'GmailHub');
+  services.deliveryBillingParser.init({ gmailHub: services.gmailHub, notifier: services.notifier, telegramBot: services.telegramBot }).catch((err) => console.warn('⚠️ [MailParser] Init background:', err.message));
+  bgInit(modOn('calendar_hub'), () => services.calendarHub.init({ gmailHub: services.gmailHub, deliveryBillingParser: services.deliveryBillingParser, notifier: services.notifier }), 'CalendarHub');
+  bgInit(true, () => services.emailSender.init(), 'EmailSender');
   services.powerWatchdog.init({
-    iliadboxClient: services.iliadboxClient,
-    hueLocal: services.hueLocal,
-    merossEnergy: services.merossEnergy,
-    evClimateHub: services.evClimateHub,
-    securitySystem: services.securitySystem,
-    notifier: services.notifier,
-    emailSender: services.emailSender,
-    eventBus: services.eventBus
+    iliadboxClient: services.iliadboxClient, hueLocal: services.hueLocal, merossEnergy: services.merossEnergy,
+    evClimateHub: services.evClimateHub, securitySystem: services.securitySystem, notifier: services.notifier,
+    emailSender: services.emailSender, eventBus: services.eventBus, moduleRegistry: services.moduleRegistry
   }).catch((err) => console.warn('⚠️ [PowerWatchdog] Init background:', err.message));
-  services.pantumPrinter.init().catch((err) => console.warn('⚠️ [Pantum] Init background:', err.message));
-  services.lgThinq.init().catch((err) => console.warn('⚠️ [LG ThinQ] Init background:', err.message));
-  services.dysonPurifier.init().catch((err) => console.warn('⚠️ [Dyson HP11] Init background:', err.message));
-  services.dolomitiBillsSync.init().catch((err) => console.warn('⚠️ [Dolomiti Bollette] Init background:', err.message));
-  services.volvoTripsSync.init().catch((err) => console.warn('⚠️ [Volvo Drive] Init background:', err.message));
-  services.wallboxSync.init().catch((err) => console.warn('⚠️ [Wallbox Drive] Init background:', err.message));
-  services.evClimateHub.startPolling();
-  services.climateOptimizer.init({
-    evClimateHub: services.evClimateHub,
-    securitySystem: services.securitySystem,
-    thermalAnalytics: services.thermalAnalytics,
-    haierAc: services.haierAc,
-    merossEnergy: services.merossEnergy,
-    dysonPurifier: services.dysonPurifier,
-    dolomitiBillsSync: services.dolomitiBillsSync
-  }).catch((err) => console.warn('⚠️ [ClimateOptimizer] Init background:', err.message));
-  services.thermalAnalytics.init({
-    evClimateHub: services.evClimateHub,
-    climateOptimizer: services.climateOptimizer,
-    haierAc: services.haierAc
-  }).catch((err) => console.warn('⚠️ [ThermalAnalytics] Init background:', err.message));
+  bgInit(modOn('pantum_printer'), () => services.pantumPrinter.init(), 'Pantum');
+  bgInit(modOn('lg_thinq'), () => services.lgThinq.init(), 'LG ThinQ');
+  bgInit(modOn('dyson'), () => services.dysonPurifier.init(), 'Dyson HP11');
+  bgInit(modOn('dolomiti_bills'), () => services.dolomitiBillsSync.init(), 'Dolomiti Bollette');
+  bgInit(modOn('volvo_ev'), () => services.volvoTripsSync.init(), 'Volvo Drive');
+  bgInit(modOn('abb_wallbox'), () => services.wallboxSync.init(), 'Wallbox Drive');
+  if (modOn('bosch_climate') || modOn('volvo_ev') || modOn('abb_wallbox')) services.evClimateHub.startPolling();
+  bgInit(modOn('bosch_climate'), () => services.climateOptimizer.init({
+    evClimateHub: services.evClimateHub, securitySystem: services.securitySystem, thermalAnalytics: services.thermalAnalytics,
+    haierAc: services.haierAc, merossEnergy: services.merossEnergy, dysonPurifier: services.dysonPurifier, dolomitiBillsSync: services.dolomitiBillsSync
+  }), 'ClimateOptimizer');
+  bgInit(modOn('bosch_climate'), () => services.thermalAnalytics.init({
+    evClimateHub: services.evClimateHub, climateOptimizer: services.climateOptimizer, haierAc: services.haierAc
+  }), 'ThermalAnalytics');
 
   // Avvia il server TCP solo a bootstrap completato con successo
   tcpServer.listen(PORT, () => {

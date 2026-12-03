@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -15,6 +15,7 @@ import {
 } from 'chart.js';
 import { Bar, Line } from 'vue-chartjs';
 import { useEnergyStore } from '../stores/energyStore';
+import { useAdminStore } from '../stores/adminStore';
 
 ChartJS.register(
   CategoryScale,
@@ -30,15 +31,41 @@ ChartJS.register(
 );
 
 const store = useEnergyStore();
+const adminStore = useAdminStore();
 
-const tabs = [
-  { id: 'overview', label: 'Panoramica & 3 kW', icon: 'fa-gauge-high', color: 'text-amber-400' },
-  { id: 'gas', label: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', color: 'text-rose-400' },
-  { id: 'ev', label: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', color: 'text-emerald-400' },
-  { id: 'plugs', label: 'Prese Smart Meross', icon: 'fa-plug', color: 'text-cyan-400' },
-  { id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' },
-  { id: 'bills', label: 'Scadenzario Extra', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' }
-];
+const isModOn = (id) => {
+  const st = adminStore.homeSnapshot?.modules?.states;
+  if (st && Object.prototype.hasOwnProperty.call(st, id)) return st[id] !== false;
+  return (typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function') ? window.isModuleEnabled(id) : true;
+};
+
+const tabs = computed(() => {
+  const list = [
+    { id: 'overview', label: 'Panoramica & 3 kW', icon: 'fa-gauge-high', color: 'text-amber-400' }
+  ];
+  if (isModOn('bosch_climate')) {
+    list.push({ id: 'gas', label: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', color: 'text-rose-400' });
+  }
+  if (isModOn('abb_wallbox') || isModOn('volvo_ev')) {
+    list.push({ id: 'ev', label: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', color: 'text-emerald-400' });
+  }
+  if (isModOn('meross_plugs')) {
+    list.push({ id: 'plugs', label: 'Prese Smart Meross', icon: 'fa-plug', color: 'text-cyan-400' });
+  }
+  if (isModOn('bosch_climate') || isModOn('haier_ac')) {
+    list.push({ id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' });
+  }
+  if (isModOn('dolomiti_bills')) {
+    list.push({ id: 'bills', label: 'Scadenzario Extra', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' });
+  }
+  return list;
+});
+
+watch(tabs, (nextTabs) => {
+  if (nextTabs.length > 0 && !nextTabs.some((t) => t.id === store.activeTab)) {
+    store.activeTab = nextTabs[0].id;
+  }
+}, { immediate: true });
 
 const meterBarColor = computed(() => {
   const st = store.meterGuard.status;

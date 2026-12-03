@@ -514,22 +514,32 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       const {
         mcp, merossEnergy, securitySystem, pantumPrinter,
         lgThinq, dysonPurifier, haierAc, smartthings, spatialEngine, evClimateHub,
-        climateOptimizer, iliadboxClient, getHomeAvatars
+        climateOptimizer, iliadboxClient, getHomeAvatars, moduleRegistry
       } = services;
+      const modOn = (id) => !moduleRegistry || moduleRegistry.isEnabled(id);
       const snapshot = await mcp.getHomeSnapshot();
       const enriched = merossEnergy.enrichDevices(snapshot.devices);
       snapshot.devices = enriched.devices;
-      snapshot.energySummary = enriched.energySummary;
-      snapshot.security = securitySystem.getStatus();
-      snapshot.printer = pantumPrinter ? pantumPrinter.getStatus() : null;
-      snapshot.thinq = lgThinq ? lgThinq.getStatus() : null;
-      snapshot.dyson = dysonPurifier ? dysonPurifier.getStatus() : null;
-      snapshot.haierAc = haierAc ? haierAc.getStatus() : null;
-      snapshot.smartthings = smartthings ? smartthings.getPublicStatus() : null;
-      snapshot.twinkly = services.twinklyLocal ? services.twinklyLocal.getState() : null;
+      snapshot.energySummary = modOn('meross_plugs') ? enriched.energySummary : null;
+      const rawSec = securitySystem.getStatus();
+      if (rawSec && Array.isArray(rawSec.cameras)) {
+        rawSec.cameras = rawSec.cameras.filter((cam) => {
+          const idOrName = `${cam?.id || ''} ${cam?.name || ''}`.toLowerCase();
+          const isBaby = idOrName.includes('baby') || idOrName.includes('ghb') || idOrName.includes('francesco');
+          return isBaby ? modOn('baby_monitor') : modOn('security_cameras');
+        });
+      }
+      snapshot.security = rawSec;
+      snapshot.printer = (modOn('pantum_printer') && pantumPrinter) ? pantumPrinter.getStatus() : null;
+      snapshot.thinq = (modOn('lg_thinq') && lgThinq) ? lgThinq.getStatus() : null;
+      snapshot.dyson = (modOn('dyson') && dysonPurifier) ? dysonPurifier.getStatus() : null;
+      snapshot.haierAc = (modOn('haier_ac') && haierAc) ? haierAc.getStatus() : null;
+      snapshot.smartthings = (modOn('cinema_media') && smartthings) ? smartthings.getPublicStatus() : null;
+      snapshot.twinkly = (modOn('twinkly') && services.twinklyLocal) ? services.twinklyLocal.getState() : null;
       snapshot.evClimate = evClimateHub.getUnifiedStatus(snapshot);
       snapshot.spatial = spatialEngine.getEnrichedMapState(snapshot);
-      snapshot.presence = iliadboxClient ? iliadboxClient.getPresenceState() : null;
+      snapshot.presence = (modOn('iliadbox_presence') && iliadboxClient) ? iliadboxClient.getPresenceState() : null;
+      snapshot.modules = moduleRegistry ? moduleRegistry.getPublicSnapshot() : null;
       const includeAvatars = req.query?.includeAvatars === '1' || req.query?.includeAvatars === 'true';
       if (includeAvatars) {
         snapshot.avatars = typeof getHomeAvatars === 'function' ? await getHomeAvatars() : { alex: null, cinzia: null };

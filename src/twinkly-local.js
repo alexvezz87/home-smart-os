@@ -604,6 +604,10 @@ class TwinklyLocalManager {
   }
 
   async onCinemaEnter() {
+    const moduleRegistry = require('./module-registry');
+    if (!moduleRegistry.isEnabled('twinkly')) {
+      return { skipped: true, reason: 'module_disabled' };
+    }
     if (this.state.cinemaIncluded === false) {
       return { applied: false, reason: 'excluded' };
     }
@@ -635,6 +639,10 @@ class TwinklyLocalManager {
   }
 
   async onCinemaExit() {
+    const moduleRegistry = require('./module-registry');
+    if (!moduleRegistry.isEnabled('twinkly')) {
+      return { skipped: true, reason: 'module_disabled' };
+    }
     if (this.state.cinemaIncluded === false) {
       this._cinemaSnapshot = null;
       return { restored: false, reason: 'excluded' };
