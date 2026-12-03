@@ -10309,6 +10309,9 @@ test('#227 Diario Giornaliero Volvo EX30 (EV Timeline): timeline, soste, geocodi
   assert.ok(evRoutesSrc.includes('/api/ev-climate/volvo/trips/maps-config'), 'ev-climate-energy.routes.js deve esporre /maps-config');
   assert.ok(timelineVueSrc.includes('maps.googleapis.com/maps/api/js'), 'EvDailyTimeline.vue deve supportare Google Maps JS SDK');
   assert.ok(timelineVueSrc.includes('gm_authFailure'), 'EvDailyTimeline.vue deve gestire fallback automatico gm_authFailure verso Leaflet');
+  assert.ok(timelineVueSrc.includes('gmapInstance.getDiv() !== gmapContainerRef.value'), 'EvDailyTimeline.vue deve verificare il binding DOM Google Maps (#258)');
+  assert.ok(timelineVueSrc.includes('mapInstance.getContainer() !== mapContainerRef.value'), 'EvDailyTimeline.vue deve verificare il binding DOM Leaflet (#258)');
+  assert.ok(!timelineVueSrc.includes('v-if="store.timelineDailyLoading"'), 'EvDailyTimeline.vue non deve smontare la mappa durante il caricamento (#258)');
 
   const adminEvSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
   assert.ok(adminEvSrc.includes('saveGoogleMapsKey') && adminEvSrc.includes('clearGoogleMapsKey'), 'admin-devices-ev.js deve esporre saveGoogleMapsKey/clearGoogleMapsKey');
