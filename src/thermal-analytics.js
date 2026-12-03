@@ -71,7 +71,10 @@ class ThermalAnalytics {
 
     if (!this.analyzeTimer) {
       this.analyzeTimer = setInterval(() => {
-        db.pruneThermalSamples(this.retentionDays).catch(() => {});
+        const thermalArchiver = require('./thermal-archiver');
+        thermalArchiver.archiveAndPrune({ retentionDays: this.retentionDays }).catch((err) => {
+          logger.warn('Archiviazione termica fallita (dati preservati su TiDB)', { error: err?.message }, 'thermal-analytics');
+        });
         this.analyze({ days: 7, useAi: true }).catch(() => {});
       }, DAILY_ANALYZE_INTERVAL_MS);
     }
