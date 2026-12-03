@@ -429,6 +429,47 @@ module.exports = function registerAdminSystemRoutes(app, services) {
     }
   });
 
+  app.get('/api/admin/thermal/archives', (req, res) => {
+    try {
+      const thermalArchiver = services.thermalArchiver || require('../thermal-archiver');
+      res.json({
+        success: true,
+        archives: thermalArchiver.listArchives(),
+        status: thermalArchiver.getStatus()
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/admin/thermal/archives/:fileName', (req, res) => {
+    try {
+      const thermalArchiver = services.thermalArchiver || require('../thermal-archiver');
+      const { fileName } = req.params;
+      const isDownload = req.query.download === '1';
+      if (isDownload) {
+        const rawRes = thermalArchiver.readArchive(fileName, { raw: true });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${rawRes.fileName}"`);
+        return res.send(rawRes.content);
+      }
+      const archive = thermalArchiver.readArchive(fileName);
+      return res.json({ success: true, archive });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/admin/thermal/archive-now', async (req, res) => {
+    try {
+      const thermalArchiver = services.thermalArchiver || require('../thermal-archiver');
+      const result = await thermalArchiver.archiveAndPrune();
+      res.json({ success: true, ...result, status: thermalArchiver.getStatus() });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
   // 2. Cronologia eventi
   app.get('/api/history', (req, res) => {
     try {

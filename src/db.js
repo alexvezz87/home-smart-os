@@ -701,6 +701,51 @@ class DatabaseManager {
   }
 
   /**
+   * Legge gli snapshot termici precedenti a cutoffTs da room_temp_history (per archiviazione)
+   */
+  async getThermalSamplesBefore(cutoffTs, limit = 5000) {
+    if (!this.pool) return [];
+    try {
+      const [rows] = await this.pool.query(
+        'SELECT ts, payload FROM room_temp_history WHERE ts < ? ORDER BY ts ASC LIMIT ?',
+        [Number(cutoffTs), Number(limit)]
+      );
+      return rows.map((r) => {
+        let parsedPayload = null;
+        try {
+          parsedPayload = typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload;
+        } catch (_) {
+          parsedPayload = null;
+        }
+        return { ts: Number(r.ts), snapshot: parsedPayload };
+      });
+    } catch (err) {
+      console.warn('[TiDB DB] Errore getThermalSamplesBefore:', err.message);
+      return [];
+    }
+  }
+
+  /**
+   * Cancella in batch da 500 gli snapshot termici archiviati identificati per ts
+   */
+  async deleteThermalSamplesByTs(tsList = []) {
+    if (!this.pool || !Array.isArray(tsList) || tsList.length === 0) return 0;
+    let deleted = 0;
+    const batchSize = 500;
+    for (let i = 0; i < tsList.length; i += batchSize) {
+      const batch = tsList.slice(i, i + batchSize).map((t) => Number(t)).filter(Number.isFinite);
+      if (batch.length === 0) continue;
+      const placeholders = batch.map(() => '?').join(',');
+      const [res] = await this.pool.query(
+        `DELETE FROM room_temp_history WHERE ts IN (${placeholders})`,
+        batch
+      );
+      deleted += Number(res?.affectedRows || 0);
+    }
+    return deleted;
+  }
+
+  /**
    * Clona tutte le 4 tabelle da TiDB Cloud a WAMP MySQL Locale (db_home_os_dev)
    */
   async cloneFromCloudToLocal() {

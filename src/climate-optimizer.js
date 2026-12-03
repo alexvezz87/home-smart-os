@@ -98,7 +98,10 @@ class ClimateOptimizer {
       allowCamerettaNightAc: false,
       acStratificationOffsetC: 2,
       acMinRunMinutes: 10,
-      acMinOffMinutes: 20
+      acMinOffMinutes: 20,
+      enableBagnoCinziaEco: true,
+      bagnoCinziaEcoTempC: 18.5,
+      dysonHeatEstimatedW: 1600
     };
 
     this.tempHistoryByZone = new Map(); // zoneId -> [{ ts, temp }]
@@ -416,6 +419,11 @@ class ClimateOptimizer {
         + (Number.isFinite(pCameretta) ? Math.max(0, pCameretta) : 0);
     }
 
+    const dysonSt = this._resolveDep('dysonPurifier', './dyson-purifier')?.getStatus?.();
+    const dysonHeatActive = Boolean(dysonSt?.isOn && dysonSt?.heatMode);
+    const dysonHeatRaw = dysonHeatActive ? Number(this.config.dysonHeatEstimatedW ?? 1600) : 0;
+    const dysonHeatW = Number.isFinite(dysonHeatRaw) ? Math.max(0, dysonHeatRaw) : 0;
+
     const wallboxRaw = unified?.loadBalance?.wallboxWatts
       ?? (unified?.wallbox?.connected && unified?.wallbox?.isCharging ? unified?.wallbox?.powerW : 0)
       ?? 0;
@@ -423,9 +431,18 @@ class ClimateOptimizer {
     const maxBreakerRaw = unified?.loadBalance?.maxBreakerWatts ?? 6000;
     const maxBreakerWatts = Number.isFinite(Number(maxBreakerRaw)) ? Number(maxBreakerRaw) : 6000;
 
-    const indoorLoadW = Math.round(merossPlugsW + shellyMeasuredAcW);
+    const indoorLoadW = Math.round(merossPlugsW + shellyMeasuredAcW + dysonHeatW);
     const mainMeterTotalW = Math.round(indoorLoadW + wallboxWatts);
-    return { merossPlugsW, shellyMeasuredAcW, wallboxWatts, maxBreakerWatts, indoorLoadW, mainMeterTotalW };
+    return {
+      merossPlugsW,
+      shellyMeasuredAcW,
+      dysonHeatW,
+      dysonHeatActive: dysonHeatW > 0,
+      wallboxWatts,
+      maxBreakerWatts,
+      indoorLoadW,
+      mainMeterTotalW
+    };
   }
 
   async checkHybridLoadSafety({ nowMs = Date.now() } = {}) {
@@ -687,6 +704,18 @@ class ClimateOptimizer {
       reason = 'Bagno Alex in attenuazione ECO (18.5°C su programma condiviso Bagni)';
     }
 
+    // Priorità 2c: Attenuazione ECO Bagno Cinzia (stufetta elettrica dedicata)
+    if (!badge && this.config.enableBagnoCinziaEco !== false && nameLower.includes('bagno cinzia')) {
+      const ecoCap = Number.isFinite(Number(this.config.bagnoCinziaEcoTempC))
+        ? Number(this.config.bagnoCinziaEcoTempC)
+        : 18.5;
+      if (baseline > ecoCap) {
+        proposed = ecoCap;
+        badge = 'eco_away';
+        reason = `Bagno Cinzia in attenuazione ECO (${ecoCap}°C, stufetta elettrica dedicata)`;
+      }
+    }
+
     // Priorità 3: Zonizzazione Notturna & Pre-riscaldamento serale (Fascia mite 19.0°C - 20.0°C)
     const isEveningPreHeat = clk.totalMinutes >= 20 * 60 && clk.totalMinutes < 22 * 60;
     const isNight = clk.totalMinutes >= 22 * 60 || clk.totalMinutes <= (6 * 60 + 30);
@@ -810,7 +839,8 @@ class ClimateOptimizer {
         && prop.badge !== 'window_pause'
       ) {
         const nl = String(z.name || '').toLowerCase();
-        if (!nl.includes('bagno alex') && (nl.includes('cameretta') || nl.includes('salone') || nl.includes('camera da letto') || nl.includes('cucina'))) {
+        const isBagnoCinziaExcluded = this.config.enableBagnoCinziaEco !== false && nl.includes('bagno cinzia');
+        if (!nl.includes('bagno alex') && !isBagnoCinziaExcluded && (nl.includes('cameretta') || nl.includes('salone') || nl.includes('camera da letto') || nl.includes('cucina'))) {
           piggybackList.push(item);
         }
       }
@@ -1043,6 +1073,7 @@ class ClimateOptimizer {
           const noOtherHeat = otherStrongBoschRequests(z.id) === 0 && !anyOtherFlameActive(z.id);
           const outdoorOk = outdoorTemp !== null && Number.isFinite(Number(outdoorTemp)) && Number(outdoorTemp) >= switchoverC;
           const loadOk = loads.indoorLoadW < maxAutoLoadW && loads.mainMeterTotalW < (loads.maxBreakerWatts - 1000);
+          const dysonBlocked = unitId === 'cameretta' && loads.dysonHeatActive === true;
 
           if (
             slotAllowed
@@ -1055,6 +1086,7 @@ class ClimateOptimizer {
             && noOtherHeat
             && outdoorOk
             && loadOk
+            && !dysonBlocked
           ) {
             const acTarget = Math.min(23, Math.max(18, Math.round(prop.targetSetpoint + Number(this.config.acStratificationOffsetC ?? 2))));
             try {
@@ -1313,6 +1345,16 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
     }
     if (patch.acMinOffMinutes !== undefined && Number.isFinite(Number(patch.acMinOffMinutes))) {
       this.config.acMinOffMinutes = Math.round(Math.max(5, Math.min(120, Number(patch.acMinOffMinutes))));
+    }
+    if (patch.enableBagnoCinziaEco !== undefined) {
+      this.config.enableBagnoCinziaEco = Boolean(patch.enableBagnoCinziaEco);
+    }
+    if (patch.bagnoCinziaEcoTempC !== undefined && Number.isFinite(Number(patch.bagnoCinziaEcoTempC))) {
+      const clamped = Math.max(17.5, Math.min(20.5, Number(patch.bagnoCinziaEcoTempC)));
+      this.config.bagnoCinziaEcoTempC = +(Math.round(clamped * 2) / 2).toFixed(1);
+    }
+    if (patch.dysonHeatEstimatedW !== undefined && Number.isFinite(Number(patch.dysonHeatEstimatedW))) {
+      this.config.dysonHeatEstimatedW = Math.round(Math.max(500, Math.min(2200, Number(patch.dysonHeatEstimatedW))));
     }
     await this.persistState();
     return this.getStatus();

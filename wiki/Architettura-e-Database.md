@@ -212,6 +212,9 @@ Per isolare completamente lo sviluppo locale (`staging`) dalla produzione H24 su
    - Tabella `activity_logs` indicizzata su `created_at` (`idx_activity_created_at`).
    - `LogArchiver` mantiene caldi su TiDB gli ultimi `DB_LOG_RETENTION_DAYS=2` giorni (oggi + ieri), esporta i giorni precedenti in `data/logs-archive/YYYY-MM/audit-YYYY-MM-DD.log`, esegue verifica su disco (*Write → Verify → Delete*) e solo dopo elimina in batch da `activity_logs`.
    - Volume `./logs:/app/logs` aggiunto in `docker-compose.yml` per persistere i log live tra i deploy.
+3. **Archiviazione Giornaliera JSON `room_temp_history` (`src/thermal-archiver.js`, `src/thermal-analytics.js`, `src/db.js`, `#263`)**:
+   - `ThermalArchiver` sostituisce la cancellazione secca di `pruneThermalSamples(60)` con il flusso *Write → Verify → Delete* sul volume persistente `./data/thermal-archive/YYYY-MM/thermal-YYYY-MM-DD.json` (`THERMAL_ARCHIVE_DIR`, `THERMAL_DB_RETENTION_DAYS=60`), includendo `dailySummary` e `samples` deduplicati per `ts` con merge idempotente.
+   - Gli helper `getThermalSamplesBefore(cutoffTs, limit)` e `deleteThermalSamplesByTs(tsList)` su `DbManager` garantiscono che nessun record venga rimosso da TiDB `room_temp_history` prima della verifica su disco; esposti gli endpoint Admin `/api/admin/thermal/archives`, `/api/admin/thermal/archives/:fileName` e `POST /api/admin/thermal/archive-now` con protezione anti path-traversal.
 
 ---
 
