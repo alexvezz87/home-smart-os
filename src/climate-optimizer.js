@@ -129,6 +129,7 @@ class ClimateOptimizer {
     this.loadWatchdogTimer = null;
     this.lastForecastSlot = null;
     this._presenceSubscribed = false;
+    this._trustedGuestSubscribed = false;
     this._haierSubscribed = false;
     this._haierEvalTimer = null;
   }
@@ -196,6 +197,15 @@ class ClimateOptimizer {
       eventBus.on('presence:changed', (evt) => {
         if (evt?.data?.person === 'Casa' && this.config.enabled && this.config.enablePresenceTrim) {
           this.evaluateNow({ reason: 'presence_changed' }).catch(() => {});
+        }
+      });
+    }
+
+    if (!this._trustedGuestSubscribed && typeof eventBus.on === 'function') {
+      this._trustedGuestSubscribed = true;
+      eventBus.on('security:trusted_guest_changed', () => {
+        if (this.config.enabled && this.config.enablePresenceTrim) {
+          this.evaluateNow({ reason: 'trusted_guest_changed' }).catch(() => {});
         }
       });
     }
@@ -294,7 +304,12 @@ class ClimateOptimizer {
     return clearedCount;
   }
 
+  _isTrustedGuestActive() {
+    return Boolean(this.securitySystem?.isTrustedGuestActive?.());
+  }
+
   _isAllAway() {
+    if (this._isTrustedGuestActive()) return false;
     const presence = iliadboxClient.getPresenceState();
     return Boolean((presence?.lastUpdated && presence.anyHome === false) || (this.securitySystem?.mode === 'away'));
   }
@@ -475,6 +490,7 @@ class ClimateOptimizer {
       mode: 'heat',
       targetTemperature: 23,
       fanSpeed: cleanId === 'cameretta' ? 'min' : 'mid',
+      quiet: cleanId === 'cameretta',
       swing: 'vertical'
     });
 
@@ -853,8 +869,8 @@ class ClimateOptimizer {
     const zones = Array.isArray(unified?.bosch?.zones) ? unified.bosch.zones : [];
 
     const presence = iliadboxClient.getPresenceState();
-    const allAway = (presence?.lastUpdated && presence.anyHome === false) ||
-      (this.securitySystem?.mode === 'away');
+    const trustedGuestActive = this._isTrustedGuestActive();
+    const allAway = this._isAllAway();
     const weather = await this.fetchWeatherForecast();
     const corridorTemp = hueLocal.motionSensor?.temperature ?? null;
     const shouldAccumulateGas = !dryRun && (reason === 'scheduled' || (nowMs - this.lastGasTickAt >= 10 * 60 * 1000));
@@ -1176,6 +1192,7 @@ class ClimateOptimizer {
       reason,
       evaluatedZones: results.length,
       allAway,
+      trustedGuestActive,
       corridorTemp,
       weather: this.metrics.weatherSummary,
       results
@@ -1323,6 +1340,8 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
         savedEuro
       },
       zones: Object.values(this.zoneStates),
+      trustedGuestActive: this._isTrustedGuestActive(),
+      allAway: this._isAllAway(),
       hybridBlockedOnlyCinzia: this._isOnlyCinziaHome(iliadboxClient.getPresenceState()),
       hybridStatus: {
         enabled: Boolean(this.config.enableHybridAc),

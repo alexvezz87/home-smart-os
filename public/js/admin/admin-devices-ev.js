@@ -1,10 +1,11 @@
 Object.assign(window.AdminManager.prototype, {
   renderLightsPane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
     const lightPins = (data.spatial?.pins || []).filter(p => p.category === 'light' || p.category === 'chandelier');
     const onCount = lightPins.filter(p => p.isOn).length;
 
-    return `
-      <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
+    const hueMarkup = modOn('hue_lights') ? `
+      <div data-admin-card="hue-bridge" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6 transition-all">
         
         <!-- Header Sezione & Stato Hue -->
         <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
@@ -87,7 +88,7 @@ Object.assign(window.AdminManager.prototype, {
           const enabledVal = sPin.enabled !== false;
           const nightTrailVal = sPin.nightTrailEnabled !== false;
           return `
-            <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
+            <div data-admin-card="hue-sensor" class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all">
               <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
                 <div class="flex items-center gap-2">
                   <i class="fa-solid fa-rss ${sPin.motion ? 'text-emerald-400 animate-pulse' : 'text-cyan-400'}"></i>
@@ -126,7 +127,61 @@ Object.assign(window.AdminManager.prototype, {
         })()}
 
       </div>
+    ` : '';
+
+    const twinklyMarkup = (modOn('twinkly') && typeof this.renderTwinklyCinemaCard === 'function')
+      ? this.renderTwinklyCinemaCard(data)
+      : '';
+
+    return `<div class="space-y-5">${hueMarkup}${twinklyMarkup}</div>`;
+  },
+
+  renderMediaHomePane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
+    const stMarkup = (modOn('cinema_media') && typeof this.renderSmartThingsCard === 'function') ? this.renderSmartThingsCard(data) : '';
+    const thinqMarkup = (modOn('lg_thinq') && typeof this.renderThinqCard === 'function') ? this.renderThinqCard(data) : '';
+    const pantumMarkup = (modOn('pantum_printer') && typeof this.renderPantumCard === 'function') ? this.renderPantumCard(data) : '';
+    return `
+      <div id="admin-media-home-pane" class="space-y-5">
+        <div class="glass-card rounded-2xl p-5 border border-indigo-500/20 flex items-center gap-3">
+          <div class="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 flex items-center justify-center text-xl shrink-0">
+            <i class="fa-solid fa-tv"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-white tracking-tight">TV, Media &amp; Casa</h3>
+            <p class="text-xs text-slate-400">Samsung SmartThings (TV &amp; Soundbar), Elettrodomestici LG ThinQ e Stampante Pantum P2500W</p>
+          </div>
+        </div>
+        ${stMarkup}
+        ${thinqMarkup}
+        ${pantumMarkup}
+      </div>
     `;
+  },
+
+  renderEnergyPane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
+    const merossMarkup = modOn('meross_plugs') ? this.renderPlugsPane(data) : '';
+    const dolomitiMarkup = modOn('dolomiti_bills') ? `
+      <div data-admin-card="dolomiti-bills" class="glass-card rounded-2xl p-5 border border-amber-500/25 space-y-3 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
+          <div class="flex items-center gap-2.5">
+            <i class="fa-solid fa-file-invoice-dollar text-amber-400 text-lg"></i>
+            <div>
+              <h4 class="text-sm font-bold text-white">Sync Bollette Dolomiti Energia (Google Drive)</h4>
+              <p class="text-[11px] text-slate-400">Sincronizzazione fatture luce/gas e tariffe energetiche</p>
+            </div>
+          </div>
+          <button onclick="if(window.energyManager){ switchArea('energy'); }" class="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold">
+            Apri Scadenzario &amp; Bollette →
+          </button>
+        </div>
+        <div class="text-xs text-slate-400">
+          Le bollette luce e gas sincronizzate da Google Drive alimentano i grafici costi e lo scadenzario nell'area <strong>Energia</strong>.
+        </div>
+      </div>
+    ` : '';
+    return `<div class="space-y-5">${merossMarkup}${dolomitiMarkup}</div>`;
   },
 
   // =========================================================================
@@ -137,7 +192,7 @@ Object.assign(window.AdminManager.prototype, {
     const totalW = Math.round(data.energySummary?.totalPowerW || 0);
 
     return `
-      <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
+      <div data-admin-card="meross-plugs" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6 transition-all">
         
         <!-- Header Sezione & Stato Meross -->
         <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
@@ -191,24 +246,41 @@ Object.assign(window.AdminManager.prototype, {
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             ${plugs.map(p => {
-              const isKitchen = p.name && p.name.toLowerCase().includes('cucina');
+              const isKitchen = Boolean(p.name && p.name.toLowerCase().includes('cucina'));
+              const plugId = p.uuid || p.id || p.name || '';
+              const isOn = typeof p.isOn === 'boolean' ? p.isOn : Number(p.powerW || 0) > 0;
+              const escAttr = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+              const escId = escAttr(plugId);
+              const escName = escAttr(p.name || plugId);
               return `
-                <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/30 bg-amber-950/10' : 'border-slate-800'} space-y-2">
-                  <div class="flex items-center justify-between">
+                <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/30 bg-amber-950/10' : isOn ? 'border-emerald-500/30' : 'border-slate-800'} space-y-2">
+                  <div class="flex items-center justify-between gap-2">
                     <span class="font-bold text-white text-xs truncate flex items-center gap-1.5">
                       <i class="fa-solid fa-plug text-sky-400 text-[10px]"></i>
-                      <span class="truncate">${p.name}</span>
+                      <span class="truncate">${escName}</span>
                     </span>
-                    <span class="w-2 h-2 rounded-full ${p.powerW > 5 ? 'bg-amber-400 animate-ping' : 'bg-slate-600'}"></span>
+                    <button type="button"
+                            role="switch"
+                            aria-checked="${isOn}"
+                            aria-label="${isOn ? 'Spegni' : 'Accendi'} ${escName}"
+                            title="${isOn ? 'Clicca per spegnere' : 'Clicca per accendere'}"
+                            data-plug-id="${escId}"
+                            data-plug-name="${escName}"
+                            onclick="event.stopPropagation(); window.energyManager?.togglePlug(this.dataset.plugId, this.dataset.plugName, ${!isOn}, event, this)"
+                            class="relative inline-flex items-center shrink-0 w-12 h-6 rounded-full transition-colors duration-200 ${isOn ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]' : 'bg-slate-700/90 hover:bg-slate-600'}">
+                      <span class="absolute left-1.5 text-[9px] font-black tracking-tight text-white ${isOn ? 'opacity-100' : 'opacity-0'}">ON</span>
+                      <span class="absolute right-1.5 text-[9px] font-black tracking-tight text-slate-300 ${isOn ? 'opacity-0' : 'opacity-100'}">OFF</span>
+                      <span class="inline-block w-4 h-4 rounded-full bg-white shadow-md transform transition-transform duration-200 ${isOn ? 'translate-x-7' : 'translate-x-1'}"></span>
+                    </button>
                   </div>
 
                   <div class="flex items-baseline justify-between pt-1 border-t border-slate-800/80">
                     <div>
                       <span class="text-lg font-black text-amber-300 font-mono">${p.powerW || 0} W</span>
-                      <span class="text-[10px] text-slate-400 font-mono block">${p.voltage || 230} V</span>
+                      <span class="text-[10px] text-slate-400 font-mono block">${p.voltageV || p.voltage || 230} V</span>
                     </div>
-                    <span class="text-[10.5px] font-bold ${p.powerW > 0 ? 'text-emerald-400' : 'text-slate-500'}">
-                      ${p.powerW > 0 ? 'In funzione' : 'Standby'}
+                    <span class="text-[10.5px] font-bold ${isOn ? 'text-emerald-400' : 'text-slate-500'}">
+                      ${isOn ? (Number(p.powerW || 0) > 0 ? 'In funzione' : 'Accesa') : 'Spenta'}
                     </span>
                   </div>
                 </div>
@@ -262,7 +334,7 @@ Object.assign(window.AdminManager.prototype, {
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <!-- Card Volvo EX30 -->
-          <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+          <div data-admin-card="volvo-ev" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 transition-all">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
               <div class="flex items-center gap-2.5">
                 <i class="fa-solid fa-car text-emerald-400 text-lg"></i>
@@ -321,7 +393,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
 
           <!-- Card Wallbox ABB Terra AC -->
-          <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+          <div data-admin-card="abb-wallbox" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 transition-all">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
               <div class="flex items-center gap-2.5">
                 <i class="fa-solid fa-charging-station text-sky-400 text-lg"></i>
@@ -377,7 +449,7 @@ Object.assign(window.AdminManager.prototype, {
     const redirectUri = `${window.location.origin}/api/auth/google/callback`;
 
     return `
-      <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+      <div data-admin-card="drive-trips-sync" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 transition-all">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div class="flex items-center gap-2.5">
             <i class="fa-brands fa-google-drive text-emerald-400 text-lg"></i>
@@ -424,7 +496,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
         ` : ''}
 
-        <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+        <div data-admin-card="google-maps-ev" class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5 transition-all">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span class="text-xs font-bold text-slate-200"><i class="fa-solid fa-charging-station text-emerald-400 mr-1.5"></i>Wallbox ABB Drive (Report PDF Mensili)</span>
@@ -467,6 +539,23 @@ Object.assign(window.AdminManager.prototype, {
             </button>
           </div>
         </div>
+
+        <div data-admin-card="google-maps-ev" class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5 transition-all">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-bold text-slate-200"><i class="fa-solid fa-map-location-dot text-amber-400 mr-1.5"></i>Google Maps API (Mappa &amp; Geocoding EV Timeline)</span>
+              <div class="text-[10.5px] text-slate-400 mt-0.5">
+                Stato: <span class="${this.mapsConfigStatus?.configured ? 'text-emerald-400 font-semibold' : 'text-amber-400'}">${this.mapsConfigStatus?.configured ? 'Google Maps Attivo (' + this.escapeHtml(this.mapsConfigStatus.keyPreview || 'OK') + ')' : 'Fallback OpenStreetMap'}</span>
+                • <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" class="text-sky-400 hover:underline">Google Cloud Credentials ↗</a>
+              </div>
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="admin-google-maps-key" type="password" placeholder="${this.mapsConfigStatus?.configured ? 'Chiave Google Maps già salvata (incolla per sostituire)' : 'Incolla Google Maps API Key (Maps JS + Geocoding API)'}" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+            <button onclick="window.adminManager.saveGoogleMapsKey()" ${this.driveLoading ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0">Salva Chiave</button>
+            ${this.mapsConfigStatus?.configured ? `<button onclick="window.adminManager.clearGoogleMapsKey()" ${this.driveLoading ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-semibold shrink-0">Rimuovi</button>` : ''}
+          </div>
+        </div>
       </div>
     `;
   },
@@ -474,19 +563,71 @@ Object.assign(window.AdminManager.prototype, {
   async loadDriveTripsStatus() {
     this.driveLoading = true;
     try {
-      const [volvoRes, wbRes] = await Promise.all([
+      const [volvoRes, wbRes, mapsRes] = await Promise.all([
         fetch('/api/ev-climate/volvo/trips?limit=1'),
-        fetch('/api/ev-climate/wallbox/history?limit=1')
+        fetch('/api/ev-climate/wallbox/history?limit=1'),
+        fetch('/api/ev-climate/volvo/trips/maps-config')
       ]);
       const volvoJson = await volvoRes.json();
       const wbJson = await wbRes.json();
+      const mapsJson = await mapsRes.json();
       if (volvoJson.success) this.driveStatus = volvoJson.data?.status || null;
       if (wbJson.success) this.wallboxDriveStatus = wbJson.data?.status || null;
+      if (mapsJson.success) this.mapsConfigStatus = mapsJson.data || null;
     } catch (_) {
       // silent
     } finally {
       this.driveLoading = false;
       if (this.activeTab === 'ev') this.renderView();
+    }
+  },
+
+  async saveGoogleMapsKey() {
+    const apiKey = document.getElementById('admin-google-maps-key')?.value?.trim() || '';
+    if (!apiKey) {
+      if (typeof window.showToast === 'function') window.showToast('Inserisci la Google Maps API Key', 'error');
+      return;
+    }
+    this.driveLoading = true;
+    this.renderView();
+    try {
+      const res = await fetch('/api/ev-climate/volvo/trips/maps-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore salvataggio chiave Google Maps');
+      this.mapsConfigStatus = json.data || null;
+      window.mobilityManager?.reloadMapsConfig?.();
+      if (typeof window.showToast === 'function') window.showToast('Google Maps API Key salvata!', 'success');
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast(err.message, 'error');
+    } finally {
+      this.driveLoading = false;
+      this.renderView();
+    }
+  },
+
+  async clearGoogleMapsKey() {
+    this.driveLoading = true;
+    this.renderView();
+    try {
+      const res = await fetch('/api/ev-climate/volvo/trips/maps-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clear: true })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore rimozione chiave Google Maps');
+      this.mapsConfigStatus = json.data || null;
+      window.mobilityManager?.reloadMapsConfig?.();
+      if (typeof window.showToast === 'function') window.showToast('Chiave Google Maps rimossa (attivo fallback OSM)', 'info');
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast(err.message, 'error');
+    } finally {
+      this.driveLoading = false;
+      this.renderView();
     }
   },
 

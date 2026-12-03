@@ -7,15 +7,94 @@
 
 window.currentArea = 'home';
 window.homeData = null;
+window.isModuleEnabled = (id) => window.homeData?.modules?.states?.[id] !== false;
+
+window.applyModuleVisibilityToNav = function applyModuleVisibilityToNav() {
+  if (!window.homeData?.modules?.states) return;
+  const vis = {
+    calendar: window.isModuleEnabled('calendar_hub'),
+    mobility: window.isModuleEnabled('volvo_ev') || window.isModuleEnabled('abb_wallbox'),
+    energy: window.isModuleEnabled('meross_plugs') || window.isModuleEnabled('dolomiti_bills') || window.isModuleEnabled('bosch_climate')
+  };
+  for (const [area, allowed] of Object.entries(vis)) {
+    document.querySelectorAll(`[data-area="${area}"]`).forEach((el) => {
+      el.classList.toggle('hidden', !allowed);
+    });
+  }
+  if (Object.prototype.hasOwnProperty.call(vis, window.currentArea) && !vis[window.currentArea]) {
+    if (typeof switchArea === 'function') switchArea('home');
+  }
+  window.homeVueBridge?.syncAdminSnapshot?.();
+};
 let currentPinBuffer = '';
+const HOME_SNAPSHOT_CACHE_KEY = 'home_smart_os_snapshot_v1';
+const HOME_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
+
+function hydrateDashboardFromCache() {
+  try {
+    const raw = localStorage.getItem(HOME_SNAPSHOT_CACHE_KEY);
+    if (!raw) return false;
+    const cached = JSON.parse(raw);
+    if (!cached || !cached.data || !cached.ts) return false;
+    if ((Date.now() - Number(cached.ts)) > HOME_SNAPSHOT_MAX_AGE_MS) return false;
+    window.homeData = {
+      ...cached.data,
+      avatars: window._homeAvatarsCache || { alex: null, cinzia: null }
+    };
+    window.applyModuleVisibilityToNav();
+    updateHeaderMetrics(window.homeData);
+    if (window.currentArea === 'home' && window.floorplan) {
+      window.floorplan.render();
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function saveDashboardCache(data) {
+  try {
+    if (!data || typeof data !== 'object') return;
+    const slimData = { ...data, avatars: undefined };
+    localStorage.setItem(HOME_SNAPSHOT_CACHE_KEY, JSON.stringify({
+      ts: Date.now(),
+      data: slimData
+    }));
+  } catch (_) {}
+}
+
+function loadHomeAvatarsOnce() {
+  if (window._homeAvatarsLoaded) return Promise.resolve(window._homeAvatarsCache || { alex: null, cinzia: null });
+  if (window._homeAvatarsPromise) return window._homeAvatarsPromise;
+  window._homeAvatarsPromise = fetch('/api/avatars')
+    .then((res) => (res.ok ? res.json() : null))
+    .then((json) => {
+      if (json && json.success && json.data) {
+        window._homeAvatarsCache = json.data;
+        window._homeAvatarsLoaded = true;
+        if (window.homeData) {
+          window.homeData.avatars = json.data;
+        }
+        if (window.currentArea === 'home' && window.floorplan) {
+          window.floorplan.render();
+        }
+      }
+      return window._homeAvatarsCache || { alex: null, cinzia: null };
+    })
+    .catch(() => window._homeAvatarsCache || { alex: null, cinzia: null })
+    .finally(() => {
+      window._homeAvatarsPromise = null;
+    });
+  return window._homeAvatarsPromise;
+}
 
 // Inizializzazione al caricamento della pagina
 document.addEventListener('DOMContentLoaded', async () => {
   setupNavigation();
   setupAssistantForm();
   initKioskWakeLock();
-  await checkAuth();
-  await loadDashboard();
+  hydrateDashboardFromCache();
+  await Promise.all([checkAuth(), loadDashboard()]);
 
   // Gestione deep-link post-callback OAuth (es. Google Drive sync)
   const urlParams = new URLSearchParams(window.location.search);
@@ -257,12 +336,17 @@ async function loadDashboard() {
   try {
     const res = await fetch('/api/home');
     if (res.status === 401) {
+      try { localStorage.removeItem(HOME_SNAPSHOT_CACHE_KEY); } catch (_) {}
       showAuthModal();
       return;
     }
     const json = await res.json();
     const data = json.data || json;
+    data.avatars = data.avatars || window._homeAvatarsCache || window.homeData?.avatars || { alex: null, cinzia: null };
     window.homeData = data;
+    window.applyModuleVisibilityToNav();
+    saveDashboardCache(data);
+    loadHomeAvatarsOnce();
 
     updateHeaderMetrics(data);
 
@@ -500,14 +584,17 @@ async function toggleVoiceAssistant() {
           textEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Analisi audio Gemini in corso...';
         }
         try {
+          const history = getAssistantHistory();
           const res = await fetch('/api/assistant/audio', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64: base64, mimeType })
+            body: JSON.stringify({ audioBase64: base64, mimeType, history })
           });
           const json = await res.json();
           const reply = json.reply || json.error || 'Audio elaborato.';
-          if (textEl) textEl.innerText = json.transcript ? `"${json.transcript}" -> ${reply}` : reply;
+          if (json.transcript) appendAssistantMessage('user', json.transcript);
+          appendAssistantMessage('assistant', reply, { githubResult: json.githubResult || null });
+          if (box) box.classList.add('hidden');
           speakAssistantReply(reply, true);
           await loadDashboard();
         } catch (err) {
@@ -542,9 +629,91 @@ async function initKioskWakeLock() {
   });
 }
 
+const ASSISTANT_HISTORY_KEY = 'homeSmartOs_assistantHistory';
+
+function getAssistantHistory() {
+  try {
+    const raw = sessionStorage.getItem(ASSISTANT_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(-8) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveAssistantHistory(list) {
+  try {
+    sessionStorage.setItem(ASSISTANT_HISTORY_KEY, JSON.stringify((list || []).slice(-8)));
+  } catch (_) {}
+}
+
+function formatAssistantMessageHtml(text) {
+  const safe = escapeMailHtml(String(text || ''));
+  return safe.replace(
+    /https:\/\/github\.com\/alexvezz87\/home-smart-os\/issues\/(\d+)/g,
+    (url, num) => `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:underline font-mono text-[10px]">#${num} ↗</a>`
+  );
+}
+
+function renderAssistantChatHistory() {
+  const container = document.getElementById('assistant-chat-history');
+  if (!container) return;
+  const history = getAssistantHistory();
+  if (history.length === 0) {
+    container.classList.add('hidden');
+    container.innerHTML = '';
+    return;
+  }
+  container.classList.remove('hidden');
+  container.innerHTML = history.map((msg) => {
+    const isUser = msg.role === 'user';
+    const gh = msg.meta?.githubResult;
+    const ghBadge = gh?.url
+      ? `<div class="mt-1"><a href="${escapeMailHtml(gh.url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:underline font-mono text-[10px]">Issue #${escapeMailHtml(String(gh.number || gh.issueNumber || ''))} su GitHub ↗</a></div>`
+      : '';
+    return isUser
+      ? `<div class="flex justify-end"><div class="max-w-[85%] px-2.5 py-1.5 rounded-xl bg-cyan-600/30 border border-cyan-400/30 text-slate-100 text-xs">${formatAssistantMessageHtml(msg.text)}</div></div>`
+      : `<div class="flex justify-start"><div class="max-w-[92%] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-200 text-xs leading-relaxed">${formatAssistantMessageHtml(msg.text)}${ghBadge}</div></div>`;
+  }).join('');
+  container.scrollTop = container.scrollHeight;
+}
+
+function appendAssistantMessage(role, text, meta = null) {
+  const history = getAssistantHistory();
+  history.push({ role: role === 'assistant' ? 'assistant' : 'user', text: String(text || ''), meta: meta || undefined });
+  saveAssistantHistory(history.slice(-8));
+  renderAssistantChatHistory();
+}
+
+function clearAssistantChat() {
+  try {
+    sessionStorage.removeItem(ASSISTANT_HISTORY_KEY);
+  } catch (_) {}
+  const box = document.getElementById('assistant-response-box');
+  if (box) box.classList.add('hidden');
+  renderAssistantChatHistory();
+}
+
+function sendAssistantQuickChip(text) {
+  const input = document.getElementById('assistant-input');
+  if (!input) return;
+  if (text.endsWith(': ')) {
+    input.value = text;
+    input.focus();
+    return;
+  }
+  input.value = '';
+  sendAssistantCommand(text);
+}
+
 async function sendAssistantCommand(cmd, options = {}) {
   const box = document.getElementById('assistant-response-box');
   const text = document.getElementById('assistant-response-text');
+
+  const prevHistory = getAssistantHistory();
+  if (!options.humanConfirmed) {
+    appendAssistantMessage('user', cmd);
+  }
 
   if (box && text) {
     box.classList.remove('hidden');
@@ -558,7 +727,8 @@ async function sendAssistantCommand(cmd, options = {}) {
       body: JSON.stringify({
         command: cmd,
         message: cmd,
-        humanConfirmed: Boolean(options.humanConfirmed)
+        humanConfirmed: Boolean(options.humanConfirmed),
+        history: prevHistory
       })
     });
     const json = await res.json();
@@ -570,9 +740,8 @@ async function sendAssistantCommand(cmd, options = {}) {
     }
 
     const replyText = json.reply || json.response || 'Comando eseguito.';
-    if (text) {
-      text.innerText = replyText;
-    }
+    appendAssistantMessage('assistant', replyText, { githubResult: json.githubResult || null });
+    if (box) box.classList.add('hidden');
     speakAssistantReply(replyText, Boolean(options.speakReply));
     showToast('Comando recepito', 'info');
     await loadDashboard();
@@ -580,6 +749,10 @@ async function sendAssistantCommand(cmd, options = {}) {
     if (text) text.innerText = 'Errore assistente: ' + err.message;
   }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderAssistantChatHistory();
+});
 
 /**
  * Sistema Toast

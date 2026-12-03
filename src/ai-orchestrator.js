@@ -5,6 +5,7 @@ const geminiVision = require('./gemini-vision');
 const securitySystem = require('./security-system');
 const hueLocal = require('./hue-local');
 const eventLogger = require('./event-logger');
+const githubAssistant = require('./github-assistant');
 
 function unwrapJsonResult(res) {
   if (!res) return {};
@@ -21,41 +22,226 @@ class AIOrchestrator {
     this.geminiVision = deps.geminiVision || geminiVision;
     this.securitySystem = deps.securitySystem || securitySystem;
     this.hueLocal = deps.hueLocal || hueLocal;
+    this.githubAssistant = deps.githubAssistant || githubAssistant;
+    this._deps = deps;
   }
 
-  _buildSystemPrompt(extraPrompt = '') {
-    let hueSummary = '';
+  _dep(name, modPath) {
+    if (this._deps[name]) return this._deps[name];
     try {
-      if (this.hueLocal && typeof this.hueLocal.getVoiceCatalog === 'function') {
-        const cat = this.hueLocal.getVoiceCatalog();
-        const rooms = (cat.rooms || []).join(', ');
-        const sceneNames = Array.from(new Set((cat.scenes || []).map((s) => s.name))).slice(0, 40).join(', ');
-        const lightNames = (cat.lights || []).map((l) => l.name).slice(0, 30).join(', ');
-        const effects = (cat.effects || []).join(', ');
-        if (rooms || sceneNames || lightNames) {
-          hueSummary =
-            `Catalogo Philips Hue sincronizzato:\n` +
-            `- Stanze Hue: ${rooms || 'n/d'}\n` +
-            `- Scene Hue: ${sceneNames || 'n/d'}\n` +
-            `- Luci Hue: ${lightNames || 'n/d'}\n` +
-            `- Effetti Hue: ${effects}\n`;
+      return require(modPath);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _buildLiveHomeContext() {
+    const lines = [];
+    const moduleRegistry = this._dep('moduleRegistry', './module-registry');
+    const modOn = (id) => !moduleRegistry || moduleRegistry.isEnabled(id);
+
+    // 1. Presenza & Sicurezza
+    try {
+      const parts = [];
+      if (modOn('iliadbox_presence')) {
+        const iliadbox = this._dep('iliadboxClient', './iliadbox-client');
+        const p = iliadbox?.getPresenceState?.() || {};
+        const alexSt = p.alex?.status || 'n/d';
+        const cinziaSt = p.cinzia?.status || 'n/d';
+        parts.push(`Presenza: Alex=${alexSt}, Cinzia=${cinziaSt}`);
+      }
+      if (modOn('security_cameras')) {
+        const sec = this.securitySystem?.getStatus?.() || {};
+        parts.push(`Allarme=${sec.mode || 'n/d'}`);
+      }
+      if (parts.length > 0) lines.push(parts.join('; '));
+    } catch (_) {}
+
+    // 2. Clima Bosch & Meteo
+    if (modOn('bosch_climate')) {
+      try {
+        const unified = this.evClimateHub?.getUnifiedStatus?.() || {};
+        const bosch = unified.bosch || {};
+        const opt = this._dep('climateOptimizer', './climate-optimizer');
+        const optStatus = opt?.getStatus?.() || {};
+        const weatherTemp = optStatus.metrics?.weatherSummary?.outdoorTemp ?? bosch.outdoorTemp;
+        const zones = Array.isArray(bosch.zones) ? bosch.zones : [];
+        const zStr = zones
+          .slice(0, 9)
+          .map((z) => `${z.name || z.id}:${z.tempActual ?? '--'}°/${z.tempSetpoint ?? '--'}°`)
+          .join(', ');
+        lines.push(`Clima(${weatherTemp != null ? `Ext ${weatherTemp}°C` : 'Ext n/d'}): ${zStr || 'n/d'}`);
+      } catch (_) {}
+    }
+
+    // 3. Split Haier
+    if (modOn('haier_ac')) {
+      try {
+        const haier = this._dep('haierAc', './haier-ac');
+        const units = haier?.getStatus?.()?.units || [];
+        if (units.length > 0) {
+          const uStr = units
+            .map((u) => `${u.id}:${u.isOn ? `ON(${u.mode || 'auto'} ${u.targetTemperature ?? '--'}° fan:${u.fanSpeed || 'auto'}${u.quiet ? ',quiet' : ''})` : 'OFF'}`)
+            .join(', ');
+          lines.push(`HaierAC: ${uStr}`);
         }
+      } catch (_) {}
+    }
+
+    // 4. Energia 3kW, Prese Meross & Zona Cinema
+    try {
+      const meross = modOn('meross_plugs') ? this._dep('merossEnergy', './meross-energy') : null;
+      const mStatus = meross?.getStatus?.() || {};
+      const plugs = Array.isArray(mStatus.plugs) ? mStatus.plugs : [];
+      if (modOn('meross_plugs')) {
+        const onPlugs = plugs.filter((pl) => pl.isOn).map((pl) => `${pl.name}(${Math.round(pl.powerW || 0)}W)`);
+        lines.push(`Energia: tot=${Math.round(mStatus.totalPowerW || 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]`);
+      }
+      if (modOn('cinema_media')) {
+        const tvPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('televisione'));
+        const syncBox = this._dep('hueSyncBox', './hue-sync-box')?.getState?.() || {};
+        const sb = this._dep('samsungSoundbar', './samsung-soundbar')?.getState?.() || {};
+        const stTv = this._dep('smartthings', './smartthings')?.getTvState?.() || {};
+        const localTv = this._dep('samsungTvLocal', './samsung-tv-local')?.getState?.() || {};
+        const tvLabel = localTv.configured
+          ? (localTv.isOn ? 'ON(Tizen/HDMI1)' : 'Standby')
+          : (stTv.configured ? (stTv.isOn ? `ON(${stTv.pictureMode || 'std'}, ${stTv.inputSource || 'HDMI'})` : 'OFF') : 'n/d');
+        lines.push(
+          `Cinema: PresaTV=${tvPlug ? (tvPlug.isOn ? `ON(${Math.round(tvPlug.powerW || 0)}W)` : 'OFF') : 'n/d'}, ` +
+          `SamsungTV=${tvLabel}, ` +
+          `SyncBox=${syncBox.syncActive ? `ON(${syncBox.mode || 'video'})` : 'OFF'}, ` +
+          `Soundbar=${sb.isOn ? `ON(vol ${sb.volumePct ?? '--'}%${sb.muted ? ' muto' : ''}${sb.soundMode ? `, ${sb.soundMode}` : ''}${sb.nightMode ? ', Notte' : ''})` : 'OFF'}`
+        );
       }
     } catch (_) {}
 
+    // 5. Luci Hue & Aria/Elettrodomestici
+    try {
+      const casaParts = [];
+      if (modOn('hue_lights')) {
+        const lights = Array.isArray(this.hueLocal?.lights) ? this.hueLocal.lights : [];
+        const onLights = lights.filter((l) => l.isOn).map((l) => l.name).slice(0, 8);
+        const sensor = this.hueLocal?.motionSensor || {};
+        casaParts.push(`LuciON=[${onLights.join(', ') || 'nessuna'}]`);
+        casaParts.push(`Corridoio=${sensor.temperature ?? '--'}°C/${sensor.lux ?? '--'}lx`);
+      }
+      if (modOn('dyson')) {
+        const dyson = this._dep('dysonPurifier', './dyson-purifier')?.getStatus?.() || {};
+        casaParts.push(`Dyson=${dyson.isOn ? `ON(PM2.5:${dyson.pm25 ?? '--'},vel:${dyson.speed ?? '--'})` : 'OFF'}`);
+      }
+      if (modOn('lg_thinq')) {
+        const thinq = this._dep('lgThinq', './lg-thinq')?.getStatus?.() || {};
+        casaParts.push(`Lavastoviglie=${thinq.dishwasher?.statusLabel || 'n/d'}, Asciugatrice=${thinq.dryer?.statusLabel || 'n/d'}`);
+      }
+      if (modOn('pantum_printer')) {
+        const printer = this._dep('pantumPrinter', './pantum-printer')?.getStatus?.() || {};
+        casaParts.push(`Stampante=${printer.tonerPercent != null ? `toner ${printer.tonerPercent}%` : (printer.statusLabel || 'n/d')}`);
+      }
+      if (casaParts.length > 0) {
+        lines.push(`Casa: ${casaParts.join(', ')}`);
+      }
+    } catch (_) {}
+
+    // 6. Mobilità Volvo & Wallbox
+    try {
+      const unified = (modOn('volvo_ev') || modOn('abb_wallbox')) ? (this.evClimateHub?.getUnifiedStatus?.() || {}) : {};
+      const mobParts = [];
+      if (modOn('volvo_ev')) {
+        const v = unified.volvo || {};
+        mobParts.push(`Volvo(SoC=${v.batteryPercent ?? '--'}%, ${v.rangeKm ?? '--'}km, ${v.chargingStatus || 'n/d'})`);
+      }
+      if (modOn('abb_wallbox')) {
+        const wb = unified.wallbox || {};
+        mobParts.push(`Wallbox(${wb.status || (wb.isCharging ? 'charging' : 'idle')}, ${wb.powerKw ?? 0}kW, ${wb.currentLimitA ?? '--'}A)`);
+      }
+      if (mobParts.length > 0) {
+        lines.push(`Mobilita: ${mobParts.join(', ')}`);
+      }
+    } catch (_) {}
+
+    // 7. Calendario
+    if (modOn('calendar_hub')) {
+      try {
+        const cal = this._dep('calendarHub', './calendar-hub');
+        const agenda = cal?.formatAgendaText?.({ days: 2, html: false });
+        if (agenda && !/nessun evento/i.test(agenda)) {
+          lines.push(`Agenda: ${String(agenda).replace(/\s+/g, ' ').slice(0, 220)}`);
+        }
+      } catch (_) {}
+    }
+
+    return lines.join('\n').slice(0, 1500);
+  }
+
+  _buildSystemPrompt(extraPrompt = '', history = []) {
+    const moduleRegistry = this._dep('moduleRegistry', './module-registry');
+    const modOn = (id) => !moduleRegistry || moduleRegistry.isEnabled(id);
+    const toolOn = (name) => !moduleRegistry || moduleRegistry.isAiToolEnabled(name);
+
+    let hueSummary = '';
+    if (modOn('hue_lights')) {
+      try {
+        if (this.hueLocal && typeof this.hueLocal.getVoiceCatalog === 'function') {
+          const cat = this.hueLocal.getVoiceCatalog();
+          const rooms = (cat.rooms || []).join(', ');
+          const sceneNames = Array.from(new Set((cat.scenes || []).map((s) => s.name))).slice(0, 40).join(', ');
+          const lightNames = (cat.lights || []).map((l) => l.name).slice(0, 30).join(', ');
+          const effects = (cat.effects || []).join(', ');
+          if (rooms || sceneNames || lightNames) {
+            hueSummary =
+              `Catalogo Philips Hue sincronizzato:\n` +
+              `- Stanze Hue: ${rooms || 'n/d'}\n` +
+              `- Scene Hue: ${sceneNames || 'n/d'}\n` +
+              `- Luci Hue: ${lightNames || 'n/d'}\n` +
+              `- Effetti Hue: ${effects}\n`;
+          }
+        }
+      } catch (_) {}
+    }
+
+    const ALL_TOOLS = [
+      { name: 'controlBoschClimate', spec: 'controlBoschClimate: { action: "query"|"set_temp"|"set_mode"|"baby_comfort"|"boost_dhw", zone: "salone"|"cucina"|"camera da letto"|"cameretta"|"bagno cinzia"|"bagno alex"|"cabina armadio"|"ingresso"|"corridoio"|"zn1", temperature: number, mode: "clock"|"manual" }' },
+      { name: 'controlVolvo', spec: 'controlVolvo: { action: "query"|"climatization_start"|"climatization_stop"|"lock"|"unlock"|"flash"|"honk" }' },
+      { name: 'controlWallbox', spec: 'controlWallbox: { action: "query"|"start"|"stop"|"set_current"|"toggle_load_balance", amps: number }' },
+      { name: 'controlLightsAndPlugs', spec: 'controlLightsAndPlugs: { action: "turn_on_room"|"turn_off_room"|"set_room_brightness"|"toggle_device"|"all_off", room: string, device: string, brightness: number, on: boolean }' },
+      { name: 'analyzeCameraScene', spec: 'analyzeCameraScene: { camera: "salone"|"letto"|"baby", prompt: string }' },
+      { name: 'activateHueScene', spec: 'activateHueScene: { sceneName: string, roomName: string, dynamic: boolean }' },
+      { name: 'setHueLightEffect', spec: 'setHueLightEffect: { effect: string, roomName: string, lightName: string }' },
+      { name: 'setHueColorOrBrightness', spec: 'setHueColorOrBrightness: { targetName: string, roomName: string, lightName: string, brightness: number, colorName: string, kelvin: number, hex: string }' },
+      { name: 'controlHaierAc', spec: 'controlHaierAc: { unit: "salone"|"cameretta", power: boolean, mode: "heat"|"cool"|"dry"|"fan"|"auto", targetTemperature: number, fanSpeed: "auto"|"min"|"mid"|"max", quiet: boolean, swing: boolean|"vertical"|"off" }' },
+      { name: 'controlCinemaAndSyncBox', spec: 'controlCinemaAndSyncBox: { action: "cinema_on"|"cinema_off"|"sync_start"|"sync_stop"|"set_mode", mode: "video"|"music"|"game", intensity: "subtle"|"moderate"|"high"|"intense", hdmiSource: "input1"|"input2"|"input3"|"input4" }' },
+      { name: 'controlSoundbar', spec: 'controlSoundbar: { power: boolean, volumePct: number, muted: boolean, stopCast: boolean, soundMode: "standard"|"surround"|"game"|"adaptive sound", inputSource: string, nightMode: boolean, voiceEnhancement: boolean, wooferLevel: number, profile: "cinema"|"night"|"standard" }' },
+      { name: 'controlDyson', spec: 'controlDyson: { power: boolean, autoMode: boolean, nightMode: boolean, speed: number, oscillation: boolean }' },
+      { name: 'controlMerossPlug', spec: 'controlMerossPlug: { name: string, on: boolean }' },
+      { name: 'triggerComfortBoost', spec: 'triggerComfortBoost: { intent: "cold"|"hot", room: string, deltaC: number }' },
+      { name: 'controlSpatialZone', spec: 'controlSpatialZone: { zoneId: "cinema_tv"|"angolo_lettura"|"isola_divano"|"lato_cinzia"|"lato_alex"|"studio_focus", chandelier: "giunone"|"eglo", chandelierMode: "off"|"eco1"|"eco2"|"full" }' },
+      { name: 'speakOnNest', spec: 'speakOnNest: { room: string, text: string }' },
+      { name: 'githubIssues', spec: 'githubIssues: { action: "list"|"create"|"comment", title: string, body: string, category: "idea"|"feature"|"enhancement"|"bug"|"refactor"|"chore", issueNumber: number, comment: string }' },
+      { name: 'controlSamsungTv', spec: 'controlSamsungTv: { power: boolean, pictureMode: string, inputSource: string, volumePct: number, muted: boolean, coordinatedShutdown: boolean }' }
+    ];
+    const activeToolsBlock = ALL_TOOLS
+      .filter((t) => toolOn(t.name))
+      .map((t, idx) => `${idx + 1}. ${t.spec}`)
+      .join('\n');
+
+    const liveContext = this._buildLiveHomeContext();
+    const cleanHistory = Array.isArray(history) ? history.slice(-8) : [];
+    const historyBlock = cleanHistory.length > 0
+      ? `Cronologia recente chat:\n` +
+        cleanHistory.map((m) => `- ${m.role === 'assistant' ? 'Bot' : 'Utente'}: ${String(m.text || '').slice(0, 220)}`).join('\n') + `\n`
+      : '';
+
     return (
-      `Sei il cervello orchestratore vocale di Home Smart OS (casa di Alex e Cinzia). ` +
-      `Interpreta il comando dell'utente (testo o audio) ed estrai una risposta vocale concisa in italiano e la lista di azioni hardware da eseguire.\n` +
+      `Sei Smart Home Bot 2.0, il cervello orchestratore conversazionale di Home Smart OS (casa di Alex e Cinzia). ` +
+      `Interpreta il comando o la domanda dell'utente (testo o audio) usando lo stato live della casa e restituisci una risposta concisa in italiano e le eventuali azioni.\n` +
+      `Regole chiave:\n` +
+      `- Per domande informative (temperature, consumi, stato auto, prese, calendario, ecc.), rispondi direttamente usando lo stato live con "actions": [].\n` +
+      `- Usa "githubIssues" (action "create" o "comment") SOLO quando l'utente chiede esplicitamente di segnare/aprire/salvare un'idea, issue, bug o nota su GitHub.\n` +
+      `Stato Live Casa:\n${liveContext}\n` +
       `Strumenti disponibili:\n` +
-      `1. controlBoschClimate: { action: "query"|"set_temp"|"set_mode"|"baby_comfort"|"boost_dhw", zone: "salone"|"cucina"|"camera da letto"|"cameretta"|"bagno cinzia"|"bagno alex"|"cabina armadio"|"ingresso"|"corridoio"|"zn1", temperature: number, mode: "clock"|"manual" }\n` +
-      `2. controlVolvo: { action: "query"|"climatization_start"|"climatization_stop"|"lock"|"unlock"|"flash"|"honk" }\n` +
-      `3. controlWallbox: { action: "query"|"start"|"stop"|"set_current"|"toggle_load_balance", amps: number }\n` +
-      `4. controlLightsAndPlugs: { action: "turn_on_room"|"turn_off_room"|"set_room_brightness"|"toggle_device"|"all_off", room: string, device: string, brightness: number, on: boolean }\n` +
-      `5. analyzeCameraScene: { camera: "salone"|"letto"|"baby", prompt: string }\n` +
-      `6. activateHueScene: { sceneName: string, roomName: string, dynamic: boolean }\n` +
-      `7. setHueLightEffect: { effect: string, roomName: string, lightName: string }\n` +
-      `8. setHueColorOrBrightness: { targetName: string, roomName: string, lightName: string, brightness: number, colorName: string, kelvin: number, hex: string }\n` +
+      `${activeToolsBlock}\n` +
       hueSummary +
+      historyBlock +
       (extraPrompt ? `Contesto aggiuntivo: ${extraPrompt}\n` : '') +
       `Restituisci ESCLUSIVAMENTE JSON valido:\n` +
       `{"transcript":"...","reply":"...","actions":[{"tool":"...","args":{}}]}`
@@ -65,6 +251,20 @@ class AIOrchestrator {
   async executeAction(actionObj = {}, { humanConfirmed = false } = {}) {
     const tool = actionObj.tool;
     const args = actionObj.args || {};
+
+    const moduleRegistry = this._dep('moduleRegistry', './module-registry');
+    if (tool && moduleRegistry && !moduleRegistry.isAiToolEnabled(tool)) {
+      const mod = moduleRegistry.getModuleForAiTool?.(tool);
+      return {
+        tool,
+        success: false,
+        blockedByModule: true,
+        moduleId: mod?.id || null,
+        message: mod
+          ? `Il modulo "${mod.name}" è attualmente disattivato in Amministrazione.`
+          : 'Il modulo richiesto è attualmente disattivato in Amministrazione.'
+      };
+    }
 
     if (tool === 'controlBoschClimate') {
       const act = args.action || 'query';
@@ -229,6 +429,160 @@ class AIOrchestrator {
       return { tool, result: res };
     }
 
+    if (tool === 'controlHaierAc') {
+      const haier = this._dep('haierAc', './haier-ac');
+      const unitId = String(args.unit || 'salone').toLowerCase();
+      const patch = {};
+      if (typeof args.power === 'boolean') patch.power = args.power;
+      if (args.mode) patch.mode = String(args.mode).toLowerCase();
+      if (args.targetTemperature !== undefined) patch.targetTemperature = Number(args.targetTemperature);
+      if (args.fanSpeed) patch.fanSpeed = String(args.fanSpeed).toLowerCase();
+      if (typeof args.quiet === 'boolean') patch.quiet = args.quiet;
+      if (args.swing !== undefined) patch.swing = args.swing;
+      const res = await haier.controlUnit(unitId, patch);
+      return { tool, unit: unitId, patch, result: res };
+    }
+
+    if (tool === 'controlCinemaAndSyncBox') {
+      const se = this._dep('spatialEngine', './spatial-engine');
+      const sb = this._dep('hueSyncBox', './hue-sync-box');
+      const act = args.action || 'cinema_on';
+      if (act === 'cinema_on') {
+        return { tool, action: act, result: await se.activateMicroZone('cinema_tv') };
+      }
+      if (act === 'cinema_off') {
+        return { tool, action: act, result: await se.deactivateCinemaMode() };
+      }
+      if (act === 'sync_start') {
+        return { tool, action: act, result: await sb.startSync({ mode: args.mode || 'video' }) };
+      }
+      if (act === 'sync_stop') {
+        return { tool, action: act, result: await sb.stopSync() };
+      }
+      const patch = {};
+      if (args.mode) patch.mode = args.mode;
+      if (args.intensity) patch.intensity = args.intensity;
+      if (args.hdmiSource) patch.hdmiSource = args.hdmiSource;
+      return { tool, action: act, result: await sb.control(patch) };
+    }
+
+    if (tool === 'controlSoundbar') {
+      const soundbar = this._dep('samsungSoundbar', './samsung-soundbar');
+      const patch = {};
+      if (typeof args.power === 'boolean') patch.power = args.power;
+      if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
+      if (typeof args.muted === 'boolean') patch.muted = args.muted;
+      if (typeof args.stopCast === 'boolean') patch.stopCast = args.stopCast;
+      if (typeof args.soundMode === 'string') patch.soundMode = args.soundMode;
+      if (typeof args.inputSource === 'string') patch.inputSource = args.inputSource;
+      if (typeof args.nightMode === 'boolean') patch.nightMode = args.nightMode;
+      if (typeof args.voiceEnhancement === 'boolean') patch.voiceEnhancement = args.voiceEnhancement;
+      if (args.wooferLevel !== undefined) patch.wooferLevel = Number(args.wooferLevel);
+      if (typeof args.profile === 'string') patch.profile = args.profile;
+      const res = await soundbar.control(patch);
+      return { tool, patch, result: res };
+    }
+
+    if (tool === 'controlSamsungTv') {
+      if (args.coordinatedShutdown === true) {
+        const se = this._dep('spatialEngine', './spatial-engine');
+        return { tool, action: 'coordinated_shutdown', result: await se.shutdownEntertainmentArea('ai_orchestrator') };
+      }
+      const localTv = this._dep('samsungTvLocal', './samsung-tv-local');
+      if (localTv?.getState?.()?.configured && !args.pictureMode && (typeof args.power === 'boolean' || args.switchToGoogleTv || args.key || args.inputSource === 'HDMI1')) {
+        const patch = {};
+        if (typeof args.power === 'boolean') patch.power = args.power;
+        if (args.switchToGoogleTv || args.inputSource === 'HDMI1') patch.switchToGoogleTv = true;
+        if (typeof args.key === 'string') patch.key = args.key;
+        return { tool, patch, result: await localTv.control(patch) };
+      }
+      const st = this._dep('smartthings', './smartthings');
+      const patch = {};
+      if (typeof args.power === 'boolean') patch.power = args.power;
+      if (typeof args.pictureMode === 'string') patch.pictureMode = args.pictureMode;
+      if (typeof args.inputSource === 'string') patch.inputSource = args.inputSource;
+      if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
+      if (typeof args.muted === 'boolean') patch.muted = args.muted;
+      return { tool, patch, result: await st.controlTv(patch) };
+    }
+
+    if (tool === 'controlDyson') {
+      const dyson = this._dep('dysonPurifier', './dyson-purifier');
+      const results = [];
+      if (typeof args.power === 'boolean' && typeof dyson.setPower === 'function') results.push(await dyson.setPower(args.power));
+      if (typeof args.autoMode === 'boolean' && typeof dyson.setAutoMode === 'function') results.push(await dyson.setAutoMode(args.autoMode));
+      if (typeof args.nightMode === 'boolean' && typeof dyson.setNightMode === 'function') results.push(await dyson.setNightMode(args.nightMode));
+      if (args.speed !== undefined && typeof dyson.setSpeed === 'function') results.push(await dyson.setSpeed(Number(args.speed)));
+      if (typeof args.oscillation === 'boolean' && typeof dyson.setOscillation === 'function') results.push(await dyson.setOscillation(args.oscillation));
+      return { tool, results };
+    }
+
+    if (tool === 'controlMerossPlug') {
+      const meross = this._dep('merossEnergy', './meross-energy');
+      const res = await meross.togglePlugByName(args.name, Boolean(args.on));
+      return { tool, name: args.name, on: Boolean(args.on), result: res };
+    }
+
+    if (tool === 'triggerComfortBoost') {
+      const cb = this._deps.handleComfortBoost || this._dep('assistant', './assistant')?.handleComfortBoost;
+      const res = await cb({
+        intent: args.intent === 'hot' ? 'hot' : 'cold',
+        deltaC: args.deltaC ?? null,
+        options: {
+          room: args.room || null,
+          parametric: Boolean(args.room),
+          allLivedRooms: !args.room,
+          source: 'ai_orchestrator'
+        }
+      });
+      return { tool, result: res };
+    }
+
+    if (tool === 'controlSpatialZone') {
+      const se = this._dep('spatialEngine', './spatial-engine');
+      if (args.chandelier && args.chandelierMode) {
+        return { tool, result: await se.setChandelierMode(args.chandelier, args.chandelierMode) };
+      }
+      if (args.zoneId) {
+        return { tool, result: await se.activateMicroZone(args.zoneId) };
+      }
+      return { tool, skipped: true, reason: 'missing_zone_or_chandelier' };
+    }
+
+    if (tool === 'speakOnNest') {
+      const nc = this._dep('nestCaster', './nest-caster');
+      const res = await nc.speak(String(args.text || ''), { roomName: args.room || 'Salone' });
+      return { tool, room: args.room || 'Salone', result: res };
+    }
+
+    if (tool === 'githubIssues') {
+      const gh = this.githubAssistant;
+      const act = args.action || 'list';
+      if (!gh.isConfigured()) {
+        return { tool, action: act, error: 'GITHUB_TOKEN non configurato.' };
+      }
+      if (act === 'list') {
+        const issues = await gh.listOpenIssues({ limit: 10 });
+        return { tool, action: act, issues };
+      }
+      if (act === 'create') {
+        const created = await gh.createIssue({
+          title: args.title,
+          body: args.body || '',
+          category: args.category || 'idea'
+        });
+        return { tool, action: act, githubResult: created };
+      }
+      if (act === 'comment') {
+        const commented = await gh.commentOnIssue({
+          issueNumber: args.issueNumber,
+          comment: args.comment || args.body || ''
+        });
+        return { tool, action: act, githubResult: commented };
+      }
+      return { tool, skipped: true, reason: 'unknown_github_action' };
+    }
+
     return { tool, skipped: true, reason: 'unknown_tool' };
   }
 
@@ -247,7 +601,7 @@ class AIOrchestrator {
     return { actionsExecuted, requiresConfirmation };
   }
 
-  async processCommand(input, { humanConfirmed = false } = {}) {
+  async processCommand(input, { humanConfirmed = false, history = [] } = {}) {
     if (!this.aiGateway.getApiKey()) {
       return {
         success: false,
@@ -256,7 +610,7 @@ class AIOrchestrator {
     }
 
     const parts = [
-      { text: this._buildSystemPrompt() },
+      { text: this._buildSystemPrompt('', history) },
       { text: `Comando utente: "${String(input || '')}"` }
     ];
 
@@ -269,9 +623,15 @@ class AIOrchestrator {
 
     const data = unwrapJsonResult(res);
     const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed });
-    const reply = requiresConfirmation
+    const ghExec = actionsExecuted.find((a) => a.tool === 'githubIssues' && a.githubResult?.url);
+    const githubResult = ghExec?.githubResult || null;
+    let reply = requiresConfirmation
       ? 'Per motivi di sicurezza lo sblocco della Volvo EX30 richiede conferma esplicita.'
       : (data.reply || 'Comando elaborato.');
+    if (githubResult && !reply.includes(githubResult.url)) {
+      const issueId = githubResult.number || githubResult.issueNumber;
+      reply = `${reply} (#${issueId}: ${githubResult.url})`;
+    }
 
     eventLogger.log('assistant', `[AI Orchestrator] ${reply}`, { source: 'AI Orchestrator' });
 
@@ -280,11 +640,12 @@ class AIOrchestrator {
       transcript: data.transcript || String(input || ''),
       reply,
       actionsExecuted,
-      requiresConfirmation
+      requiresConfirmation,
+      ...(githubResult ? { githubResult } : {})
     };
   }
 
-  async processAudio({ audioBase64, mimeType = 'audio/webm', prompt = '', humanConfirmed = false } = {}) {
+  async processAudio({ audioBase64, mimeType = 'audio/webm', prompt = '', humanConfirmed = false, history = [] } = {}) {
     if (!audioBase64) {
       return { success: false, reply: 'Nessun dato audio ricevuto.' };
     }
@@ -294,7 +655,7 @@ class AIOrchestrator {
 
     const cleanBase64 = String(audioBase64).replace(/^data:audio\/[^;]+;base64,/, '');
     const parts = [
-      { text: this._buildSystemPrompt(prompt) },
+      { text: this._buildSystemPrompt(prompt, history) },
       { inlineData: { mimeType, data: cleanBase64 } }
     ];
 
@@ -307,9 +668,15 @@ class AIOrchestrator {
 
     const data = unwrapJsonResult(res);
     const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed });
-    const reply = requiresConfirmation
+    const ghExec = actionsExecuted.find((a) => a.tool === 'githubIssues' && a.githubResult?.url);
+    const githubResult = ghExec?.githubResult || null;
+    let reply = requiresConfirmation
       ? 'Per motivi di sicurezza lo sblocco della Volvo EX30 richiede conferma esplicita.'
       : (data.reply || 'Comando vocale eseguito.');
+    if (githubResult && !reply.includes(githubResult.url)) {
+      const issueId = githubResult.number || githubResult.issueNumber;
+      reply = `${reply} (#${issueId}: ${githubResult.url})`;
+    }
 
     eventLogger.log('assistant', `[AI Audio] "${data.transcript || ''}" -> ${reply}`, { source: 'AI Orchestrator' });
 
@@ -318,7 +685,8 @@ class AIOrchestrator {
       transcript: data.transcript || '',
       reply,
       actionsExecuted,
-      requiresConfirmation
+      requiresConfirmation,
+      ...(githubResult ? { githubResult } : {})
     };
   }
 }

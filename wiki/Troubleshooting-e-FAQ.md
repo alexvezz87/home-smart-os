@@ -94,6 +94,11 @@
    - **Nota**: I client DCR (`vid-dcr-...`) del Volvo Developer Portal non accettano `offline_access` se non abilitato espressamente sul portale (`invalid_scope`). In `src/ev-climate-hub.js` restano attivi i soli scope `openid` + API Volvo. Se il refresh fallisce con `HTTP 400: Session doesn't have required client`, verificare l'assenza di istanze concorrenti o rigenerare la sessione dal Developer Portal Volvo.
 11. **Falsi allarmi Sentinella / Movimento "Fuori Casa" dopo il rientro dei proprietari (`#96`)**:
    - In `src/security-system.js` (`_isCasaAway()` e `initHueSentinel()`), lo stato presenza Wi-Fi Iliadbox (`anyHome === true/false`) ha ora priorità su `this.mode === 'away'`: anche se le telecamere vengono lasciate con obiettivo aperto (`mode: 'away'`), non appena Alex o Cinzia sono connessi al Wi-Fi domestico la casa risulta "A Casa" (`_isCasaAway() === false`) e la Sentinella si arresta. Inoltre in `src/notifier.js` i normali cooldown anti-spam di `camera:vision` / `tts:announce` non generano più notifiche `AI Guardrail Attivato` su Telegram.
+12. **Split Haier SmartAir2 bloccati a ventola al minimo dopo avvio ibrido silenzioso (`#215`)**:
+   - Il protocollo Haier `:56800` dà precedenza al bit hardware `Quiet (0x04)` (byte 31) rispetto a `fanSpeed` (byte 25): cambiare solo `fanSpeed` senza azzerare `quiet` lasciava la ventola al minimo. Risolto in `src/haier-ac.js` azzerando `quiet = false` ad ogni cambio esplicito di `fanSpeed`, serializzando i comandi per unità (`_cmdChain` con `commandGapMs: 150ms`) e inviando il pre-comando `0x4d02` (`ON`) prima di `0x4d5f` (`setState`) quando lo split parte da spento.
+
+13. **`PowerOutageWatchdog`: mancato rilevamento blackout o assenza email di allerta (`#236`)**:
+   - Se un'interruzione di corrente non viene rilevata, verificare che la VPN WireGuard tra VPS e Iliadbox sia attiva e che almeno i nodi 230V locali (Hue Bridge, telecamere LAN) siano configurati. Con il fix `#236` il watchdog esegue probe TCP attivi ogni `30s` ignorando lo stato Cloud MQTT Meross (`isConnected`), i flag SSE `half-open` Hue e il fallback stale Iliadbox, legge `totalWatts` e invia notifiche/email con `force: true` e fallback diretto su `EmailSender`. In **Amministrazione → Watchdog Blackout** è visibile il riepilogo `Nodi 230V: X/Y` e `Iliadbox: OK/OFF` dell'ultimo probe.
 
 
 

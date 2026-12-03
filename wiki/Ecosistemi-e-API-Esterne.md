@@ -98,8 +98,8 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 ---
 
 ## 📬 Gmail REST API v1 Multi-Account (`src/gmail-hub.js`, `src/delivery-billing-parser.js`)
-- **OAuth2 Condiviso**: riuso credenziali Google (`GOOGLE_AUTH_CLIENT_ID`, `GOOGLE_AUTH_CLIENT_SECRET`, `/api/auth/google/callback`) con `state` dedicato `gmail_sync:alex` e `gmail_sync:cinzia`, scope di sola lettura `gmail.readonly` + `userinfo.email`.
-- **Query Privacy & No-Persistence**: filtraggio lato Gmail API (`GMAIL_PRIVACY_QUERY`) su mittenti/oggetti di spedizioni e utenze extra-Dolomiti; i corpi email vengono elaborati solo in RAM tramite `aiGateway` (`mail_parsing` / `mail_pdf_parsing`) e mai salvati su DB.
+- **OAuth2 Condiviso**: riuso credenziali Google (`GOOGLE_AUTH_CLIENT_ID`, `GOOGLE_AUTH_CLIENT_SECRET`, `/api/auth/google/callback`) con `state` dedicato `gmail_sync:alex` e `gmail_sync:cinzia`, scope `https://www.googleapis.com/auth/gmail.modify` + `userinfo.email` (e `calendar.events` solo su `alex`). Lo scope `gmail.modify` abilita sia la lettura sia lo spostamento nel Cestino (`POST /gmail/v1/users/me/messages/{id}/trash`, recuperabile per 30 giorni) controllato da `gmailSync.trashOnRead` e verificato tramite `hasMailModifyAccess()`.
+- **Query Privacy, Finestra 45 Giorni & No-Persistence**: filtraggio lato Gmail API (`(${GMAIL_PRIVACY_QUERY}) newer_than:45d`) su mittenti/oggetti di spedizioni e utenze extra-Dolomiti; i corpi email vengono elaborati solo in RAM tramite `aiGateway` (`mail_parsing` / `mail_pdf_parsing`) e mai salvati su DB.
 - **Endpoint**: `GET /api/mail/oauth/start`, `POST /api/mail/oauth/disconnect`, `GET /api/mail/status`, `GET /api/mail/deliveries`, `GET /api/mail/bills`, `POST /api/mail/bills/:id/status`, `POST /api/mail/sync`.
 
 ---
@@ -120,10 +120,33 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 - **Polling & Push SSE**: `HueSyncBoxManager` esegue polling ogni `30s` su `GET /api/v1` emettendo `hue_sync:state_changed` su `EventBus` (inoltrato su `/api/events`) a ogni cambio stato (`syncActive`, `mode`, `hdmiSource`, `brightness`, `intensity`, `online`).
 - **Endpoint API**: `GET /api/hue-sync/state` (`?refresh=1` per refresh live) e `POST /api/hue-sync/control` (`syncActive`, `mode` `video|music|game|powersave|passthrough`, `intensity` `subtle|moderate|high|intense`, `brightness` `0..200`, `hdmiSource` `input1..input4`) con validazione `400` / offline `503` e sanitizzazione token negli errori.
 
-### Samsung Soundbar HW-QS750F (`src/samsung-soundbar.js`, `#202`)
-- **Integrazione 100% Locale (Tizen + Chromecast)**: nessuna dipendenza da token SmartThings cloud; configurata via `SAMSUNG_SOUNDBAR_IP` in `.env` (stato graceful `configured: false` se assente).
-- **Telemetria & Polling (`30s`)**: interroga in parallelo (`Promise.allSettled`, timeout `3000ms`) Tizen HTTP `http://<ip>:8001/api/v2/` (`modelName`, `powerState`, `isOn`), Eureka `http://<ip>:8008/setup/eureka_info` (`friendlyName`) e `castv2-client` porta `8009` (`volumePct`, `muted`, `castingApp`), emettendo `soundbar:state_changed` su `EventBus` (inoltrato su `/api/events` SSE).
-- **Endpoint API**: `GET /api/soundbar/state` (`?refresh=1` per refresh live) e `POST /api/soundbar/control` (`volumePct` `0..100`, `muted` boolean, `stopCast` boolean) con validazione `400` / offline `503`.
+### Samsung Smart TV Locale (`src/samsung-tv-local.js`, `#237`)
+- **Integrazione 100% Locale (Tizen `:8001/:8002` + Wake-on-LAN)**: nessuna dipendenza cloud e nessun token in scadenza, pensata per gestire la TV come display principale di **Google TV Streamer (`HDMI1`)**. Configurata via `SAMSUNG_TV_IP`, `SAMSUNG_TV_MAC` e `SAMSUNG_TV_TOKEN` in `.env` (token WebSocket one-time salvato cifrato AES-256 su TiDB `kv_store`: `samsung-tv-local-config`).
+- **Telemetria & Controlli Sicuri**:
+  - Polling `20s` su `http://<ip>:8001/api/v2/` (in standby profondo la porta `:8001` è chiusa → stato normalizzato `standbyMode: true`, `isOn: false`, `lastError: null`).
+  - `setPower(true)` invia magic packet **Wake-on-LAN** UDP porta `9`; `setPower(false)` invia `KEY_POWER` su `wss://<ip>:8002` **solo se la TV è accesa** (`isOn === true`).
+  - `switchToGoogleTv()` invia `KEY_HDMI1` (o WoL se spenta).
+- **Endpoint API & SSE**: `GET /api/samsung-tv/state` (`?refresh=1`), `POST /api/samsung-tv/control` (`power`, `key`, `switchToGoogleTv`, `pair`), evento SSE `samsung_tv:state_changed`.
+
+### Samsung Soundbar HW-QS750F & Samsung TV (`src/samsung-soundbar.js`, `src/smartthings.js`, `#202`, `#225`)
+- **Architettura Ibrida Locale + SmartThings Cloud**:
+  - **Locale (Tizen + Chromecast)**: configurata via `SAMSUNG_SOUNDBAR_IP` in `.env`; polling `30s` su Tizen HTTP `:8001/api/v2/`, Eureka `:8008/setup/eureka_info` e `castv2-client` `:8009` (`volumePct`, `muted`, `castingApp`, `soundbar:state_changed`).
+  - **SmartThings API (`api.smartthings.com`, `#225`)**: autenticazione **OAuth2 Authorization Code** con **single-flight rolling refresh mutex** e token cifrati AES-256 su TiDB (`kv_store`: `smartthings-config`), più fallback **PAT (`SMARTTHINGS_TOKEN`, scadenza 24h)**. Configurata via `SMARTTHINGS_CLIENT_ID`, `SMARTTHINGS_CLIENT_SECRET`, `SMARTTHINGS_REDIRECT_URI`, `SMARTTHINGS_TOKEN`, `SMARTTHINGS_TV_DEVICE_ID`, `SMARTTHINGS_SOUNDBAR_DEVICE_ID` (zero segreti nel repo).
+- **Auto-Discovery Capability & Profili Cinema/Notte**:
+  - `discoverDevices()` (`GET /v1/devices`) mappa dinamicamente le capability reali esposte da **Samsung TV (`Pin #52`)** (`switch`, `custom.picturemode` / `samsungvd.pictureMode`, `samsungvd.mediaInputSource`, `audioVolume`, `audioMute`) e **Samsung Soundbar (`Pin #50`)** (`switch`, `audioVolume`, `audioMute`, `custom.soundmode` / `samsungce.soundMode`, `samsungvd.audioInputSource`, `execute` OCF per Night Mode, Voice Enhancement e Woofer Level).
+  - **Sinergia Cinema & Fascia Serale (`>= 22:30`)**: `onCinemaEnter()` applica Sound Mode immersivo (`Surround`) e `Filmmaker Mode` (con fallback `Movie`) sulla TV; dopo le `22:30` (`Europe/Rome`) attiva automaticamente **Night Mode + Voice Enhancement**; `onCinemaExit()` ripristina lo stato precedente.
+  - **Spegnimento Coordinato**: `coordinatedEntertainmentShutdown()` spegne via software TV + Soundbar + Hue Sync Box su *Buonanotte*, *Fuori Casa* (`away`) o UI.
+- **Endpoint API**:
+  - `GET /api/soundbar/state`, `POST /api/soundbar/control` (locale + DSP SmartThings).
+  - `GET /api/smartthings/status`, `GET /api/smartthings/discover`, `GET /api/smartthings/oauth/url`, `GET /api/smartthings/oauth/callback`, `POST /api/smartthings/config`, `POST /api/smartthings/tv/control`, `POST /api/smartthings/shutdown`.
+  - Eventi SSE su `/api/events/stream`: `soundbar:state_changed`, `smartthings:tv_state_changed`, `smartthings:soundbar_state_changed`.
+
+### Twinkly Local REST API (`/xled/v1/*`, `src/twinkly-local.js`, `#233`)
+- **Integrazione 100% Locale HTTP (`porta 80`)**: nessuna dipendenza cloud; configurata tramite `TWINKLY_TREE_IP` e `TWINKLY_ENABLED` in `.env` (stato graceful `configured: false` se assenti; nessun IP, MAC, UUID o token esposto nel codice o negli errori).
+- **Autenticazione Challenge-Response & Single-Flight Mutex**: flusso `POST /xled/v1/login` (`challenge` random 32 byte Base64) → `POST /xled/v1/verify` (`X-Auth-Token` + `challenge-response`), con rinnovo preventivo prima della scadenza (`~14400s`) e retry automatico su HTTP `401`.
+- **Controllo RGBW & Effetti**: lettura stato (`/xled/v1/gestalt` filtrato senza `mac`/`uuid`/`hw_id`, `/xled/v1/fw/version`, `/xled/v1/led/mode`, `/xled/v1/led/out/brightness`, `/xled/v1/led/color`, `/xled/v1/movies`), controllo `ON/OFF`, luminosità `0–100%`, selezione movie (`/xled/v1/movies/current`) e colore statico **RGBW** (incluso canale Bianco Caldo `W` `0–255`), con polling `30s`, timeout `2500ms` e pubblicazione SSE `twinkly:state_changed`.
+- **Endpoint API**: `GET /api/twinkly/state` (`?refresh=1`) e `POST /api/twinkly/control` (`on`, `isOn`, `mode`, `brightness`, `color`, `movieId`, `cinemaPolicy`, `seasonalEnabled`, `cinemaIncluded`).
+- **Coinvolgimento opzionale in Modalità Cinema (`#240`)**: flag `cinemaIncluded` (default `true`, persistito su TiDB `twinkly_cinema_included`, esposto in `snapshot.twinkly` di `GET /api/home`). Se `false`, `onCinemaEnter()`/`onCinemaExit()` non eseguono alcuna azione (`reason: 'excluded'`, nessuna chiamata al dispositivo e nessuno snapshot), quindi l'albero viene ignorato da `activateMicroZone('cinema_tv')`, `deactivateCinemaMode()`, `checkProximityReflexTick()` e `shutdownEntertainmentArea()`. Si imposta da **Amministrazione → Sistema & DB → Albero di Natale (Pin #51) & Modalità Cinema**.
 
 ### Google Smart Home Actions & Nest Caster (`#14`)
 - **OAuth2 & Webhook**: `GET /api/google/oauth/authorize`, `POST /api/google/oauth/token` (Account Linking TiDB `google-home-oauth`) e `POST /api/google/fulfillment` (`SYNC`, `QUERY`, `EXECUTE`, `DISCONNECT` per Bosch, Volvo EX30, Wallbox ABB, Telecamere e Scene Hue).
@@ -141,8 +164,17 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 ### Google Calendar API v3 — Account Alex (`#110`)
 - **OAuth2 & Endpoint**: riusa il client `google-drive-oauth` di `GmailHub` con scope `https://www.googleapis.com/auth/calendar.events` solo su `alex`. Endpoint protetti in `src/routes/mail-notifications.routes.js`: `GET /api/calendar/status`, `GET /api/calendar/events`, `POST /api/calendar/sync`, `POST /api/calendar/config` e `POST /api/calendar/from-mail`.
 
-### Canale Email SMTP & `PowerOutageWatchdog` (`#115`)
+### Canale Email SMTP & `PowerOutageWatchdog` (`#115`, fix `#236`)
 - **Configurazione `.env` & Endpoint**: `EmailSender` (`src/email-sender.js`) legge `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` e `ALERT_EMAIL_TO` (fallback `ALLOWED_GOOGLE_EMAILS`) senza mai esporre la password via API. Endpoint protetti: `GET /api/power-watchdog/status`, `POST /api/power-watchdog/config`, `POST /api/power-watchdog/test-email`.
+- **Probe TCP Attivi LAN (`30s`, `#236`)**: `_collectProbeSnapshot()` esegue esclusivamente probe TCP diretti ogni `30s` (3 check = ~90s con isteresi default) su Iliadbox (`host:port`, senza fallback temporale stale da 150s), Hue Bridge (`:80`/`:443`, mai bypassato da `sseConnected` half-open) e telecamere LAN (`Map`, `Array` o plain `Object`, porta `rtspPort || 554`, deduplica `ip:port`; esclusa `:56800` Haier). La connessione Cloud MQTT Meross (`isConnected`) è esclusa dal conteggio nodi 230V e il carico casa legge `totalWatts ?? totalPowerW`. Gli avvisi blackout/ripristino usano `force: true` su `Notifier` con fallback diretto su `emailSender.sendAlertEmail()`.
+
+### Diario Giornaliero Volvo EX30 — Geocoding, Google Maps & Routing (`src/trips-geo-service.js`, `#227`, `#256`)
+- **Dual-Engine Mappa & Geocoding**:
+  - **Google Maps JS + Google Geocoding API (`#256`)**: se configurata `GOOGLE_MAPS_API_KEY` (in `.env` o da *Amministrazione → Mobilità EV*, salvata cifrata AES-256-GCM su TiDB `kv_store`: `volvo-maps-config`), usa Google Geocoding come resolver primario e Google Maps JS (`Scura`, `Chiara`, `Satellite`) con fallback automatico su Leaflet/OSM in caso di errore chiave. `server.js` imposta `Referrer-Policy: strict-origin-when-cross-origin` per supportare le restrizioni HTTP Referrer.
+  - **Fallback OpenStreetMap Nominatim / Photon & Tile OSM**: provider gratuito senza API key (Nominatim rate-limited `1050ms`, Photon fallback, retry senza civico) e tile `tile.openstreetmap.org` con filtro CSS dark (`.leaflet-tile-pane`).
+  - **Cache TiDB Cloud (`kv_store`: `volvo-trips-geocode-cache`)**: ogni indirizzo è geocodificato una sola volta e persistito cifrato AES-256-GCM su TiDB (negative cache 7 giorni), senza mai scrivere indirizzi o coordinate sul filesystem locale.
+  - **OSRM (`router.project-osrm.org`)**: calcolo percorso stradale GeoJSON (`overview=simplified`) con cache LRU in RAM (500 tratte) e fallback automatico a linea diretta in caso di timeout/offline.
+- **Endpoint API**: `GET /api/ev-climate/volvo/trips/calendar`, `GET /api/ev-climate/volvo/trips/daily`, `GET /api/ev-climate/volvo/trips/daily/route`, `GET/POST /api/ev-climate/volvo/trips/maps-config`.
 
 ### Comfort Boost Vocale & Routine Google Home (`#138`)
 - **Endpoint Protetto `POST /api/assistant/comfort-boost`**: accetta `{ intent: 'cold'|'hot', room?, deltaC?, text?, humanConfirmed? }` e delega a `handleComfortBoost()` (`src/assistant.js`) con risoluzione stanza a cascata, rispetto dei guardrail `ai-gateway`, estensione override `45–60 min` su `ClimateOptimizer` ed evento `climate:manual_override` su `EventBus`.
@@ -158,3 +190,8 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
     - `volvo-ex30` (`action.devices.types.AC_UNIT`, `OnOff` + `EnergyStorage` con `queryOnlyEnergyStorage: true` e `energyStorageDistanceUnitForUX: 'KILOMETERS'`): espone batteria % (`SoC`), autonomia in km, stato cavo/ricarica e tempo residuo (`SECONDS`) in `QUERY`, e controlla la pre-climatizzazione (`climatization_start` / `climatization_stop`) via `evClimateHub.controlVolvo()` con annuncio vocale Nest (`_announceComfortAsync`). **Mai** esposto il trait `LockUnlock` / comando `unlock` per sicurezza.
     - `wallbox-abb` (`action.devices.types.CHARGER`, `OnOff` + `EnergyStorage` con `queryOnlyEnergyStorage: false`): supporta sia `OnOff` sia `action.devices.commands.Charge` delegati a `_executeWallboxCharge(shouldCharge)`. Prima di `controlWallbox('start')` applica il **guardrail anti-distacco contatore** verificando `loadBalance.overloadRisk` e `availableWattsForEv = maxBreakerWatts - houseWatts - 300 >= 1380W` (altrimenti blocca con `deviceNotReady` e annuncio Nest) e riducendo eventualmente la corrente con `controlWallbox('set_current', safeMaxAmps)`.
     - `switch-volvo-status` (*"Stato Volvo EX30"*, `action.devices.types.SWITCH`, `OnOff` con `commandOnlyOnOff: true`, senza `roomHint`, `#168`): attivato da Routine Google Home (*"Come sta la Volvo"*, *"Diagnostica Volvo"*), legge i sensori live `evClimateHub.getUnifiedStatus().volvo`, genera tramite `_buildVolvoDiagnosticBriefing()` un briefing sintetico italiano (`<= 195` caratteri per il limite TTS Nest) su SoC, autonomia, ricarica, serratura, porte/finestrini, gomme, tagliando/liquidi e avvisi diagnostici attivi, e lo pronuncia con Leda + `welcome_chime` (`bypassQuietHours: true`).
+
+### GitHub Issues Assistant & Scudo Repository Pubblico (`src/github-assistant.js`, `#213`)
+- **Configurazione `.env`**: `GITHUB_TOKEN` (PAT con permesso `Issues: Read and write` sul repo) e `GITHUB_REPO` (`alexvezz87/home-smart-os`).
+- **Scudo `sanitizePublicGitHubText(text)`**: redige deterministicamente prima di qualsiasi invio a GitHub IPv4 privati (`[LAN_IP]`), MAC address (`[MAC]`), token (`github_pat_...`, `ghp_...`, `AIza...`, `Bearer ...` → `[REDACTED_TOKEN]`), email (`[EMAIL]`) e codici POD/PDR/VIN (`[REDACTED_ID]`).
+- **Operazioni**: `listOpenIssues()`, `createIssue({ title, body, category })` (con mapping automatico alle 6 label ufficiali `type: *` e fallback senza label su `403`/`422`) e `commentOnIssue({ issueNumber, comment })`, invocabili dal tool `githubIssues` di `AIOrchestrator`.

@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -15,6 +15,7 @@ import {
 } from 'chart.js';
 import { Bar, Line } from 'vue-chartjs';
 import { useEnergyStore } from '../stores/energyStore';
+import { useAdminStore } from '../stores/adminStore';
 
 ChartJS.register(
   CategoryScale,
@@ -30,15 +31,41 @@ ChartJS.register(
 );
 
 const store = useEnergyStore();
+const adminStore = useAdminStore();
 
-const tabs = [
-  { id: 'overview', label: 'Panoramica & 3 kW', icon: 'fa-gauge-high', color: 'text-amber-400' },
-  { id: 'gas', label: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', color: 'text-rose-400' },
-  { id: 'ev', label: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', color: 'text-emerald-400' },
-  { id: 'plugs', label: 'Prese Smart Meross', icon: 'fa-plug', color: 'text-cyan-400' },
-  { id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' },
-  { id: 'bills', label: 'Scadenzario Extra', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' }
-];
+const isModOn = (id) => {
+  const st = adminStore.homeSnapshot?.modules?.states;
+  if (st && Object.prototype.hasOwnProperty.call(st, id)) return st[id] !== false;
+  return (typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function') ? window.isModuleEnabled(id) : true;
+};
+
+const tabs = computed(() => {
+  const list = [
+    { id: 'overview', label: 'Panoramica & 3 kW', icon: 'fa-gauge-high', color: 'text-amber-400' }
+  ];
+  if (isModOn('bosch_climate')) {
+    list.push({ id: 'gas', label: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', color: 'text-rose-400' });
+  }
+  if (isModOn('abb_wallbox') || isModOn('volvo_ev')) {
+    list.push({ id: 'ev', label: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', color: 'text-emerald-400' });
+  }
+  if (isModOn('meross_plugs')) {
+    list.push({ id: 'plugs', label: 'Prese Smart Meross', icon: 'fa-plug', color: 'text-cyan-400' });
+  }
+  if (isModOn('bosch_climate') || isModOn('haier_ac')) {
+    list.push({ id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' });
+  }
+  if (isModOn('dolomiti_bills')) {
+    list.push({ id: 'bills', label: 'Scadenzario Extra', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' });
+  }
+  return list;
+});
+
+watch(tabs, (nextTabs) => {
+  if (nextTabs.length > 0 && !nextTabs.some((t) => t.id === store.activeTab)) {
+    store.activeTab = nextTabs[0].id;
+  }
+}, { immediate: true });
 
 const meterBarColor = computed(() => {
   const st = store.meterGuard.status;
@@ -314,7 +341,7 @@ function billDueBadge(bill) {
 }
 
 function activePlugLive(plug) {
-  return Number(plug?.powerW) > 0;
+  return typeof plug?.isOn === 'boolean' ? plug.isOn : Number(plug?.powerW) > 0;
 }
 </script>
 
@@ -707,21 +734,74 @@ function activePlugLive(plug) {
                   Nessuna presa Meross rilevata.
                 </div>
                 <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <button
+                  <div
                     v-for="p in store.plugs"
                     :key="p.uuid || p.id || p.name"
-                    type="button"
+                    role="button"
+                    tabindex="0"
                     @click="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
-                    class="p-4 rounded-xl bg-slate-900/75 hover:bg-slate-800/80 border border-slate-800 text-left space-y-2 transition-all"
+                    @keydown.enter.self="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
+                    @keydown.space.self.prevent="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
+                    :class="[
+                      'p-4 rounded-xl bg-slate-900/75 hover:bg-slate-800/80 border text-left space-y-2 transition-all cursor-pointer',
+                      activePlugLive(p) ? 'border-emerald-500/30' : 'border-slate-800'
+                    ]"
                   >
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-xs font-bold text-white truncate">{{ p.name }}</span>
-                      <span
-                        v-if="p.isStandbyVampire"
-                        class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-xs font-bold text-white truncate">{{ p.name }}</div>
+                        <span
+                          v-if="p.isStandbyVampire"
+                          class="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                        >
+                          Standby
+                        </span>
+                        <span
+                          v-else
+                          class="inline-block mt-1 text-[10px]"
+                          :class="activePlugLive(p) ? 'text-emerald-400/90' : 'text-slate-500'"
+                        >
+                          {{ activePlugLive(p) ? 'Accesa' : 'Spenta' }}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        :aria-checked="activePlugLive(p)"
+                        :aria-label="`${activePlugLive(p) ? 'Spegni' : 'Accendi'} ${p.name}`"
+                        :title="activePlugLive(p) ? 'Clicca per spegnere' : 'Clicca per accendere'"
+                        :disabled="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
+                        @click.stop="store.togglePlug(p)"
+                        @keydown.stop
+                        :class="[
+                          'relative inline-flex items-center shrink-0 w-12 h-6 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 disabled:opacity-60',
+                          activePlugLive(p)
+                            ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]'
+                            : 'bg-slate-700/90 hover:bg-slate-600'
+                        ]"
                       >
-                        Standby
-                      </span>
+                        <span
+                          class="absolute left-1.5 text-[9px] font-black tracking-tight text-white transition-opacity"
+                          :class="activePlugLive(p) ? 'opacity-100' : 'opacity-0'"
+                        >
+                          ON
+                        </span>
+                        <span
+                          class="absolute right-1.5 text-[9px] font-black tracking-tight text-slate-300 transition-opacity"
+                          :class="activePlugLive(p) ? 'opacity-0' : 'opacity-100'"
+                        >
+                          OFF
+                        </span>
+                        <span
+                          class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white shadow-md transform transition-transform duration-200"
+                          :class="activePlugLive(p) ? 'translate-x-7' : 'translate-x-1'"
+                        >
+                          <i
+                            v-if="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
+                            class="fa-solid fa-circle-notch fa-spin text-[8px] text-slate-700"
+                          ></i>
+                        </span>
+                      </button>
                     </div>
                     <div class="text-xl font-black font-mono text-cyan-300">{{ Number(p.powerW || 0).toFixed(1) }} W</div>
                     <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
@@ -734,7 +814,7 @@ function activePlugLive(plug) {
                     >
                       ☕ Angolo Snack &amp; Colazione
                     </div>
-                  </button>
+                  </div>
                 </div>
               </div>
             </template>

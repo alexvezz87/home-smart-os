@@ -1,10 +1,21 @@
-const CACHE_NAME = 'home-os-shell-v2';
+const CACHE_NAME = 'home-os-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/js/app.js'
 ];
+
+function isStaticAssetRequest(pathname) {
+  if (
+    pathname.startsWith('/js/') ||
+    pathname.startsWith('/vue/') ||
+    pathname.startsWith('/assets/')
+  ) {
+    return true;
+  }
+  return /\.(js|css|png|jpg|jpeg|webp|svg|woff2|ico)$/i.test(pathname);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,6 +38,45 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws') || url.pathname.startsWith('/go2rtc')) {
+    return;
+  }
+
+  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  if (isStaticAssetRequest(url.pathname)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(event.request).then((cached) => {
+          const networkPromise = fetch(event.request)
+            .then((response) => {
+              if (response && response.ok) {
+                cache.put(event.request, response.clone()).catch(() => {});
+              }
+              return response;
+            })
+            .catch(() => cached);
+
+          if (cached) {
+            event.waitUntil(networkPromise);
+            return cached;
+          }
+          return networkPromise;
+        })
+      )
+    );
     return;
   }
 

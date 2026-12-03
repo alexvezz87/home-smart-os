@@ -359,6 +359,32 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const stRef = modules.smartthings;
+  const stObj = safeCall(() => stRef?.getPublicStatus?.(), null);
+  services.push({
+    id: 'smartthings',
+    category: 'lan',
+    name: 'Samsung SmartThings (TV & Soundbar)',
+    status: stObj?.connected ? 'operational' : 'degraded',
+    detail: stObj?.connected
+      ? `${stObj.authMode === 'oauth2' ? 'OAuth2' : 'PAT'} attivo · TV: ${stObj.tv?.isOn ? 'ON' : 'OFF'}, Soundbar: ${stObj.soundbar?.isOn ? 'ON' : 'Standby'}`
+      : (stObj?.configured ? 'Configurato (in attesa connessione)' : 'Non configurato'),
+    actionArea: 'admin'
+  });
+
+  const tvLocalRef = modules.samsungTvLocal;
+  const tvLocalObj = safeCall(() => tvLocalRef?.getState?.(), null);
+  services.push({
+    id: 'samsung_tv_local',
+    category: 'lan',
+    name: 'Samsung TV Locale (Tizen + WoL)',
+    status: tvLocalObj?.configured ? 'operational' : 'degraded',
+    detail: tvLocalObj?.configured
+      ? `${tvLocalObj.isOn ? 'Accesa (Tizen :8001)' : 'Standby (Pronta WoL)'}${tvLocalObj.paired ? ' · Abbinata' : ' · Da abbinare'}`
+      : 'Non configurata (SAMSUNG_TV_IP)',
+    actionArea: 'home'
+  });
+
   // 4. Mobilità & Cloud Sync
   const volvo = evUnified?.volvo;
   let volvoStatus = 'degraded';
@@ -419,6 +445,13 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  let registry = modules.moduleRegistry;
+  if (!registry) {
+    try { registry = require('./module-registry'); } catch (_) { registry = null; }
+  }
+  if (registry && typeof registry.isServiceStatusEnabled === 'function') {
+    return services.filter((srv) => registry.isServiceStatusEnabled(srv.id));
+  }
   return services;
 }
 

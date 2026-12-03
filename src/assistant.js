@@ -693,12 +693,25 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
 async function processAssistantCommand(input, options = {}) {
   const text = (input || '').trim().toLowerCase();
   const humanConfirmed = Boolean(options && options.humanConfirmed);
+  const history = Array.isArray(options?.history) ? options.history.slice(-8) : [];
 
   if (!text) {
     return {
       success: false,
       reply: 'Non ho ricevuto nessun comando. Prova a dirmi: "Accendi salone" o "Spegni tutto".'
     };
+  }
+
+  // Routing intelligente Gemini-First quando Gemini è configurato (GitHub, domande informative, chat con memoria)
+  const isCriticalFastPath =
+    /\b(modalit[aà]\s+cinema|sync\s+tv|sincronizzazione\s+tv)\b/i.test(text) ||
+    /\b(ho\s+freddo|ho\s+caldo|fa\s+freddo|fa\s+caldo)\b/i.test(text) ||
+    ((text.includes('telecamera') || text.includes('baby') || text.includes('nest')) && (text.includes('mostra') || text.includes('trasmetti') || text.includes('ferma') || text.includes('stop')));
+  const isGitHubIntent = /github|issue|segna.*idea|nuova idea|annota.*sviluppo|proposta.*sviluppo/i.test(text);
+  const isInfoQuestion = text.includes('?') || /^(che|come|quanti|quante|qual|dove|chi|dimmi|stato|consum|riassumi)/i.test(text);
+
+  if (aiGateway.getApiKey() && !isCriticalFastPath && (isGitHubIntent || isInfoQuestion || history.length > 0)) {
+    return aiOrchestrator.processCommand(input, { humanConfirmed, history });
   }
 
   // 0. Consultazione diretta Google Calendar / Agenda (0 token AI)
@@ -1209,11 +1222,15 @@ async function processAssistantCommand(input, options = {}) {
     text === 'esco'
   ) {
     const res = await mcp.turnOffAllLights();
-    const reply = res.count > 0 
-      ? `Ho spento ${res.count} luci accese. Buonanotte!` 
-      : 'Tutte le luci erano già spente.';
+    const spatialEngine = require('./spatial-engine');
+    const entRes = await spatialEngine.shutdownEntertainmentArea('buonanotte').catch(() => null);
+    const entActions = Array.isArray(entRes?.actions) ? entRes.actions : [];
+    const entNote = entActions.length > 0 ? ' Ho spento anche TV, Soundbar e Sync Box.' : '';
+    const reply = res.count > 0
+      ? `Ho spento ${res.count} luci accese.${entNote} Buonanotte!`
+      : `Tutte le luci erano già spente.${entNote} Buonanotte!`;
     eventLogger.log('assistant', reply, { source: 'Assistente AI' });
-    return { success: true, action: 'all_off', reply };
+    return { success: true, action: 'all_off', entertainmentShutdown: entRes, reply };
   }
 
   // 5. Modalità Relax / Cinema

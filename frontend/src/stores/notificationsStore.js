@@ -21,7 +21,11 @@ export const useNotificationsStore = defineStore('notifications', {
     syncingGmail: false,
     busyActionKey: null,
     error: null,
-    actionFeedback: null
+    actionFeedback: null,
+    autoPrune: null,
+    autoPrunePanelOpen: false,
+    savingAutoPrune: false,
+    runningAutoPrune: false
   }),
 
   getters: {
@@ -92,6 +96,27 @@ export const useNotificationsStore = defineStore('notifications', {
       this.actionFeedback = null;
     },
 
+    applyGmailTrashFeedback(gmailTrash, baseMsg = '', baseType = 'success') {
+      if (gmailTrash?.needsReauth) {
+        const reauthMsg = 'Notifica aggiornata. Per spostare anche l\'email nel Cestino Gmail, ricollega OAuth in Amministrazione.';
+        this.setFeedback('info', reauthMsg);
+        window.showToast?.(reauthMsg, 'info');
+        return;
+      }
+      if (Number(gmailTrash?.trashedCount) > 0) {
+        const msg = baseMsg
+          ? `${baseMsg} (email spostata nel Cestino Gmail)`
+          : 'Notifica segnata come letta (email spostata nel Cestino Gmail)';
+        this.setFeedback(baseType, msg);
+        window.showToast?.(msg, baseType);
+        return;
+      }
+      if (baseMsg) {
+        this.setFeedback(baseType, baseMsg);
+        window.showToast?.(baseMsg, baseType);
+      }
+    },
+
     async refreshBadgeAndFeed(silent = true) {
       if (!silent) {
         this.loading = true;
@@ -102,6 +127,9 @@ export const useNotificationsStore = defineStore('notifications', {
         const json = await res.json();
         if (res.ok && json?.success) {
           this.feedData = json;
+          if (json.autoPrune) {
+            this.autoPrune = json.autoPrune;
+          }
           if (Array.isArray(json.unreadPreview)) {
             this.popoverItems = json.unreadPreview;
           } else if (this.activeFilter === 'unread') {
@@ -170,6 +198,7 @@ export const useNotificationsStore = defineStore('notifications', {
           this.closeDetails();
         }
         await this.refreshBadgeAndFeed(true);
+        this.applyGmailTrashFeedback(json.gmailTrash, '', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -188,9 +217,7 @@ export const useNotificationsStore = defineStore('notifications', {
           return;
         }
         await this.refreshBadgeAndFeed(true);
-        const msg = 'Tutte le notifiche segnate come lette.';
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
+        this.applyGmailTrashFeedback(json.gmailTrash, 'Tutte le notifiche segnate come lette.', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -213,9 +240,7 @@ export const useNotificationsStore = defineStore('notifications', {
           this.closeDetails();
         }
         await this.refreshBadgeAndFeed(true);
-        const msg = 'Notifica eliminata.';
-        this.setFeedback('info', msg);
-        window.showToast?.(msg, 'info');
+        this.applyGmailTrashFeedback(json.gmailTrash, 'Notifica eliminata.', 'info');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -266,9 +291,7 @@ export const useNotificationsStore = defineStore('notifications', {
         }
         await this.refreshBadgeAndFeed(true);
         window.calendarManager?.loadOverview?.();
-        const msg = '📦 Pacco segnato come ricevuto!';
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
+        this.applyGmailTrashFeedback(json.gmailTrash, '📦 Pacco segnato come ricevuto!', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -294,9 +317,7 @@ export const useNotificationsStore = defineStore('notifications', {
         }
         await this.refreshBadgeAndFeed(true);
         window.calendarManager?.loadOverview?.();
-        const msg = '✓ Bolletta segnata come pagata!';
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
+        this.applyGmailTrashFeedback(json.gmailTrash, '✓ Bolletta segnata come pagata!', 'success');
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -411,6 +432,90 @@ export const useNotificationsStore = defineStore('notifications', {
         window.showToast?.(msg, 'success');
       } catch {
         this.setFeedback('info', `Tracking: ${code}`);
+      }
+    },
+
+    async toggleAutoPrunePanel(force) {
+      const next = typeof force === 'boolean' ? force : !this.autoPrunePanelOpen;
+      this.autoPrunePanelOpen = next;
+      if (next && !this.autoPrune) {
+        await this.loadAutoPruneStatus();
+      }
+    },
+
+    async loadAutoPruneStatus() {
+      try {
+        const res = await fetch('/api/notifications/auto-prune');
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.autoPrune = json;
+        }
+      } catch (_) {}
+    },
+
+    async saveAutoPruneConfig(patch = {}) {
+      if (this.savingAutoPrune) return;
+      this.savingAutoPrune = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/notifications/auto-prune/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch)
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          const errMsg = json?.error || 'Errore salvataggio regole auto-pulizia.';
+          this.setFeedback('error', errMsg);
+          window.showToast?.(errMsg, 'error');
+          return;
+        }
+        this.autoPrune = json;
+        const msg = 'Regole di auto-pulizia salvate.';
+        this.setFeedback('success', msg);
+        window.showToast?.(msg, 'success');
+      } catch (err) {
+        const errMsg = err?.message || 'Errore di rete.';
+        this.setFeedback('error', errMsg);
+        window.showToast?.(errMsg, 'error');
+      } finally {
+        this.savingAutoPrune = false;
+      }
+    },
+
+    async runAutoPruneNow() {
+      if (this.runningAutoPrune) return;
+      this.runningAutoPrune = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/notifications/auto-prune/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dryRun: false })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          const errMsg = json?.error || 'Errore esecuzione auto-pulizia.';
+          this.setFeedback('error', errMsg);
+          window.showToast?.(errMsg, 'error');
+          return;
+        }
+        if (json.autoPrune) {
+          this.autoPrune = json.autoPrune;
+        }
+        await this.refreshBadgeAndFeed(true);
+        const removed = Number(json.result?.removedCount) || 0;
+        const msg = removed > 0
+          ? `Auto-pulizia completata: ${removed} notifiche scadute rimosse.`
+          : 'Nessuna notifica scaduta da rimuovere.';
+        this.setFeedback(removed > 0 ? 'success' : 'info', msg);
+        window.showToast?.(msg, removed > 0 ? 'success' : 'info');
+      } catch (err) {
+        const errMsg = err?.message || 'Errore di rete.';
+        this.setFeedback('error', errMsg);
+        window.showToast?.(errMsg, 'error');
+      } finally {
+        this.runningAutoPrune = false;
       }
     }
   }

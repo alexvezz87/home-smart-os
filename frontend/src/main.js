@@ -122,6 +122,7 @@ function mountHomeVue() {
     useAdminStore,
     useFloorplanStore,
     floorplanStore,
+    syncAdminSnapshot: () => adminStore.syncFromHomeData(),
     version: '1.0.0'
   };
 
@@ -231,6 +232,13 @@ function mountHomeVue() {
     updateTripsFilter: (key, val) => mobilityStore.updateTripsFilter(key, val),
     loadMoreTrips: () => mobilityStore.loadMoreTrips(),
     toggleTripsList: () => mobilityStore.toggleTripsList(),
+    loadTimelineCalendar: (opts) => mobilityStore.loadTimelineCalendar(opts),
+    loadTimelineDay: (date) => mobilityStore.loadTimelineDay(date),
+    setTimelineCategory: (cat) => mobilityStore.setTimelineCategory(cat),
+    stepTimelineDay: (dir) => mobilityStore.stepTimelineDay(dir),
+    setTripsViewMode: (mode) => mobilityStore.setTripsViewMode(mode),
+    openDayInTimeline: (dateStr) => mobilityStore.openDayInTimeline(dateStr),
+    reloadMapsConfig: () => mobilityStore.loadMapsConfig(true),
     loadWallboxHistory: () => mobilityStore.loadWallboxHistory(),
     syncWallboxFromDrive: (force = false) => mobilityStore.syncWallboxFromDrive(force),
     updateWallboxFilter: (key, val) => mobilityStore.updateWallboxFilter(key, val),

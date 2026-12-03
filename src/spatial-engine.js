@@ -8,6 +8,10 @@ const db = require('./db');
 const climateOptimizer = require('./climate-optimizer');
 const hueSyncBox = require('./hue-sync-box');
 const samsungSoundbar = require('./samsung-soundbar');
+const twinklyLocal = require('./twinkly-local');
+const smartthings = require('./smartthings');
+const samsungTvLocal = require('./samsung-tv-local');
+const moduleRegistry = require('./module-registry');
 
 let eventBus = null;
 try {
@@ -16,7 +20,7 @@ try {
 
 const CUSTOM_LAYOUT_FILE = path.join(__dirname, '..', 'spatial-custom-layout.json');
 const AREA_CINEMA_PINS = new Set([18, 20, 23, 25, 26, 27]);
-const TV_PLUG_POWERED_PINS = new Set([23, 24, 25, 49, 50]);
+const TV_PLUG_POWERED_PINS = new Set([23, 24, 25, 49, 50, 52]);
 
 /**
  * Motore di Domotica Spaziale & Prossimità (Digital Twin 1:1 - 32 Nodi Reali)
@@ -722,6 +726,33 @@ class SpatialEngine {
         x: 53.4,
         y: 71.0,
         nearbyPins: [22, 23, 24, 25, 49]
+      },
+      {
+        pin: 51,
+        name: 'Albero di Natale',
+        room: 'Salone',
+        microZone: 'salone_centro',
+        category: 'light',
+        vendor: 'Twinkly Strings 500 RGBW',
+        twinklyId: 'albero_natale',
+        supportsColor: true,
+        x: 36.2,
+        y: 86.5,
+        lightRadius: 18,
+        lightColor: '#10b981',
+        nearbyPins: [26, 21, 20, 25]
+      },
+      {
+        pin: 52,
+        name: 'Samsung TV',
+        room: 'Salone',
+        microZone: 'cinema_tv',
+        category: 'tv',
+        vendor: 'Samsung Smart TV (SmartThings)',
+        smartthingsTvId: 'salone',
+        x: 50.4,
+        y: 69.0,
+        nearbyPins: [22, 23, 24, 25, 49, 50]
       }
     ];
 
@@ -730,7 +761,7 @@ class SpatialEngine {
         id: 'cinema_tv',
         name: '🎬 Cinema & Ambilight TV',
         room: 'Salone',
-        pins: [22, 23, 24, 25, 20, 26, 21, 49, 50],
+        pins: [22, 23, 24, 25, 20, 26, 21, 49, 50, 52],
         description: 'Accende TV 1 (#23) e TV 2 (#25) al 35%, spegne i riflessi del Lampadario Giunone (#21) e imposta Divano (#20) e Tiffany (#26) al 20%.'
       },
       {
@@ -1134,27 +1165,57 @@ class SpatialEngine {
    */
   async checkProximityReflexTick() {
     try {
+      const cinemaModOn = moduleRegistry.isEnabled('cinema_media');
+      const twinklyModOn = moduleRegistry.isEnabled('twinkly');
+      if (!cinemaModOn) return;
+
       const status = merossEnergy.getStatus();
       const tvPlug = (status.plugs || []).find(p => p.name.toLowerCase().includes('televisione'));
-      if (!tvPlug) return;
+      const localTv = typeof samsungTvLocal?.getState === 'function' ? samsungTvLocal.getState() : null;
+      const hasLocalTvOnline = Boolean(localTv && localTv.configured && localTv.online);
+      const stTv = typeof smartthings?.getTvState === 'function' ? smartthings.getTvState() : null;
+      const hasDeterministicTv = Boolean(stTv && stTv.configured && stTv.online);
 
-      const isTvDrawingPower = Boolean(tvPlug.isOn) && Number(tvPlug.powerW) >= 50;
-      if (isTvDrawingPower && !this.lastTvState) {
+      if (!tvPlug && !hasLocalTvOnline && !hasDeterministicTv) return;
+
+      const isPlugOff = Boolean(tvPlug && tvPlug.isOn === false);
+      const isTvActive = isPlugOff
+        ? false
+        : (hasLocalTvOnline
+          ? Boolean(localTv.isOn)
+          : (hasDeterministicTv ? Boolean(stTv.isOn) : (Boolean(tvPlug?.isOn) && Number(tvPlug.powerW) >= 50)));
+      const isTvInactive = isPlugOff
+        ? true
+        : (hasLocalTvOnline
+          ? !localTv.isOn
+          : (hasDeterministicTv ? !stTv.isOn : (!tvPlug?.isOn || Number(tvPlug.powerW) < 28)));
+      const powerLabel = hasLocalTvOnline
+        ? `Tizen LAN ${localTv.isOn ? 'ON' : 'Standby'}`
+        : (hasDeterministicTv
+          ? `SmartThings ${stTv.isOn ? 'ON' : 'OFF'}${stTv.inputSource ? ` · ${stTv.inputSource}` : ''}`
+          : `${tvPlug?.powerW ?? 0}W`);
+
+      if (isTvActive && !this.lastTvState) {
         this.lastTvState = true;
         if (this.autoCinemaEnabled === true) {
-          eventLogger.log('proximity_reflex', `🎬 [Prossimità #22→#23/#25] Rilevata accensione TV (${tvPlug.powerW}W): attivazione automatica Bias Lighting TV 1 & TV 2 e anti-riflesso Giunone!`);
+          eventLogger.log('proximity_reflex', `🎬 [Prossimità #22→#23/#25] Rilevata accensione TV (${powerLabel}): attivazione automatica Bias Lighting TV 1 & TV 2 e anti-riflesso Giunone!`);
           await this.activateMicroZone('cinema_tv');
         }
-      } else if (this.lastTvState && (!tvPlug.isOn || Number(tvPlug.powerW) < 28)) {
+      } else if (this.lastTvState && isTvInactive) {
         this.lastTvState = false;
-        if (hueSyncBox.getState()?.syncActive === true) {
+        const wasSyncActive = hueSyncBox.getState()?.syncActive === true;
+        if (wasSyncActive) {
           await hueSyncBox.stopSync().catch(() => {});
-          eventLogger.log('proximity_reflex', `📺 [Prossimità #22] TV spenta (${tvPlug.powerW}W): arresto automatico sincronizzazione Hue Sync Box.`);
+          eventLogger.log('proximity_reflex', `📺 [Prossimità #22] TV spenta (${powerLabel}): arresto automatico sincronizzazione Hue Sync Box.`);
         }
-        if (this.autoCinemaEnabled === true) {
-          eventLogger.log('proximity_reflex', `📺 [Prossimità #22→#23/#25] TV spenta (${tvPlug.powerW}W): spegnimento automatico retroilluminazione TV 1 (#23) e TV 2 (#25).`);
+        if (this.autoCinemaEnabled === true && moduleRegistry.isEnabled('hue_lights')) {
+          eventLogger.log('proximity_reflex', `📺 [Prossimità #22→#23/#25] TV spenta (${powerLabel}): spegnimento automatico retroilluminazione TV 1 (#23) e TV 2 (#25).`);
           await hueLocal.toggleLightByName('TV 1', false);
           await hueLocal.toggleLightByName('TV 2', false);
+        }
+        if (wasSyncActive || this.autoCinemaEnabled === true) {
+          if (twinklyModOn) await twinklyLocal.onCinemaExit().catch(() => {});
+          await smartthings.onCinemaExit().catch(() => {});
         }
       }
     } catch (_) {}
@@ -1179,11 +1240,24 @@ class SpatialEngine {
     const isTvPlugOff = Boolean(tvPlug && tvPlug.isOn === false);
 
     const enrichedPins = this.pins
-      .filter(p => !this.isRedundantOrOutsidePin(p))
+      .filter(p => moduleRegistry.isPinEnabled(p.pin) && !this.isRedundantOrOutsidePin(p) && (!p.twinklyId || twinklyLocal.isVisible()))
       .map(p => {
       const clone = { ...p };
+      if (Array.isArray(clone.nearbyPins)) {
+        clone.nearbyPins = clone.nearbyPins.filter(np => moduleRegistry.isPinEnabled(np));
+      }
 
-      if (p.category === 'light') {
+      if (p.twinklyId) {
+        const tw = twinklyLocal.getState();
+        clone.twinkly = tw;
+        clone.online = Boolean(tw.online);
+        clone.isOn = Boolean(tw.online && tw.isOn);
+        clone.brightness = tw.brightness ?? 0;
+        clone.colorHex = tw.colorHex || '#10b981';
+        clone.supportsColor = true;
+        clone.capabilities = { color: true, colorTemp: false, whiteChannel: true };
+        clone.deviceId = 'twinkly-christmas-tree';
+      } else if (p.category === 'light') {
         const hueSt = hueLocal.getLightStateByName(p.hueNames[0]);
         const devMatch = devices.find(d => p.hueNames.some(hn => d.name.toLowerCase() === hn.toLowerCase()));
         clone.isOn = hueSt ? hueSt.isOn : Boolean(devMatch?.isOn);
@@ -1270,6 +1344,31 @@ class SpatialEngine {
         clone.online = Boolean(sbState?.online);
         clone.volumePct = sbState?.volumePct ?? null;
         clone.muted = Boolean(sbState?.muted);
+      } else if (p.smartthingsTvId) {
+        const localTv = typeof samsungTvLocal?.getState === 'function' ? samsungTvLocal.getState() : {};
+        const stTv = typeof smartthings?.getTvState === 'function' ? smartthings.getTvState() : null;
+        const stPub = typeof smartthings?.getPublicStatus === 'function' ? smartthings.getPublicStatus() : null;
+        const stConfigured = Boolean(stTv?.configured && stPub?.authMode && stPub.authMode !== 'none');
+        const stConnected = Boolean(stTv?.online);
+        clone.localTvConfigured = Boolean(localTv.configured);
+        clone.localTvPaired = Boolean(localTv.paired);
+        clone.hasMac = Boolean(localTv.hasMac);
+        clone.smartthingsConfigured = stConfigured;
+        clone.smartthingsConnected = stConnected;
+        clone.isOn = Boolean(localTv.isOn || (stConnected && stTv?.isOn));
+        clone.online = Boolean(localTv.configured ? (localTv.online || localTv.standbyMode) : stTv?.online);
+        clone.pictureMode = stTv?.pictureMode || null;
+        clone.inputSource = stTv?.inputSource || (localTv.configured ? 'HDMI1' : null);
+        clone.tv = {
+          ...(stTv || {}),
+          ...localTv,
+          isOn: clone.isOn,
+          online: clone.online,
+          localConfigured: Boolean(localTv.configured),
+          smartthingsConnected: stConnected,
+          pictureMode: clone.pictureMode,
+          inputSource: clone.inputSource
+        };
       } else if (p.category === 'valve') {
         const bosch = homeSnapshot.evClimate?.bosch || {};
         const rawZones = bosch.zones;
@@ -1354,6 +1453,8 @@ class SpatialEngine {
         clone.mode = unit?.mode || 'cool';
         clone.fanSpeed = unit?.fanSpeed || 'auto';
         clone.swing = unit?.swing || 'off';
+        clone.quiet = Boolean(unit?.quiet);
+        clone.eco = Boolean(unit?.eco);
         clone.health = Boolean(unit?.health);
         clone.ip = unit?.ip || null;
         clone.lastSeen = unit?.lastSeen || null;
@@ -1417,6 +1518,7 @@ class SpatialEngine {
           if (clone.category === 'light') clone.brightness = 0;
           if (clone.syncBoxId) clone.syncBox = { ...(clone.syncBox || {}), online: false, syncActive: false };
           if (clone.soundbarId) clone.soundbar = { ...(clone.soundbar || {}), online: false, isOn: false, powerState: 'off' };
+          if (clone.smartthingsTvId) clone.tv = { ...(clone.tv || {}), online: false, isOn: false };
         }
         if (AREA_CINEMA_PINS.has(clone.pin)) {
           clone.syncTvActive = false;
@@ -1426,9 +1528,18 @@ class SpatialEngine {
       return clone;
     });
 
+    const filteredMicroZones = (this.microZones || [])
+      .map(z => {
+        const activeZonePins = Array.isArray(z.pins)
+          ? z.pins.filter(pinNum => moduleRegistry.isPinEnabled(pinNum))
+          : [];
+        return { ...z, pins: activeZonePins };
+      })
+      .filter(z => z.pins.length > 0);
+
     return {
       pins: enrichedPins,
-      microZones: this.microZones,
+      microZones: filteredMicroZones,
       autoCinemaEnabled: this.autoCinemaEnabled
     };
   }
@@ -1478,17 +1589,112 @@ class SpatialEngine {
     };
   }
 
-  async deactivateCinemaMode() {
-    let stopped = false;
-    if (hueSyncBox.getState()?.configured) {
-      try {
-        await hueSyncBox.stopSync();
-        stopped = true;
-      } catch (_) {
-        stopped = false;
+  /**
+   * Accende o spegne una singola lampadina di un lampadario multi-bulbo
+   */
+  async toggleChandelierBulb(chandelierId, bulbName, targetState, deps = {}) {
+    const chPin = this.pins.find(p => p.category === 'chandelier' && p.chandelierId === chandelierId);
+    if (!chPin) throw new Error(`Lampadario "${chandelierId}" non trovato.`);
+
+    const needle = String(bulbName || '').trim().toLowerCase();
+    const canonicalName = (chPin.hueNames || []).find(n => n.toLowerCase() === needle);
+    if (!canonicalName) {
+      throw new Error(`Lampadina "${bulbName}" non appartiene al lampadario "${chandelierId}".`);
+    }
+
+    const currentOn = Boolean(hueLocal.getLightStateByName(canonicalName)?.isOn);
+    const nextOn = typeof targetState === 'boolean' ? targetState : !currentOn;
+
+    const hRes = await hueLocal.toggleLightByName(canonicalName, nextOn);
+    let handled = Boolean(hRes?.handled);
+    if (!handled && deps.mcp && typeof deps.mcp.toggleDevice === 'function') {
+      const mcpRes = await deps.mcp.toggleDevice(canonicalName, nextOn);
+      if (mcpRes && mcpRes.success !== false) {
+        handled = true;
       }
     }
+    if (!handled) {
+      throw new Error(`Impossibile controllare la lampadina "${canonicalName}" (${hRes?.reason || 'dispositivo non disponibile'}).`);
+    }
+
+    const bulbs = (chPin.hueNames || []).map((name) => {
+      const hSt = hueLocal.getLightStateByName(name);
+      const isTarget = name === canonicalName;
+      const isOn = isTarget ? nextOn : Boolean(hSt?.isOn);
+      const rawBri = Number(hSt?.brightness ?? (isTarget ? hRes?.brightness : 0) ?? 0);
+      const brightness = isOn ? (rawBri > 0 ? rawBri : 100) : 0;
+      return {
+        name,
+        id: name,
+        isOn,
+        brightness,
+        supportsColor: Boolean(hSt?.supportsColor ?? hSt?.capabilities?.color),
+        colorHex: hSt?.colorHex || null
+      };
+    });
+
+    const onBulbs = bulbs.filter(b => b.isOn);
+    const activeBulbs = onBulbs.length;
+    const totalBulbs = bulbs.length;
+    const chandelierOn = activeBulbs > 0;
+    const brightness = activeBulbs > 0
+      ? Math.round(onBulbs.reduce((s, b) => s + b.brightness, 0) / activeBulbs)
+      : 0;
+
+    eventLogger.log('chandelier', `💡 ${chPin.name} · ${canonicalName}: ${nextOn ? 'ACCESA' : 'SPENTA'} (${activeBulbs}/${totalBulbs} accese)`);
+    return {
+      success: true,
+      chandelierId,
+      bulbName: canonicalName,
+      isOn: nextOn,
+      activeBulbs,
+      totalBulbs,
+      chandelierOn,
+      brightness,
+      bulbs
+    };
+  }
+
+  async deactivateCinemaMode() {
+    let stopped = false;
+    if (moduleRegistry.isEnabled('cinema_media')) {
+      if (hueSyncBox.getState()?.configured) {
+        try {
+          await hueSyncBox.stopSync();
+          stopped = true;
+        } catch (_) {
+          stopped = false;
+        }
+      }
+      await smartthings.onCinemaExit().catch(() => {});
+    }
+    if (moduleRegistry.isEnabled('twinkly')) {
+      await twinklyLocal.onCinemaExit().catch(() => {});
+    }
     return { success: true, stopped };
+  }
+
+  async shutdownEntertainmentArea(reason = 'manual') {
+    if (!moduleRegistry.isEnabled('cinema_media')) {
+      return { success: false, skipped: true, reason: 'module_disabled', actions: [] };
+    }
+    const localActions = [];
+    const localTv = typeof samsungTvLocal?.getState === 'function' ? samsungTvLocal.getState() : null;
+    if (localTv && localTv.configured && localTv.isOn) {
+      const offRes = await samsungTvLocal.setPower(false).catch(() => null);
+      if (offRes?.powerOffSent) localActions.push('tv_local_off');
+    }
+    const res = await smartthings.coordinatedEntertainmentShutdown({
+      reason,
+      hueSyncBox,
+      samsungSoundbar
+    });
+    const actions = Array.from(new Set([...(res?.actions || []), ...localActions]));
+    if (moduleRegistry.isEnabled('twinkly')) {
+      await twinklyLocal.onCinemaExit().catch(() => {});
+    }
+    eventLogger.log('cinema_tv', `🌙 Spegnimento coordinato Area Cinema (${reason}): ${actions.join(', ') || 'nessuna azione necessaria'}`);
+    return { ...res, actions };
   }
 
   /**
@@ -1505,19 +1711,30 @@ class SpatialEngine {
         }
 
         // Spegne sempre il lampadario centrale #21 Giunone
-        await this.setChandelierMode('giunone', 'off');
+        if (moduleRegistry.isEnabled('hue_lights')) {
+          await this.setChandelierMode('giunone', 'off');
+        }
+        if (moduleRegistry.isEnabled('twinkly')) {
+          await twinklyLocal.onCinemaEnter().catch(() => {});
+        }
+        const cinemaModOn = moduleRegistry.isEnabled('cinema_media');
+        const smartthingsCinema = cinemaModOn
+          ? await smartthings.onCinemaEnter().catch(() => ({ applied: false }))
+          : { applied: false, skipped: true };
 
         let syncStarted = false;
-        const curSyncState = hueSyncBox.getState();
-        if (curSyncState?.configured === true) {
-          try {
-            const syncRes = await hueSyncBox.startSync({ mode: 'video' });
-            syncStarted = syncRes?.state ? Boolean(syncRes.state.syncActive) : true;
-          } catch (_) {
-            syncStarted = false;
+        if (cinemaModOn) {
+          const curSyncState = hueSyncBox.getState();
+          if (curSyncState?.configured === true) {
+            try {
+              const syncRes = await hueSyncBox.startSync({ mode: 'video' });
+              syncStarted = syncRes?.state ? Boolean(syncRes.state.syncActive) : true;
+            } catch (_) {
+              syncStarted = false;
+            }
           }
         }
-        if (!syncStarted) {
+        if (!syncStarted && moduleRegistry.isEnabled('hue_lights')) {
           await hueLocal.setBrightnessByName('TV 1', 35);
           await hueLocal.setBrightnessByName('TV 2', 35);
           await hueLocal.setBrightnessByName('Piantana divano', 20);
@@ -1529,7 +1746,8 @@ class SpatialEngine {
           zoneId: 'cinema_tv',
           syncStarted,
           fallbackUsed: !syncStarted,
-          syncState: hueSyncBox.getState()
+          smartthingsCinema,
+          syncState: cinemaModOn ? hueSyncBox.getState() : null
         };
       }
 
@@ -1686,6 +1904,7 @@ class SpatialEngine {
    * Scia Luminosa Notturna "Antiriflesso" (5-10% ambra 2000K) attivata da SSE Hue Motion.
    */
   async handleNightCorridorMotion(evt = {}) {
+    if (!moduleRegistry.isEnabled('hue_lights')) return { triggered: false, reason: 'module_disabled' };
     if (!this.nightTrailEnabled) return { triggered: false, reason: 'disabled' };
 
     const corridorLights = ['Corridoio letto', 'Corridoio studio', 'Corridoio salone'];

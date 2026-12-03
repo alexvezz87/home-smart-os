@@ -157,6 +157,16 @@ class WallboxSync {
     }
   }
 
+  stop() {
+    if (this._scheduler) clearInterval(this._scheduler);
+    this._scheduler = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stop();
+  }
+
   isConfigured() {
     return Boolean(
       this.config.folderId &&

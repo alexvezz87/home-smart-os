@@ -2542,14 +2542,17 @@ test('AdminManager Modular Frontend Split & VM Prototype Verification (#101)', (
     'public/js/admin/admin-system-backbone.js'
   ];
   const indexHtml = fs.readFileSync(path.join(rootDir, 'public', 'index.html'), 'utf8');
-  const mainIdx = indexHtml.indexOf('<script src="/js/admin.js"></script>');
+  const mainMatch = indexHtml.match(/<script src="\/js\/admin\.js(?:\?v=[^"]+)?"><\/script>/);
+  const mainIdx = mainMatch ? mainMatch.index : -1;
   assert.ok(mainIdx !== -1, 'index.html deve includere /js/admin.js');
 
   for (const rel of moduleFiles) {
     const abs = path.join(rootDir, rel);
     assert.ok(fs.existsSync(abs), `${rel} deve esistere`);
     const webPath = '/' + rel.replace(/^public\//, '');
-    const modIdx = indexHtml.indexOf(`<script src="${webPath}"></script>`);
+    const escaped = webPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const modMatch = indexHtml.match(new RegExp(`<script src="${escaped}(?:\\?v=[^"]+)?"><\\/script>`));
+    const modIdx = modMatch ? modMatch.index : -1;
     assert.ok(modIdx > mainIdx, `index.html deve includere ${webPath} dopo /js/admin.js`);
   }
 
@@ -2998,7 +3001,7 @@ test('Google Calendar (Alex): scope differenziato, promemoria, 1-tap da Gmail e 
   const urlAlex = await gmail.getAuthUrl('alex');
   const urlCinzia = await gmail.getAuthUrl('cinzia');
   assert.ok(decodeURIComponent(urlAlex).includes('calendar.events'), 'Alex deve includere scope calendar.events');
-  assert.ok(decodeURIComponent(urlCinzia).includes('gmail.readonly'), 'Cinzia deve includere gmail.readonly');
+  assert.ok(decodeURIComponent(urlCinzia).includes('gmail.modify'), 'Cinzia deve includere gmail.modify');
   assert.ok(!decodeURIComponent(urlCinzia).includes('calendar.events'), 'Cinzia NON deve includere calendar.events');
 
   // 2. CalendarHub.checkUpcomingReminders(nowMs): evento +20m inviato una sola volta, evento +90m ignorato
@@ -4685,7 +4688,7 @@ test('MerossEnergy (#153): togglePlugByName risolve alias Angolo Lettura -> Ango
   merossEnergy.metricsByName.set('angolo bar', { name: 'Angolo bar', uuid: 'uuid-angolo-bar', powerW: 0, isOn: false });
 
   const res = await merossEnergy.togglePlugByName('Angolo Lettura', true);
-  assert.deepEqual(res, { success: true, name: 'Angolo bar', state: true });
+  assert.deepEqual(res, { success: true, uuid: 'uuid-angolo-bar', name: 'Angolo bar', state: true });
   assert.deepEqual(toggledState, { ch: 0, state: true });
   assert.equal(merossEnergy.relayStateByName.get('angolo bar'), true);
   assert.equal(merossEnergy.metricsByName.get('angolo bar').isOn, true);
@@ -4705,7 +4708,7 @@ test('MerossEnergy (#153): togglePlugByName risolve alias Angolo Lettura -> Ango
     }
   });
   const resRenamed = await merossEnergy.togglePlugByName('Angolo Lettura', false);
-  assert.deepEqual(resRenamed, { success: true, name: 'Angolo lettura', state: false });
+  assert.deepEqual(resRenamed, { success: true, uuid: 'uuid-angolo-lettura', name: 'Angolo lettura', state: false });
   assert.deepEqual(toggledRenamed, { ch: 0, state: false });
   assert.equal(merossEnergy.relayStateByName.get('angolo lettura'), false);
 });
@@ -5157,8 +5160,10 @@ test('TEST 65: Comfort Freddo/Caldo parametrico 4 stanze, Interruttori Google Ho
         return {
           success: true,
           action: 'comfort_boost_multi',
-          temperature: 21.5,
-          reply: 'Ho regolato i termosifoni di Salone e Cucina a 21,5 gradi per 60 minuti.'
+          temperature: payload?.intent === 'hot' ? 19.0 : 21.5,
+          reply: payload?.intent === 'hot'
+            ? 'Ho abbassato i termosifoni di Salone e Cucina a 19 gradi per 60 minuti.'
+            : 'Ho regolato i termosifoni di Salone e Cucina a 21,5 gradi per 60 minuti.'
         };
       }
     },
@@ -5224,7 +5229,7 @@ test('TEST 65: Comfort Freddo/Caldo parametrico 4 stanze, Interruttori Google Ho
   });
   assert.equal(speakCalls.length, 1);
 
-  // EXECUTE OnOff con fascia silenziosa notturna -> NON parla
+  // EXECUTE OnOff con fascia silenziosa benvenuto (dopo le 20:00) -> comando vocale diretto DEVE parlare comunque (#262)
   optCfg.comfortVoiceAnnounce = true;
   withinActiveHours = false;
   await mgr.handleFulfillment({
@@ -5239,7 +5244,7 @@ test('TEST 65: Comfort Freddo/Caldo parametrico 4 stanze, Interruttori Google Ho
       }
     }]
   });
-  assert.equal(speakCalls.length, 1);
+  assert.equal(speakCalls.length, 2, 'Comando vocale diretto comfort deve rispondere su Nest anche dopo le 20:00 (#262)');
 });
 
 
@@ -6477,7 +6482,7 @@ test('Realtime SSE & App (#183): haier:state_changed su SSE, refresh drawer aper
   assert.ok(routesSrc.includes("'haier:state_changed'"), 'admin-system.routes.js deve inoltrare haier:state_changed su SSE');
   assert.ok(floorplanSrc.includes("addEventListener('haier:state_changed'"), 'floorplan.js deve ascoltare haier:state_changed');
   assert.ok(appSrc.includes('window.deviceSheet?.currentPin') && appSrc.includes('window.deviceSheet.open(freshPin)'), 'loadDashboard deve aggiornare il drawer aperto');
-  assert.ok(htmlSrc.includes('/js/device-sheet.js?v=183') && htmlSrc.includes('/js/floorplan.js?v=183'), 'index.html deve includere cache-busting ?v=183');
+  assert.ok(/\/js\/device-sheet\.js\?v=\d+/.test(htmlSrc) && /\/js\/floorplan\.js\?v=\d+/.test(htmlSrc), 'index.html deve includere cache-busting ?v=<ver>');
 });
 
 
@@ -7921,4 +7926,2624 @@ test('TEST 85: Header logo e scritta Casetta cliccabili verso Home (planimetria 
   assert.ok(btnMatch[0].includes('logo-icon.png'), '#btn-header-home deve racchiudere il logo');
   assert.ok(btnMatch[0].includes('id="home-name">Casetta<'), '#btn-header-home deve racchiudere la scritta Casetta');
   assert.ok(btnMatch[0].includes("switchArea('home')"), '#btn-header-home deve navigare alla macro-area home');
+});
+
+test('TEST 86: Smart Home Bot 2.0 con Gemini Live Context, Controllo Totale Casa & GitHub Issues (#213)', async () => {
+  const { GitHubAssistant, sanitizePublicGitHubText } = require('../src/github-assistant');
+  const aiOrchestratorSingleton = require('../src/ai-orchestrator');
+  const { AIOrchestrator } = aiOrchestratorSingleton.constructor ? { AIOrchestrator: aiOrchestratorSingleton.constructor } : require('../src/ai-orchestrator');
+  const aiGateway = require('../src/ai-gateway');
+  const { processAssistantCommand } = require('../src/assistant');
+
+  // 1. sanitizePublicGitHubText redige IP privati, MAC, token, email, POD/VIN
+  const dirty = 'Host 192.168.1.55, gw 10.0.0.1, mac AA:BB:CC:DD:EE:FF, tok github_pat_1234567890abc, ghp_secretToken99, mail alex@example.com, pod IT001E12345678';
+  const clean = sanitizePublicGitHubText(dirty);
+  assert.ok(!clean.includes('192.168.1.55') && clean.includes('[LAN_IP]'));
+  assert.ok(!clean.includes('10.0.0.1'));
+  assert.ok(!clean.includes('AA:BB:CC:DD:EE:FF') && clean.includes('[MAC]'));
+  assert.ok(!clean.includes('github_pat_') && !clean.includes('ghp_secretToken99') && clean.includes('[REDACTED_TOKEN]'));
+  assert.ok(!clean.includes('alex@example.com') && clean.includes('[EMAIL]'));
+  assert.ok(!clean.includes('IT001E12345678') && clean.includes('[REDACTED_ID]'));
+
+  // 2. GitHubAssistant: createIssue (sanitizzazione, label type: idea, fallback 403 senza label), listOpenIssues, commentOnIssue
+  const reqLog = [];
+  let failLabels = true;
+  const gh = new GitHubAssistant({
+    token: 'ghp_test_mock_token',
+    repo: 'alexvezz87/home-smart-os',
+    requestFn: async ({ method, endpoint, body }) => {
+      reqLog.push({ method, endpoint, body });
+      if (method === 'POST' && endpoint.endsWith('/issues')) {
+        if (failLabels && Array.isArray(body?.labels)) {
+          failLabels = false;
+          return { status: 403, ok: false, data: { message: 'Resource not accessible' } };
+        }
+        return {
+          status: 201,
+          ok: true,
+          data: { number: 999, title: body.title, html_url: 'https://github.com/alexvezz87/home-smart-os/issues/999' }
+        };
+      }
+      if (method === 'GET' && endpoint.includes('/issues?')) {
+        return {
+          status: 200,
+          ok: true,
+          data: [
+            { number: 10, title: 'Issue aperta', labels: [{ name: 'type: feature' }], html_url: 'https://github.com/alexvezz87/home-smart-os/issues/10', created_at: '2026-11-28T00:00:00Z' },
+            { number: 11, title: 'PR da filtrare', pull_request: {}, labels: [], html_url: 'https://github.com/alexvezz87/home-smart-os/pull/11' }
+          ]
+        };
+      }
+      if (method === 'POST' && endpoint.endsWith('/comments')) {
+        return { status: 201, ok: true, data: { html_url: 'https://github.com/alexvezz87/home-smart-os/issues/999#issuecomment-1' } };
+      }
+      return { status: 404, ok: false, data: {} };
+    }
+  });
+
+  const created = await gh.createIssue({
+    title: 'Idea su 192.168.1.99',
+    body: 'Contattare test@example.com con token ghp_abc123',
+    category: 'idea'
+  });
+  assert.equal(created.number, 999);
+  assert.equal(created.label, 'type: idea');
+  assert.equal(reqLog[0].body.labels[0], 'type: idea');
+  assert.ok(!reqLog[1].body.title.includes('192.168.1.99'));
+  assert.ok(!reqLog[1].body.body.includes('test@example.com'));
+  assert.ok(!reqLog[1].body.body.includes('ghp_abc123'));
+
+  const listed = await gh.listOpenIssues({ limit: 5 });
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].number, 10);
+
+  const commented = await gh.commentOnIssue({ issueNumber: 999, comment: 'Nota con IP 10.0.0.5' });
+  assert.equal(commented.success, true);
+  assert.ok(reqLog[3].body.body.includes('[LAN_IP]'));
+
+  // 3. AIOrchestrator._buildLiveHomeContext() non crasha e non espone IP/MAC/token
+  const haierCalls = [];
+  const sbCalls = [];
+  const plugCalls = [];
+  let capturedParts = null;
+  const orch = new AIOrchestrator({
+    aiGateway: {
+      getApiKey: () => 'AIza_mock_key',
+      validateHardwareAction: () => ({ allowed: true }),
+      generateJSON: async ({ parts }) => {
+        capturedParts = parts;
+        return {
+          data: {
+            transcript: 'Apri una idea',
+            reply: 'Ho aperto la issue richiesta.',
+            actions: [
+              { tool: 'controlHaierAc', args: { unit: 'salone', power: true, mode: 'heat', targetTemperature: 22 } },
+              { tool: 'controlSoundbar', args: { volumePct: 25, muted: false } },
+              { tool: 'controlMerossPlug', args: { name: 'Presa cucina', on: true } },
+              { tool: 'githubIssues', args: { action: 'create', title: 'Nuova idea domotica', body: 'Dettagli', category: 'idea' } }
+            ]
+          }
+        };
+      }
+    },
+    evClimateHub: { getUnifiedStatus: () => ({ bosch: { outdoorTemp: 8, zones: [{ id: 'zn10', name: 'Salone', tempActual: 20.2, tempSetpoint: 20.5 }] }, volvo: { batteryPercent: 80, rangeKm: 320 }, wallbox: { status: 'idle', powerKw: 0 } }) },
+    haierAc: {
+      getStatus: () => ({ units: [{ id: 'salone', isOn: false, mode: 'heat', targetTemperature: 22 }] }),
+      controlUnit: async (u, p) => { haierCalls.push({ u, p }); return { success: true }; }
+    },
+    samsungSoundbar: {
+      getState: () => ({ isOn: true, volumePct: 18, muted: false }),
+      control: async (p) => { sbCalls.push(p); return { success: true }; }
+    },
+    merossEnergy: {
+      getStatus: () => ({ totalPowerW: 420, plugs: [{ name: 'Presa cucina', isOn: true, powerW: 120 }] }),
+      togglePlugByName: async (n, on) => { plugCalls.push({ n, on }); return { success: true }; }
+    },
+    githubAssistant: gh
+  });
+
+  const liveCtx = orch._buildLiveHomeContext();
+  assert.ok(liveCtx.includes('Salone:20.2'));
+  assert.ok(!/\b192\.168\.\d+\.\d+\b/.test(liveCtx), 'Live context non deve mai contenere IP privati');
+  assert.ok(!/ghp_|github_pat_|AIza/.test(liveCtx), 'Live context non deve mai contenere token');
+
+  // 4. Nuovi tool + supporto history
+  const cmdRes = await orch.processCommand('Apri idea domotica', {
+    history: [{ role: 'user', text: 'Ciao bot' }, { role: 'assistant', text: 'Dimmi tutto' }]
+  });
+  assert.equal(cmdRes.success, true);
+  assert.equal(haierCalls.length, 1);
+  assert.equal(sbCalls.length, 1);
+  assert.equal(plugCalls.length, 1);
+  assert.ok(cmdRes.githubResult?.url.includes('/issues/999'));
+  assert.ok(cmdRes.reply.includes('https://github.com/alexvezz87/home-smart-os/issues/999'));
+  assert.ok(capturedParts[0].text.includes('Ciao bot'), 'Prompt deve includere la history');
+
+  // 5. Routing processAssistantCommand con e senza API key
+  const origGetKey = aiGateway.getApiKey;
+  const origOrchProcess = aiOrchestratorSingleton.processCommand;
+  try {
+    let delegated = 0;
+    aiGateway.getApiKey = () => 'AIza_test_key';
+    aiOrchestratorSingleton.processCommand = async () => {
+      delegated += 1;
+      return { success: true, reply: 'Risposta live Gemini' };
+    };
+    const rGh = await processAssistantCommand('Segna una nuova idea su GitHub per il giardino', {});
+    assert.equal(delegated, 1);
+    assert.equal(rGh.reply, 'Risposta live Gemini');
+
+    const rInfo = await processAssistantCommand('Quanti watt consuma la casa ora?', {});
+    assert.equal(delegated, 2);
+    assert.equal(rInfo.reply, 'Risposta live Gemini');
+
+    // Senza API key -> fallback deterministico (0 chiamate orchestrator)
+    aiGateway.getApiKey = () => '';
+    const rFallback = await processAssistantCommand('Stato casa', {});
+    assert.equal(delegated, 2);
+    assert.ok(rFallback.reply);
+  } finally {
+    aiGateway.getApiKey = origGetKey;
+    aiOrchestratorSingleton.processCommand = origOrchProcess;
+  }
+});
+
+test('TEST 87: Fix velocità ventola Haier SmartAir2: sblocco Quiet, coda TCP e UI Silenzioso (#215)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const { HaierAcManager } = require('../src/haier-ac');
+  const spatialEngine = require('../src/spatial-engine');
+  const aiOrchestratorSingleton = require('../src/ai-orchestrator');
+  const { AIOrchestrator } = aiOrchestratorSingleton.constructor ? { AIOrchestrator: aiOrchestratorSingleton.constructor } : require('../src/ai-orchestrator');
+
+  const sentFrames = [];
+  const mgr = new HaierAcManager({ commandGapMs: 0 });
+  mgr.units.clear();
+  const rec = mgr._registerUnitMemory({
+    id: 'salone',
+    name: 'Condizionatore Salone',
+    room: 'Salone',
+    ip: '192.0.2.21',
+    mac: '00:07:A8:11:22:33',
+    port: 56800,
+    enabled: true
+  });
+
+  const mockSock = new EventEmitter();
+  mockSock.destroyed = false;
+  mockSock.write = (buf) => {
+    sentFrames.push(Buffer.from(buf));
+    return true;
+  };
+  rec.socket = mockSock;
+  rec.connected = true;
+
+  // 1. Stato iniziale quiet=true, fanSpeed='min', power=true -> controlUnit('salone', { fanSpeed: 'max' }) sblocca quiet
+  rec.state = {
+    ...rec.state,
+    power: true,
+    mode: 'heat',
+    targetTemperature: 24,
+    fanSpeed: 'min',
+    quiet: true
+  };
+  const resMax = await mgr.controlUnit('salone', { fanSpeed: 'max' });
+  assert.equal(resMax.unit.quiet, false, 'Impostando fanSpeed esplicito senza quiet, quiet deve tornare false');
+  assert.equal(resMax.unit.fanSpeed, 'max');
+  assert.equal(sentFrames.length, 1);
+  const f1 = sentFrames[0];
+  assert.equal(f1.readUInt16BE(90), 0x4d5f, 'Frame deve essere setState 0x4d5f');
+  assert.equal(f1[80 + 25], 0, 'fanNum deve essere 0 (max) all offset 80+25');
+  assert.equal(f1[80 + 31], 0x00, 'quietByte deve essere 0x00 all offset 80+31');
+
+  // 2. controlUnit('salone', { quiet: true }) imposta quiet=true, fanSpeed='min' e quietByte=0x04
+  sentFrames.length = 0;
+  const resQuiet = await mgr.controlUnit('salone', { quiet: true });
+  assert.equal(resQuiet.unit.quiet, true);
+  assert.equal(resQuiet.unit.fanSpeed, 'min');
+  assert.ok(resQuiet.unit.statusLabel.includes('Silenzioso'));
+  assert.equal(sentFrames[0][80 + 31], 0x04, 'quietByte deve essere 0x04');
+
+  // 3. Da unità spenta (power=false): invia prima 0x4d02 (ON) poi 0x4d5f (setState), e 2 chiamate concorrenti non si sovrascrivono
+  sentFrames.length = 0;
+  rec.state.power = false;
+  const resFromOff = await mgr.controlUnit('salone', { mode: 'heat', targetTemperature: 24, fanSpeed: 'mid' });
+  assert.equal(resFromOff.unit.isOn, true);
+  assert.equal(sentFrames.length, 2, 'Da spenta deve inviare prima 0x4d02 e poi 0x4d5f');
+  assert.equal(sentFrames[0].readUInt16BE(90), 0x4d02);
+  assert.equal(sentFrames[1].readUInt16BE(90), 0x4d5f);
+
+  sentFrames.length = 0;
+  const [c1, c2] = await Promise.all([
+    mgr.controlUnit('salone', { mode: 'cool' }),
+    mgr.controlUnit('salone', { targetTemperature: 25 })
+  ]);
+  assert.equal(c1.success, true);
+  assert.equal(c2.success, true);
+  assert.equal(c2.unit.mode, 'cool', 'La seconda chiamata concorrente deve preservare mode della prima');
+  assert.equal(c2.unit.targetTemperature, 25);
+
+  // 4. SpatialEngine propaga quiet, device-sheet.js espone toggle quiet, AIOrchestrator inoltra fanSpeed & quiet
+  const snap = spatialEngine.getEnrichedMapState({
+    haierAc: {
+      units: [{ id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 24, fanSpeed: 'min', quiet: true, eco: false, swing: 'off' }]
+    }
+  });
+  const haierPin = snap.pins.find((p) => p.isHaierAc && p.haierUnitId === 'salone');
+  assert.ok(haierPin);
+  assert.equal(haierPin.quiet, true);
+
+  const deviceSheetJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+  assert.ok(deviceSheetJs.includes('{ quiet: ${!quietOn} }'), 'device-sheet.js deve esporre il toggle Silenzioso (quiet)');
+
+  const orchCalls = [];
+  const orch = new AIOrchestrator({
+    haierAc: {
+      getStatus: () => ({ units: [{ id: 'salone', isOn: true, mode: 'heat', targetTemperature: 24, fanSpeed: 'max', quiet: false }] }),
+      controlUnit: async (u, p) => { orchCalls.push({ u, p }); return { success: true }; }
+    }
+  });
+  await orch.executeAction({ tool: 'controlHaierAc', args: { unit: 'salone', fanSpeed: 'max', quiet: false, swing: true } });
+  assert.equal(orchCalls.length, 1);
+  assert.equal(orchCalls[0].p.fanSpeed, 'max');
+  assert.equal(orchCalls[0].p.quiet, false);
+  assert.equal(orchCalls[0].p.swing, true);
+});
+
+test('#217 Controllo individuale singoli bulbi nei lampadari multi-luce (Giunone, Cucina, Eglo)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const spatialEngine = require('../src/spatial-engine');
+  const hueLocal = require('../src/hue-local');
+
+  const origGetLightStateByName = hueLocal.getLightStateByName;
+  const origToggleLightByName = hueLocal.toggleLightByName;
+
+  const mockLights = {
+    'Giunone 1': { isOn: true, brightness: 80, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 2': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 3': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 4': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 5': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Giunone 6': { isOn: false, brightness: 0, supportsColor: true, colorHex: '#f59e0b' },
+    'Cucina 1': { isOn: true, brightness: 70, supportsColor: false },
+    'Cucina 2': { isOn: false, brightness: 0, supportsColor: false },
+    'Cucina 3': { isOn: true, brightness: 90, supportsColor: false },
+    'Eglo 1': { isOn: false, brightness: 0, supportsColor: false },
+    'Eglo 2': { isOn: true, brightness: 60, supportsColor: false },
+    'Eglo 3': { isOn: false, brightness: 0, supportsColor: false }
+  };
+
+  hueLocal.getLightStateByName = (name) => {
+    const key = Object.keys(mockLights).find((k) => k.toLowerCase() === String(name || '').trim().toLowerCase());
+    return key ? mockLights[key] : null;
+  };
+  hueLocal.toggleLightByName = async (name, targetState) => {
+    const key = Object.keys(mockLights).find((k) => k.toLowerCase() === String(name || '').trim().toLowerCase());
+    if (!key) return { handled: false, reason: 'LIGHT_NOT_FOUND_ON_HUE' };
+    const nextOn = typeof targetState === 'boolean' ? targetState : !mockLights[key].isOn;
+    mockLights[key].isOn = nextOn;
+    mockLights[key].brightness = nextOn ? (mockLights[key].brightness || 100) : 0;
+    return {
+      handled: true,
+      name: key,
+      isOn: nextOn,
+      brightness: mockLights[key].brightness
+    };
+  };
+
+  try {
+    // 1. Idratazione bulbs in getEnrichedMapState per giunone (6), cucina (3), eglo (3)
+    const snap = spatialEngine.getEnrichedMapState({ devices: [] });
+    const giunone = snap.pins.find((p) => p.category === 'chandelier' && p.chandelierId === 'giunone');
+    const cucina = snap.pins.find((p) => p.category === 'chandelier' && p.chandelierId === 'cucina');
+    const eglo = snap.pins.find((p) => p.category === 'chandelier' && p.chandelierId === 'eglo');
+
+    assert.ok(giunone && Array.isArray(giunone.bulbs) && giunone.bulbs.length === 6, 'Giunone deve avere 6 bulbi');
+    assert.ok(cucina && Array.isArray(cucina.bulbs) && cucina.bulbs.length === 3, 'Cucina deve avere 3 bulbi');
+    assert.ok(eglo && Array.isArray(eglo.bulbs) && eglo.bulbs.length === 3, 'Eglo deve avere 3 bulbi');
+    assert.equal(giunone.activeBulbs, 1);
+    assert.equal(cucina.activeBulbs, 2);
+    assert.equal(eglo.activeBulbs, 1);
+
+    // 2. toggleChandelierBulb ON e OFF + validazione errori
+    const onRes = await spatialEngine.toggleChandelierBulb('giunone', 'Giunone 2', true);
+    assert.equal(onRes.success, true);
+    assert.equal(onRes.chandelierId, 'giunone');
+    assert.equal(onRes.bulbName, 'Giunone 2');
+    assert.equal(onRes.isOn, true);
+    assert.equal(onRes.activeBulbs, 2);
+    assert.equal(onRes.totalBulbs, 6);
+    assert.equal(onRes.chandelierOn, true);
+    assert.equal(onRes.bulbs.find((b) => b.name === 'Giunone 2')?.isOn, true);
+
+    const offRes = await spatialEngine.toggleChandelierBulb('giunone', 'Giunone 2', false);
+    assert.equal(offRes.success, true);
+    assert.equal(offRes.isOn, false);
+    assert.equal(offRes.activeBulbs, 1);
+    assert.equal(offRes.chandelierOn, true);
+    assert.equal(offRes.bulbs.find((b) => b.name === 'Giunone 2')?.isOn, false);
+
+    await assert.rejects(
+      () => spatialEngine.toggleChandelierBulb('inesistente', 'Giunone 1', true),
+      /non trovato/
+    );
+    await assert.rejects(
+      () => spatialEngine.toggleChandelierBulb('giunone', 'Cucina 1', true),
+      /non appartiene/
+    );
+
+    // 3. Rotta POST /api/spatial/chandelier/bulb esposta
+    const routeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+    assert.ok(routeSrc.includes("app.post('/api/spatial/chandelier/bulb'"), 'Deve esporre POST /api/spatial/chandelier/bulb');
+
+    // 4. UI device-sheet.js: lista singoli bulbi, toggleChandelierBulbUi e preservazione controlli di gruppo
+    const sheetSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+    assert.ok(sheetSrc.includes('p.bulbs'), 'device-sheet.js deve renderizzare i singoli bulbi da p.bulbs');
+    assert.ok(sheetSrc.includes('toggleChandelierBulbUi'), 'device-sheet.js deve esporre toggleChandelierBulbUi');
+    assert.ok(sheetSrc.includes('window.toggleChandelierBulbUi = toggleChandelierBulbUi'), 'toggleChandelierBulbUi deve essere registrata su window');
+    assert.ok(sheetSrc.includes('setChandelierModeUi'), 'Controllo gruppo setChandelierModeUi deve restare intatto');
+    assert.ok(sheetSrc.includes('0 Bulbi') && sheetSrc.includes('Soft') && sheetSrc.includes('Eco') && sheetSrc.includes('Max'), 'Pulsanti modalità gruppo 0 Bulbi / Soft / Eco / Max devono restare intatti');
+  } finally {
+    hueLocal.getLightStateByName = origGetLightStateByName;
+    hueLocal.toggleLightByName = origToggleLightByName;
+  }
+});
+
+test('#231 Velocizzazione caricamento planimetria: /api/home leggero, defer, instant-hydrate, avvio parallelo & SW SWR', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const registerHueAppliancesSpatialRoutes = require('../src/routes/hue-appliances-spatial.routes');
+
+  // 1. GET /api/home di default NON include avatars; GET /api/home?includeAvatars=1 li include
+  const getHandlers = {};
+  const mockApp = {
+    get: (routePath, handler) => {
+      const paths = Array.isArray(routePath) ? routePath : [routePath];
+      for (const p of paths) getHandlers[p] = handler;
+    },
+    post: () => {},
+    put: () => {},
+    delete: () => {},
+    patch: () => {}
+  };
+  let avatarsCalled = 0;
+  const mockServices = {
+    mcp: { getHomeSnapshot: async () => ({ devices: [], stats: {} }) },
+    merossEnergy: { enrichDevices: (d) => ({ devices: d, energySummary: {} }) },
+    securitySystem: { getStatus: () => ({}) },
+    evClimateHub: { getUnifiedStatus: () => ({}) },
+    spatialEngine: { getEnrichedMapState: () => ({ pins: [], microZones: [] }) },
+    climateOptimizer: { metrics: { weatherSummary: { outdoorTemp: 12, weatherCode: 0, updatedAt: Date.now() } } },
+    getHomeAvatars: async () => {
+      avatarsCalled += 1;
+      return { alex: 'data:image/png;base64,ALEX', cinzia: 'data:image/png;base64,CINZIA' };
+    }
+  };
+  registerHueAppliancesSpatialRoutes(mockApp, mockServices);
+  const homeHandler = getHandlers['/api/home'];
+  assert.equal(typeof homeHandler, 'function');
+
+  const callHome = async (query = {}) => {
+    let payload = null;
+    const res = {
+      status: () => res,
+      json: (body) => { payload = body; return res; }
+    };
+    await homeHandler({ query }, res);
+    return payload;
+  };
+
+  const lightRes = await callHome({});
+  assert.equal(lightRes.success, true);
+  assert.equal('avatars' in lightRes.data, false, 'GET /api/home di default non deve includere avatars');
+  assert.equal(avatarsCalled, 0, 'getHomeAvatars non deve essere invocato senza includeAvatars');
+
+  const fullRes = await callHome({ includeAvatars: '1' });
+  assert.equal(fullRes.success, true);
+  assert.deepEqual(fullRes.data.avatars, { alex: 'data:image/png;base64,ALEX', cinzia: 'data:image/png;base64,CINZIA' });
+  assert.equal(avatarsCalled, 1);
+
+  // 2. public/index.html: defer su chart.js e /jsmpeg.min.js + ?v=<n> su script chiave
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>'));
+  assert.ok(indexHtml.includes('<script defer src="/jsmpeg.min.js"></script>'));
+  assert.ok(/\/js\/device-sheet\.js\?v=\d+/.test(indexHtml));
+  assert.ok(/\/js\/floorplan\.js\?v=\d+/.test(indexHtml));
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+/.test(indexHtml));
+  assert.ok(/\/js\/app\.js\?v=\d+/.test(indexHtml));
+
+  // 3. public/js/app.js: HOME_SNAPSHOT_CACHE_KEY, avvio parallelo e loadHomeAvatarsOnce
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  assert.ok(appJs.includes('HOME_SNAPSHOT_CACHE_KEY'));
+  assert.ok(appJs.includes('Promise.all([checkAuth(), loadDashboard()])'));
+  assert.ok(appJs.includes('loadHomeAvatarsOnce'));
+
+  // 4. public/sw.js: home-os-shell-v3 e strategia stale-while-revalidate per asset statici
+  const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  assert.ok(swJs.includes("const CACHE_NAME = 'home-os-shell-v3';"));
+  assert.ok(swJs.includes('event.waitUntil(networkPromise)') && swJs.includes('return cached;'));
+});
+
+test('#233 Albero di Natale Twinkly RGBW: auth challenge-response, 401 retry, offline resilience, cinema policies & visibilità stagionale', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const twinklySingleton = require('../src/twinkly-local');
+  const { TwinklyLocalManager } = twinklySingleton;
+  const spatialEngine = require('../src/spatial-engine');
+
+  const prevIp = process.env.TWINKLY_TREE_IP;
+  const prevEnabled = process.env.TWINKLY_ENABLED;
+
+  try {
+    // 1. Challenge-response auth, 401 auto re-login, brightness mode:'disabled' -> 100%, setPower/setBrightness/setColor/selectMovie
+    let loginCount = 0;
+    let verifyCount = 0;
+    let expireNextModeCall = false;
+    const apiCalls = [];
+    let deviceState = {
+      mode: 'movie',
+      brightnessMode: 'disabled',
+      brightnessValue: 50,
+      color: { red: 0, green: 0, blue: 0, white: 255 },
+      currentMovie: 1,
+      movies: [
+        { id: 1, name: 'Rainbow', fps: 20, frames_number: 100 },
+        { id: 2, name: 'Warm Twinkle', fps: 15, frames_number: 80 }
+      ]
+    };
+
+    const mockSettings = new Map();
+    const mockDb = {
+      getSetting: async (k, def) => (mockSettings.has(k) ? mockSettings.get(k) : def),
+      saveSetting: async (k, v) => { mockSettings.set(k, v); }
+    };
+    const busEvents = [];
+    const mockBus = {
+      publish: (ev, data) => busEvents.push({ ev, data })
+    };
+
+    const mgr = new TwinklyLocalManager({
+      ip: '10.0.0.99',
+      pollIntervalMs: 0,
+      db: mockDb,
+      eventBus: mockBus,
+      requestFn: async (method, apiPath, body, meta) => {
+        apiCalls.push({ method, apiPath, body, token: meta.token });
+        if (apiPath === '/xled/v1/login') {
+          loginCount += 1;
+          assert.ok(body && typeof body.challenge === 'string' && body.challenge.length > 10);
+          return {
+            authentication_token: `tok-${loginCount}`,
+            'challenge-response': `resp-${loginCount}`,
+            authentication_token_expires_in: 14400
+          };
+        }
+        if (apiPath === '/xled/v1/verify') {
+          verifyCount += 1;
+          assert.equal(meta.token, `tok-${loginCount}`);
+          return { code: 1000 };
+        }
+        if (expireNextModeCall && apiPath === '/xled/v1/led/mode' && method === 'GET') {
+          expireNextModeCall = false;
+          const err = new Error('HTTP 401');
+          err.statusCode = 401;
+          throw err;
+        }
+        if (apiPath === '/xled/v1/gestalt') {
+          return {
+            device_name: 'Albero Test',
+            product_name: 'Twinkly',
+            product_code: 'TWS500SPP1',
+            led_profile: 'RGBW',
+            number_of_led: 500,
+            mac: 'aa:bb:cc:dd:ee:ff',
+            uuid: 'secret-uuid'
+          };
+        }
+        if (apiPath === '/xled/v1/fw/version') return { version: '2.11.0' };
+        if (apiPath === '/xled/v1/led/mode' && method === 'GET') return { mode: deviceState.mode };
+        if (apiPath === '/xled/v1/led/mode' && method === 'POST') {
+          deviceState.mode = body.mode;
+          return { code: 1000 };
+        }
+        if (apiPath === '/xled/v1/led/out/brightness' && method === 'GET') {
+          return { mode: deviceState.brightnessMode, value: deviceState.brightnessValue };
+        }
+        if (apiPath === '/xled/v1/led/out/brightness' && method === 'POST') {
+          deviceState.brightnessMode = body.mode;
+          deviceState.brightnessValue = body.value;
+          return { code: 1000 };
+        }
+        if (apiPath === '/xled/v1/led/color' && method === 'GET') return { ...deviceState.color };
+        if (apiPath === '/xled/v1/led/color' && method === 'POST') {
+          deviceState.color = { ...body };
+          return { code: 1000 };
+        }
+        if (apiPath === '/xled/v1/movies' && method === 'GET') {
+          return { movies: deviceState.movies, current: deviceState.currentMovie };
+        }
+        if (apiPath === '/xled/v1/movies/current' && method === 'POST') {
+          deviceState.currentMovie = body.id;
+          return { code: 1000 };
+        }
+        return {};
+      }
+    });
+
+    await mgr.init();
+    assert.equal(loginCount, 1);
+    assert.equal(verifyCount, 1);
+    let st = mgr.getState();
+    assert.equal(st.online, true);
+    assert.equal(st.isOn, true);
+    assert.equal(st.brightness, 100, 'brightness mode disabled deve risultare 100%');
+    assert.equal(st.movies.length, 2);
+    assert.equal('mac' in st, false, 'gestalt mac non deve essere esposto');
+    assert.equal('uuid' in st, false, 'gestalt uuid non deve essere esposto');
+
+    // Simula 401 -> re-login automatico trasparente
+    expireNextModeCall = true;
+    st = await mgr.refreshState();
+    assert.equal(loginCount, 2, '401 deve innescare un re-login automatico');
+    assert.equal(verifyCount, 2);
+    assert.equal(st.online, true);
+
+    // Controlli device
+    await mgr.setBrightness(60);
+    assert.equal(deviceState.brightnessMode, 'enabled');
+    assert.equal(deviceState.brightnessValue, 60);
+
+    await mgr.setColor({ red: 255, green: 10, blue: 20, white: 0 });
+    assert.equal(deviceState.mode, 'color');
+    assert.deepEqual(deviceState.color, { red: 255, green: 10, blue: 20, white: 0 });
+
+    await mgr.selectMovie(2);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.currentMovie, 2);
+
+    await mgr.setPower(false);
+    assert.equal(deviceState.mode, 'off');
+    await mgr.setPower(true);
+    assert.equal(deviceState.mode, 'movie');
+
+    // 2. Resilienza offline
+    const offlineMgr = new TwinklyLocalManager({
+      ip: '10.0.0.99',
+      pollIntervalMs: 0,
+      requestFn: async () => {
+        const err = new Error('connect EHOSTUNREACH 10.0.0.99:80');
+        err.code = 'EHOSTUNREACH';
+        throw err;
+      }
+    });
+    const offSt = await offlineMgr.refreshState();
+    assert.equal(offSt.online, false);
+    assert.equal(offSt.isOn, false);
+    assert.equal(offSt.lastError.includes('10.0.0.99'), false, 'lastError non deve esporre IP');
+
+    // 3. Sinergia Modalità Cinema: tutte e 4 le policy + ripristino + no-op se spento
+    // Prepara stato iniziale: movie #2 al 60%
+    await mgr.refreshState();
+    // dim_15
+    await mgr.setCinemaPolicy('dim_15');
+    let enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, true);
+    assert.equal(deviceState.brightnessValue, 15);
+    let exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, true);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.currentMovie, 2);
+    assert.equal(deviceState.brightnessValue, 60);
+
+    // warm_15
+    await mgr.setCinemaPolicy('warm_15');
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, true);
+    assert.equal(deviceState.mode, 'color');
+    assert.deepEqual(deviceState.color, { red: 0, green: 0, blue: 0, white: 255 });
+    assert.equal(deviceState.brightnessValue, 15);
+    exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, true);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.currentMovie, 2);
+    assert.equal(deviceState.brightnessValue, 60);
+
+    // off
+    await mgr.setCinemaPolicy('off');
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, true);
+    assert.equal(deviceState.mode, 'off');
+    exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, true);
+    assert.equal(deviceState.mode, 'movie');
+    assert.equal(deviceState.brightnessValue, 60);
+
+    // ignore
+    await mgr.setCinemaPolicy('ignore');
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, false);
+    exitRes = await mgr.onCinemaExit();
+    assert.equal(exitRes.restored, false);
+
+    // no-op se albero spento prima del cinema
+    await mgr.setCinemaPolicy('dim_15');
+    await mgr.setPower(false);
+    await mgr.refreshState();
+    enterRes = await mgr.onCinemaEnter();
+    assert.equal(enterRes.applied, false);
+    assert.equal(deviceState.mode, 'off');
+
+    // 4. Visibilità stagionale in spatialEngine.getEnrichedMapState()
+    delete process.env.TWINKLY_TREE_IP;
+    delete process.env.TWINKLY_ENABLED;
+    let mapState = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+    assert.equal(mapState.pins.some((p) => p.pin === 51), false, 'Pin #51 nascosto se TWINKLY_TREE_IP assente');
+
+    process.env.TWINKLY_TREE_IP = '10.0.0.99';
+    process.env.TWINKLY_ENABLED = 'true';
+    await twinklySingleton.setSeasonalEnabled(true);
+    mapState = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+    assert.equal(mapState.pins.some((p) => p.pin === 51), true, 'Pin #51 visibile se configurato e stagionale attivo');
+
+    await twinklySingleton.setSeasonalEnabled(false);
+    mapState = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+    assert.equal(mapState.pins.some((p) => p.pin === 51), false, 'Pin #51 nascosto se seasonalEnabled === false');
+    await twinklySingleton.setSeasonalEnabled(true);
+
+    // 5. Marker frontend/route e sicurezza repo pubblico
+    const twinklySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'twinkly-local.js'), 'utf8');
+    const sseRoutesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'admin-system.routes.js'), 'utf8');
+    const spatialRoutesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+    const floorplanSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'floorplan.js'), 'utf8');
+    const sheetSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+
+    assert.equal(/192\.168\.\d+\.\d+/.test(twinklySrc), false, 'Nessun IP privato reale in twinkly-local.js');
+    assert.ok(sseRoutesSrc.includes("'twinkly:state_changed'"));
+    assert.ok(spatialRoutesSrc.includes("'/api/twinkly/state'") && spatialRoutesSrc.includes("'/api/twinkly/control'"));
+    assert.ok(floorplanSrc.includes('twinkly:state_changed') && floorplanSrc.includes('&#xf1bb;'));
+    assert.ok(sheetSrc.includes('renderTwinklyControls') && sheetSrc.includes('controlTwinklyUi'));
+  } finally {
+    if (prevIp === undefined) delete process.env.TWINKLY_TREE_IP;
+    else process.env.TWINKLY_TREE_IP = prevIp;
+    if (prevEnabled === undefined) delete process.env.TWINKLY_ENABLED;
+    else process.env.TWINKLY_ENABLED = prevEnabled;
+    if (spatialEngine.reflexInterval) {
+      clearInterval(spatialEngine.reflexInterval);
+      spatialEngine.reflexInterval = null;
+    }
+  }
+});
+
+test('#225 SmartThings OAuth2, Discovery, Soundbar DSP, Samsung TV Pin #52 & Spegnimento Coordinato', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { SmartThingsManager } = require('../src/smartthings');
+  const { SamsungSoundbarManager } = require('../src/samsung-soundbar');
+  const { AIOrchestrator } = require('../src/ai-orchestrator');
+  const spatialEngine = require('../src/spatial-engine');
+
+  // 1. OAuth2 Authorization Code + Single-Flight Rolling Refresh Mutex + PAT fallback
+  let fakeNow = Date.UTC(2026, 11, 1, 20, 0, 0);
+  let refreshCalls = 0;
+  const savedDb = new Map();
+  const mockDb = {
+    encryptSecret: (v) => `enc:${v}`,
+    decryptSecret: (v) => (String(v).startsWith('enc:') ? String(v).slice(4) : v),
+    getSetting: async (k) => savedDb.get(k) || null,
+    saveSetting: async (k, v) => { savedDb.set(k, v); }
+  };
+  const busEvents = [];
+  const mockBus = { publish: (ev, data) => busEvents.push({ ev, data }) };
+
+  let tvPower = 'on';
+  let tvPicture = 'Standard';
+  let tvPictureWritable = true;
+  let tvInput = 'HDMI1';
+  let sbPower = 'on';
+  let sbVol = 22;
+  let sbMuted = false;
+  let sbSoundMode = 'standard';
+  let sbInput = 'digital';
+  let sbNight = 0;
+  let sbVoice = 0;
+
+  const mgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    nowFn: () => fakeNow,
+    db: mockDb,
+    eventBus: mockBus,
+    envOverrides: {
+      SMARTTHINGS_CLIENT_ID: 'cid-test',
+      SMARTTHINGS_CLIENT_SECRET: 'csec-test',
+      SMARTTHINGS_REDIRECT_URI: 'https://example.local/api/smartthings/oauth/callback'
+    },
+    requestFn: async (method, url, { headers, body }) => {
+      if (url.endsWith('/oauth/token')) {
+        if (String(body).includes('grant_type=authorization_code')) {
+          return { access_token: 'acc-1', refresh_token: 'ref-1', expires_in: 3600 };
+        }
+        if (String(body).includes('grant_type=refresh_token')) {
+          refreshCalls += 1;
+          assert.ok(String(body).includes(`refresh_token=ref-${refreshCalls}`));
+          return { access_token: `acc-${refreshCalls + 1}`, refresh_token: `ref-${refreshCalls + 1}`, expires_in: 3600 };
+        }
+      }
+      assert.ok(String(headers.Authorization || '').startsWith('Bearer acc-'));
+      if (url.endsWith('/v1/devices')) {
+        return {
+          items: [
+            {
+              deviceId: 'dev-tv-52',
+              name: 'Samsung QLED TV',
+              label: 'TV Salone',
+              ocf: { modelNumber: 'QE55Q80' },
+              components: [{
+                categories: [{ name: 'Television' }],
+                capabilities: [
+                  { id: 'switch' },
+                  { id: 'custom.picturemode' },
+                  { id: 'samsungvd.mediaInputSource' },
+                  { id: 'audioVolume' },
+                  { id: 'audioMute' }
+                ]
+              }]
+            },
+            {
+              deviceId: 'dev-sb-50',
+              name: 'HW-QS750F',
+              label: 'Q-Series Soundbar',
+              ocf: { modelNumber: 'HW-QS750F' },
+              components: [{
+                categories: [{ name: 'Soundbar' }],
+                capabilities: [
+                  { id: 'switch' },
+                  { id: 'audioVolume' },
+                  { id: 'audioMute' },
+                  { id: 'custom.soundmode' },
+                  { id: 'samsungvd.audioInputSource' },
+                  { id: 'execute' }
+                ]
+              }]
+            }
+          ]
+        };
+      }
+      if (url.endsWith('/v1/devices/dev-tv-52/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: tvPower } },
+              'custom.picturemode': {
+                pictureMode: { value: tvPicture },
+                supportedPictureModes: { value: ['Dynamic', 'Standard', 'Movie', 'Natural'] }
+              },
+              'samsungvd.mediaInputSource': {
+                inputSource: { value: tvInput },
+                supportedInputSources: { value: ['HDMI1', 'HDMI2', 'digitalTv'] }
+              },
+              audioVolume: { volume: { value: 15 } },
+              audioMute: { mute: { value: 'unmuted' } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/dev-sb-50/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: sbPower } },
+              audioVolume: { volume: { value: sbVol } },
+              audioMute: { mute: { value: sbMuted ? 'muted' : 'unmuted' } },
+              'custom.soundmode': {
+                soundMode: { value: sbSoundMode },
+                supportedSoundModes: { value: ['standard', 'surround', 'game', 'adaptive sound'] }
+              },
+              'samsungvd.audioInputSource': {
+                inputSource: { value: sbInput },
+                supportedInputSources: { value: ['digital', 'hdmi1', 'bluetooth', 'wifi'] }
+              },
+              execute: {
+                data: {
+                  value: {
+                    payload: {
+                      'x.com.samsung.networkaudio.nightmode': sbNight,
+                      'x.com.samsung.networkaudio.voiceamplifier': sbVoice
+                    }
+                  }
+                }
+              }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/dev-tv-52/commands')) {
+        for (const cmd of body.commands || []) {
+          if (cmd.capability === 'switch') tvPower = cmd.command;
+          if (cmd.capability === 'custom.picturemode') {
+            if (!tvPictureWritable) {
+              const e = new Error('Forbidden');
+              e.statusCode = 403;
+              throw e;
+            }
+            tvPicture = cmd.arguments[0];
+          }
+          if (cmd.capability === 'samsungvd.mediaInputSource') tvInput = cmd.arguments[0];
+        }
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      if (url.endsWith('/v1/devices/dev-sb-50/commands')) {
+        for (const cmd of body.commands || []) {
+          if (cmd.capability === 'switch') sbPower = cmd.command;
+          if (cmd.capability === 'audioVolume') sbVol = cmd.arguments[0];
+          if (cmd.capability === 'audioMute') sbMuted = cmd.command === 'mute';
+          if (cmd.capability === 'custom.soundmode') sbSoundMode = cmd.arguments[0];
+          if (cmd.capability === 'samsungvd.audioInputSource') sbInput = cmd.arguments[0];
+          if (cmd.capability === 'execute') {
+            const p = cmd.arguments?.[1] || {};
+            if (p['x.com.samsung.networkaudio.nightmode'] !== undefined) sbNight = p['x.com.samsung.networkaudio.nightmode'];
+            if (p['x.com.samsung.networkaudio.voiceamplifier'] !== undefined) sbVoice = p['x.com.samsung.networkaudio.voiceamplifier'];
+          }
+        }
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }
+  });
+
+  const authUrl = mgr.getOAuthUrl('https://example.local');
+  assert.ok(authUrl.includes('api.smartthings.com/oauth/authorize'));
+  const stParam = new URL(authUrl).searchParams.get('state');
+  const exRes = await mgr.exchangeOAuthCode('code-abc', stParam);
+  assert.equal(exRes.authMode, 'oauth2');
+  assert.equal(exRes.tvDeviceId, 'dev-tv-52');
+  assert.equal(exRes.soundbarDeviceId, 'dev-sb-50');
+  assert.ok(savedDb.get('smartthings-config').refreshTokenEnc.startsWith('enc:ref-1'));
+
+  // Single-flight refresh mutex: due chiamate concorrenti a token scaduto -> 1 solo refresh
+  fakeNow += 3550 * 1000;
+  await Promise.all([mgr.refreshState(), mgr.refreshState()]);
+  assert.equal(refreshCalls, 1, 'Chiamate concorrenti devono condividere un solo refresh rolling');
+  assert.equal(savedDb.get('smartthings-config').refreshTokenEnc, 'enc:ref-2');
+
+  // PAT fallback con warning
+  const patMgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    envOverrides: { SMARTTHINGS_TOKEN: 'pat-temp-24h' }
+  });
+  const patPub = patMgr.getPublicStatus();
+  assert.equal(patPub.authMode, 'pat');
+  assert.equal(patPub.patWarning, true);
+  assert.equal('pat' in patPub, false, 'getPublicStatus non deve esporre il PAT');
+
+  // 2. Profili Cinema giorno vs dopo 22:30 + fallback Filmmaker -> Movie + onCinemaExit
+  await mgr.onCinemaEnter({ now: Date.UTC(2026, 11, 1, 19, 0, 0) }); // 20:00 Europe/Rome
+  assert.equal(sbSoundMode, 'surround');
+  assert.equal(sbNight, 0);
+  assert.equal(tvPicture, 'Movie');
+  await mgr.onCinemaExit({ now: Date.UTC(2026, 11, 1, 20, 0, 0) });
+  assert.equal(sbSoundMode, 'standard');
+  assert.equal(tvPicture, 'Standard');
+
+  // Sera dopo 22:30 (22:35 Europe/Rome = 21:35 UTC in inverno): auto Night Mode + Voice Enhancement
+  await mgr.refreshState();
+  const nightTick = await mgr.checkEveningNightModeTick(Date.UTC(2026, 11, 1, 21, 35, 0));
+  assert.equal(nightTick.triggered, true);
+  assert.equal(sbNight, 1);
+  assert.equal(sbVoice, 1);
+
+  // Gestione Picture Mode non scrivibile (403) senza crash
+  tvPictureWritable = false;
+  const nonWr = await mgr.controlTv({ pictureMode: 'Movie' });
+  assert.equal(nonWr.success, true);
+  assert.equal(nonWr.state.pictureModeWritable, false);
+  assert.ok(Array.isArray(nonWr.warnings) && nonWr.warnings.length > 0);
+  tvPictureWritable = true;
+
+  // 3. Integrazione ibrida su SamsungSoundbarManager (Pin #50)
+  const hybridSb = new SamsungSoundbarManager({ ip: '', smartthings: mgr });
+  const hState = hybridSb.getState();
+  assert.equal(hState.smartthingsConfigured, true);
+  assert.equal(hState.soundMode, 'standard');
+  await hybridSb.control({ soundMode: 'adaptive sound', nightMode: true, voiceEnhancement: true });
+  assert.equal(sbSoundMode, 'adaptive sound');
+  assert.equal(sbNight, 1);
+
+  // 4. Pin #52 (Samsung TV) in spatialEngine + stato deterministico + spegnimento coordinato
+  const pin52Def = spatialEngine.pins.find((p) => Number(p.pin) === 52);
+  assert.ok(pin52Def, 'Pin #52 Samsung TV deve esistere');
+  assert.equal(pin52Def.smartthingsTvId, 'salone');
+  assert.equal(pin52Def.microZone, 'cinema_tv');
+
+  const stSingleton = require('../src/smartthings');
+  const origGetTvState = stSingleton.getTvState;
+  const origGetPub = stSingleton.getPublicStatus;
+  try {
+    stSingleton.getTvState = () => ({ configured: true, online: true, isOn: true, pictureMode: 'Movie', inputSource: 'HDMI1' });
+    stSingleton.getPublicStatus = () => ({ authMode: 'oauth2' });
+
+    const snapOn = spatialEngine.getEnrichedMapState({
+      energySummary: { plugs: [{ name: 'Presa televisione', isOn: true, powerW: 60 }] }
+    });
+    const p52On = snapOn.pins.find((p) => Number(p.pin) === 52);
+    assert.ok(p52On);
+    assert.equal(p52On.isOn, true);
+    assert.equal(p52On.pictureMode, 'Movie');
+    assert.equal(p52On.inputSource, 'HDMI1');
+
+    const snapPlugOff = spatialEngine.getEnrichedMapState({
+      energySummary: { plugs: [{ name: 'Presa televisione', isOn: false, powerW: 0 }] }
+    });
+    const p52PlugOff = snapPlugOff.pins.find((p) => Number(p.pin) === 52);
+    assert.equal(p52PlugOff.isOn, false);
+    assert.equal(p52PlugOff.poweredOffByPlug, true);
+  } finally {
+    stSingleton.getTvState = origGetTvState;
+    stSingleton.getPublicStatus = origGetPub;
+  }
+
+  // Spegnimento coordinato TV + Soundbar + Sync Box
+  let syncStopped = false;
+  const shutRes = await mgr.coordinatedEntertainmentShutdown({
+    reason: 'buonanotte',
+    hueSyncBox: { getState: () => ({ syncActive: true }), stopSync: async () => { syncStopped = true; } },
+    samsungSoundbar: { getState: () => ({ castingApp: null }), stopCast: async () => {} }
+  });
+  assert.equal(shutRes.success, true);
+  assert.equal(syncStopped, true);
+  assert.equal(tvPower, 'off');
+  assert.equal(sbPower, 'off');
+
+  // 5. AIOrchestrator tool controlSamsungTv & controlSoundbar esteso
+  const orch = new AIOrchestrator({ smartthings: mgr, samsungSoundbar: hybridSb, spatialEngine });
+  const tvAiRes = await orch.executeAction({ tool: 'controlSamsungTv', args: { power: true, inputSource: 'HDMI2' } });
+  assert.equal(tvAiRes.result.state.inputSource, 'HDMI2');
+  const sbAiRes = await orch.executeAction({ tool: 'controlSoundbar', args: { soundMode: 'surround', nightMode: false } });
+  assert.equal(sbAiRes.result.state.soundMode, 'surround');
+
+  // 6. Sicurezza repository pubblico & marker file
+  const stSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'smartthings.js'), 'utf8');
+  assert.equal(/192\.168\.\d+\.\d+/.test(stSrc), false, 'Nessun IP privato reale in src/smartthings.js');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(serverSrc.split(/\r?\n/).length < 400, 'server.js deve restare sotto 400 righe');
+
+  // 7. Allineamento capability reali HW-QS750F (samsungvd.audioSoundMode, BT -> TV ARC / D.IN) & TV italiano (Film)
+  const realMgr = new SmartThingsManager({
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    envOverrides: { SMARTTHINGS_TOKEN: 'pat-real-check' },
+    requestFn: async (_method, url, { body }) => {
+      if (url.endsWith('/v1/devices')) {
+        return {
+          items: [
+            {
+              deviceId: 'real-tv',
+              name: 'Samsung TV',
+              ocf: { modelNumber: 'QE55Q60AAUXZT' },
+              components: [{ categories: [{ name: 'Television' }], capabilities: [{ id: 'switch' }, { id: 'custom.picturemode' }] }]
+            },
+            {
+              deviceId: 'real-sb',
+              name: 'Q-Series Soundbar',
+              ocf: { modelNumber: 'HW-QS750F' },
+              components: [{ categories: [{ name: 'NetworkAudio' }], capabilities: [{ id: 'switch' }, { id: 'samsungvd.audioSoundMode' }, { id: 'samsungvd.audioInputSource' }, { id: 'execute' }] }]
+            }
+          ]
+        };
+      }
+      if (url.endsWith('/v1/devices/real-tv/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: 'on' } },
+              'custom.picturemode': { pictureMode: { value: 'Standard' }, supportedPictureModes: { value: ['Dinamica', 'Film', 'Naturale', 'Standard'] } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/real-sb/status')) {
+        return {
+          components: {
+            main: {
+              switch: { switch: { value: 'on' } },
+              'samsungvd.audioSoundMode': { soundMode: { value: 'Standard' } },
+              'samsungvd.audioInputSource': { inputSource: { value: 'BT' }, supportedInputSources: { value: ['D.IN', 'HDMI1', 'BT', 'TV ARC', 'WIFI'] } },
+              'samsungvd.soundFrom': { detailName: { value: 'TV' } }
+            }
+          }
+        };
+      }
+      if (url.endsWith('/v1/devices/real-sb/commands')) {
+        const smCmd = (body.commands || []).find((c) => c.capability === 'samsungvd.audioSoundMode');
+        if (smCmd) assert.equal(smCmd.command, 'setSoundMode');
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      if (url.endsWith('/v1/devices/real-tv/commands')) {
+        return { results: [{ status: 'ACCEPTED' }] };
+      }
+      return {};
+    }
+  });
+  await realMgr.discoverDevices();
+  await realMgr.refreshState();
+  assert.equal(realMgr.getSoundbarState().soundFrom, 'TV');
+  const cinReal = await realMgr.onCinemaEnter({ now: Date.UTC(2026, 11, 1, 19, 0, 0) });
+  assert.equal(cinReal.soundbar.state.inputSource, 'TV ARC');
+  assert.equal(cinReal.tv.state.pictureMode, 'Film');
+});
+
+test('#237 Samsung TV Locale (Tizen :8001/:8002 + Wake-on-LAN) per Google TV Streamer', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const tvSingleton = require('../src/samsung-tv-local');
+  const { SamsungTvLocalManager, buildWolPacket } = tvSingleton;
+  const spatialEngine = require('../src/spatial-engine');
+
+  // 1. Magic packet WoL 102 byte
+  const pkt = buildWolPacket('AA:BB:CC:DD:EE:FF');
+  assert.equal(pkt.length, 102);
+  assert.equal(pkt.slice(0, 6).every((b) => b === 0xff), true);
+
+  // 2. Telemetria :8001 ON vs standby profondo + no-op spegnimento se già spenta + pairing :8002 cifrato su DB
+  let tvOn = false;
+  let wolCount = 0;
+  const sentKeys = [];
+  const savedDb = new Map();
+  const mockDb = {
+    encryptSecret: (v) => `enc:${v}`,
+    decryptSecret: (v) => (String(v).startsWith('enc:') ? String(v).slice(4) : v),
+    getSetting: async (k) => savedDb.get(k) || null,
+    saveSetting: async (k, v) => { savedDb.set(k, v); }
+  };
+  const busEvents = [];
+  const mockBus = { publish: (ev, data) => busEvents.push({ ev, data }) };
+
+  const mgr = new SamsungTvLocalManager({
+    ip: '192.0.2.144',
+    mac: 'AA:BB:CC:DD:EE:FF',
+    token: '',
+    pollIntervalMs: 0,
+    localConfigPath: null,
+    db: mockDb,
+    eventBus: mockBus,
+    httpGetFn: async () => {
+      if (!tvOn) throw new Error('ECONNREFUSED');
+      return {
+        device: {
+          name: 'Samsung TV',
+          modelName: 'QE55Q60AAUXZT',
+          PowerState: 'on',
+          TokenAuthSupport: 'true'
+        }
+      };
+    },
+    wolFn: async (packet) => {
+      assert.equal(packet.length, 102);
+      wolCount += 1;
+      tvOn = true;
+    },
+    wsFactory: () => {
+      const ws = new EventEmitter();
+      ws.close = () => {};
+      ws.send = (raw, cb) => {
+        const parsed = JSON.parse(raw);
+        sentKeys.push(parsed.params?.DataOfCmd);
+        if (parsed.params?.DataOfCmd === 'KEY_POWER') tvOn = false;
+        if (cb) cb(null);
+      };
+      setImmediate(() => {
+        ws.emit('message', JSON.stringify({ event: 'ms.channel.connect', data: { token: 'perm-tok-99' } }));
+      });
+      return ws;
+    }
+  });
+
+  // Standby profondo: online=false, isOn=false, standbyMode=true, lastError=null
+  const stOff = await mgr.refreshState();
+  assert.equal(stOff.configured, true);
+  assert.equal(stOff.isOn, false);
+  assert.equal(stOff.standbyMode, true);
+  assert.equal(stOff.lastError, null);
+  assert.equal('ip' in stOff, false, 'getState non deve esporre IP');
+  assert.equal('mac' in stOff, false, 'getState non deve esporre MAC');
+
+  // Spegnimento a TV già spenta: NO-OP (non invia KEY_POWER!)
+  const offNoop = await mgr.setPower(false);
+  assert.equal(offNoop.alreadyOff, true);
+  assert.equal(sentKeys.length, 0);
+
+  // Accensione via WoL
+  const onRes = await mgr.setPower(true);
+  assert.equal(onRes.wolSent, true);
+  assert.equal(wolCount, 1);
+  assert.equal(onRes.state.isOn, true);
+
+  // Pairing permanente cifrato su DB + switch HDMI1 (Google TV Streamer)
+  const swRes = await mgr.switchToGoogleTv();
+  assert.equal(swRes.key, 'KEY_HDMI1');
+  assert.ok(sentKeys.includes('KEY_HDMI1'));
+  assert.equal(savedDb.get('samsung-tv-local-config').tokenEnc, 'enc:perm-tok-99');
+  assert.equal(mgr.getState().paired, true);
+
+  // Spegnimento software a TV accesa -> invia KEY_POWER
+  const offRes = await mgr.setPower(false);
+  assert.equal(offRes.powerOffSent, true);
+  assert.ok(sentKeys.includes('KEY_POWER'));
+  assert.equal(offRes.state.isOn, false);
+
+  // 3. Sicurezza repo pubblico & marker
+  const tvSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'samsung-tv-local.js'), 'utf8');
+  assert.equal(/192\.168\.\d+\.\d+/.test(tvSrc), false, 'Nessun IP privato reale in src/samsung-tv-local.js');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(serverSrc.split(/\r?\n/).length < 400, 'server.js deve restare sotto 400 righe');
+
+  // 4. SpatialEngine Pin #52 con fallback locale
+  const origGetState = tvSingleton.getState;
+  try {
+    tvSingleton.getState = () => ({ configured: true, online: true, isOn: true, standbyMode: false, paired: true, hasMac: true });
+    const mapState = spatialEngine.getEnrichedMapState({
+      energySummary: { plugs: [{ name: 'Presa televisione', isOn: true, powerW: 65 }] }
+    });
+    const p52 = mapState.pins.find((x) => Number(x.pin) === 52);
+    assert.ok(p52);
+    assert.equal(p52.localTvConfigured, true);
+    assert.equal(p52.isOn, true);
+  } finally {
+    tvSingleton.getState = origGetState;
+  }
+});
+
+test('PowerOutageWatchdog _collectProbeSnapshot active LAN probes & Meross Cloud exclusion (#236)', async () => {
+  const db = require('../src/db');
+  const { EmailSender } = require('../src/email-sender');
+  const { PowerOutageWatchdog } = require('../src/power-watchdog');
+  const { Notifier } = require('../src/notifier');
+
+  const prevEnv = {
+    SMTP_HOST: process.env.SMTP_HOST,
+    SMTP_PORT: process.env.SMTP_PORT,
+    SMTP_USER: process.env.SMTP_USER,
+    SMTP_PASS: process.env.SMTP_PASS,
+    SMTP_FROM: process.env.SMTP_FROM,
+    ALERT_EMAIL_TO: process.env.ALERT_EMAIL_TO,
+    HUE_BRIDGE_IP: process.env.HUE_BRIDGE_IP
+  };
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const memDb = new Map();
+  db.get = async (k) => memDb.get(k) || null;
+  db.set = async (k, v) => { memDb.set(k, JSON.parse(JSON.stringify(v))); };
+
+  try {
+    process.env.SMTP_HOST = 'mail.example.com';
+    process.env.SMTP_PORT = '465';
+    process.env.SMTP_USER = 'home@example.com';
+    process.env.SMTP_PASS = 'test-smtp-pass';
+    process.env.SMTP_FROM = 'Home Smart OS <home@example.com>';
+    process.env.ALERT_EMAIL_TO = 'alert@example.com';
+    delete process.env.HUE_BRIDGE_IP;
+
+    const sentMails = [];
+    const mockTransporter = {
+      sendMail: async (mail) => {
+        sentMails.push(mail);
+        return { messageId: `<msg-${sentMails.length}@example.com>` };
+      }
+    };
+    const emailSender = new EmailSender({ transporter: mockTransporter });
+    await emailSender.init();
+
+    const notif = new Notifier();
+    await notif.init({ emailSender });
+    // Simula categoria system silenziata dall'utente: il watchdog deve comunque inviare con force: true
+    notif.muteCategory('system', 60 * 60 * 1000);
+
+    let pingMap = {};
+    const makeDeps = () => ({
+      merossEnergy: {
+        getStatus: () => ({ isConnected: true, totalWatts: 1850, plugs: [{ id: 'p1' }] })
+      },
+      hueLocal: {
+        bridgeIp: '192.0.2.10',
+        sseConnected: true
+      },
+      securitySystem: {
+        cameras: {
+          c1: { name: 'Salone', ip: '192.0.2.20' },
+          c2: { name: 'Letto', ip: '192.0.2.21' },
+          c3: { name: 'Dup', ip: '192.0.2.20' }
+        }
+      },
+      iliadboxClient: {
+        appToken: 'tok',
+        host: 'http://192.0.2.1',
+        getPresenceState: () => ({
+          connectionStatus: 'offline',
+          configured: true,
+          lastUpdated: new Date().toISOString()
+        })
+      },
+      notifier: notif,
+      emailSender
+    });
+
+    const wd = new PowerOutageWatchdog(makeDeps());
+    await wd.init();
+    wd._tcpPingHost = async (host, port) => Boolean(pingMap[`${host}:${port}`]);
+
+    // 1. Tutti i nodi LAN offline: Meross isConnected=true e Hue sseConnected=true NON devono mascherare il blackout
+    pingMap = {};
+    const snapDown = await wd._collectProbeSnapshot(Date.now());
+    assert.equal(snapDown.iliadboxConfigured, true);
+    assert.equal(snapDown.iliadboxReachable, false);
+    assert.equal(snapDown.configuredLocalNodes, 3); // Hue (dedup) + 2 camere uniche (c3 deduplicata)
+    assert.equal(snapDown.reachableLocalNodes, 0);
+    assert.equal(snapDown.housePowerW, 1850);
+
+    // 3 cicli reali senza probe sintetico -> HOME_UNREACHABLE_POSSIBLE_BLACKOUT + 1 email anche con system mutata
+    const t0 = Date.parse('2026-12-01T18:00:00Z');
+    await wd.evaluateProbe({ nowMs: t0 });
+    await wd.evaluateProbe({ nowMs: t0 + 30_000 });
+    const f3 = await wd.evaluateProbe({ nowMs: t0 + 60_000 });
+    assert.equal(f3.status, 'outage');
+    assert.equal(f3.outageType, 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT');
+    assert.equal(wd.getStatus().probeIntervalSeconds, 30);
+    assert.equal(wd.getStatus().state.lastProbe.configuredLocalNodes, 3);
+    assert.equal(wd.getStatus().state.lastProbe.reachableLocalNodes, 0);
+    assert.equal(sentMails.length, 1);
+
+    // 2. Ripristino con tutti i ping LAN = true -> online + email ripristino
+    pingMap = {
+      '192.0.2.1:80': true,
+      '192.0.2.10:80': true,
+      '192.0.2.20:554': true,
+      '192.0.2.21:554': true
+    };
+    const rRes = await wd.evaluateProbe({ nowMs: t0 + 180_000 });
+    assert.equal(rRes.status, 'online');
+    assert.equal(rRes.transitioned, 'restored');
+    assert.equal(sentMails.length, 2);
+
+    // 3. Seconda istanza: Iliadbox (UPS) raggiungibile ma nodi 230V tutti offline -> POWER_OUTAGE_CONFIRMED
+    memDb.clear();
+    const wd2 = new PowerOutageWatchdog(makeDeps());
+    await wd2.init();
+    pingMap = { '192.0.2.1:80': true };
+    wd2._tcpPingHost = async (host, port) => Boolean(pingMap[`${host}:${port}`]);
+    await wd2.evaluateProbe({ nowMs: t0 });
+    await wd2.evaluateProbe({ nowMs: t0 + 30_000 });
+    const c3 = await wd2.evaluateProbe({ nowMs: t0 + 60_000 });
+    assert.equal(c3.status, 'outage');
+    assert.equal(c3.outageType, 'POWER_OUTAGE_CONFIRMED');
+    assert.equal(sentMails.length, 3);
+  } finally {
+    db.get = origDbGet;
+    db.set = origDbSet;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('#240 Albero Twinkly opzionale in Modalità Cinema: toggle Admin, persistenza e nessuna azione se escluso', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { TwinklyLocalManager } = require('../src/twinkly-local');
+
+  const settings = new Map();
+  const mockDb = {
+    getSetting: async (k, def) => (settings.has(k) ? settings.get(k) : def),
+    saveSetting: async (k, v) => { settings.set(k, v); }
+  };
+  const calls = [];
+  let mode = 'movie';
+  let bri = 60;
+  const mgr = new TwinklyLocalManager({
+    ip: '192.0.2.77',
+    pollIntervalMs: 0,
+    db: mockDb,
+    eventBus: { publish: () => {} },
+    requestFn: async (method, apiPath, body) => {
+      if (apiPath === '/xled/v1/login') return { authentication_token: 't', 'challenge-response': 'r', authentication_token_expires_in: 14400 };
+      if (apiPath === '/xled/v1/verify') return { code: 1000 };
+      if (method === 'POST') calls.push({ apiPath, body });
+      if (apiPath === '/xled/v1/led/mode' && method === 'GET') return { mode };
+      if (apiPath === '/xled/v1/led/mode' && method === 'POST') { mode = body.mode; return { code: 1000 }; }
+      if (apiPath === '/xled/v1/led/out/brightness' && method === 'GET') return { mode: 'enabled', value: bri };
+      if (apiPath === '/xled/v1/led/out/brightness' && method === 'POST') { bri = body.value; return { code: 1000 }; }
+      if (apiPath === '/xled/v1/led/color') return { red: 0, green: 0, blue: 0, white: 255 };
+      if (apiPath === '/xled/v1/movies') return { movies: [{ id: 1, name: 'A' }], current: 1 };
+      return {};
+    }
+  });
+
+  await mgr.init();
+  assert.equal(mgr.getState().cinemaIncluded, true, 'default: incluso nel Cinema');
+
+  // Escluso: nessuna azione hardware né snapshot
+  await mgr.control({ cinemaIncluded: false });
+  assert.equal(mgr.getState().cinemaIncluded, false);
+  assert.equal(settings.get('twinkly_cinema_included'), false);
+  calls.length = 0;
+  const enterOff = await mgr.onCinemaEnter();
+  assert.equal(enterOff.applied, false);
+  assert.equal(enterOff.reason, 'excluded');
+  assert.equal(calls.length, 0, 'escluso: nessuna chiamata al dispositivo');
+  assert.equal(bri, 60);
+  const exitOff = await mgr.onCinemaExit();
+  assert.equal(exitOff.restored, false);
+  assert.equal(calls.length, 0);
+
+  // Re-incluso: torna a funzionare con la policy configurata
+  await mgr.control({ cinemaIncluded: true });
+  assert.equal(settings.get('twinkly_cinema_included'), true);
+  const enterOn = await mgr.onCinemaEnter();
+  assert.equal(enterOn.applied, true);
+  assert.equal(bri, 15);
+  await mgr.onCinemaExit();
+  assert.equal(bri, 60);
+
+  // Persistenza al riavvio
+  settings.set('twinkly_cinema_included', false);
+  const mgr2 = new TwinklyLocalManager({ ip: '192.0.2.77', pollIntervalMs: 0, db: mockDb, requestFn: async () => ({}) });
+  await mgr2.init();
+  assert.equal(mgr2.getState().cinemaIncluded, false);
+
+  // Marker Admin & API
+  const adminSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-system-backbone.js'), 'utf8');
+  assert.ok(adminSrc.includes('data-admin-card="twinkly-cinema"') && adminSrc.includes('cinemaIncluded'));
+  const routesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+  assert.ok(routesSrc.includes('snapshot.twinkly'));
+});
+
+test('#221 Sezione dedicata Log & Diagnostica: extractModule, subscribe SSE, filtro module, clearMemoryLogs e UI Vue 3', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const os = require('os');
+  const { UnifiedLogger } = require('../src/logger');
+  const tmpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hso-logger-221-'));
+  const lgr = new UnifiedLogger({ logDir: tmpLogDir });
+
+  try {
+    assert.equal(lgr.extractModule('[01/12/2026 22:00:00.000] [INF] [Bosch] Fiamma attiva', 'console'), 'Bosch');
+    assert.equal(lgr.extractModule('[Volvo] Batteria 80%', 'console'), 'Volvo');
+    assert.equal(lgr.extractModule('Messaggio generico', 'console'), 'console');
+
+    const received = [];
+    const unsubscribe = lgr.subscribe((entry) => received.push(entry));
+
+    const e1 = {
+      id: 'log-1',
+      timestamp: new Date().toISOString(),
+      formattedTimestamp: '01/12/2026 22:00:00.000',
+      level: 'info',
+      source: 'console',
+      module: lgr.extractModule('[Bosch] Caldaia online', 'console'),
+      message: '[Bosch] Caldaia online'
+    };
+    const e2 = {
+      id: 'log-2',
+      timestamp: new Date().toISOString(),
+      formattedTimestamp: '01/12/2026 22:00:01.000',
+      level: 'warn',
+      source: 'console',
+      module: lgr.extractModule('[Volvo] Connessione lenta', 'console'),
+      message: '[Volvo] Connessione lenta'
+    };
+
+    lgr.pushMemoryEntry(e1);
+    lgr.pushMemoryEntry(e2);
+    assert.equal(received.length, 2, 'subscribe deve ricevere entrambe le entry');
+
+    unsubscribe();
+    lgr.pushMemoryEntry({ ...e1, id: 'log-3' });
+    assert.equal(received.length, 2, 'dopo unsubscribe non deve ricevere altri eventi');
+
+    assert.deepEqual(lgr.getAvailableModules(), ['Bosch', 'Volvo']);
+    const boschOnly = lgr.getRecentLogs({ module: 'bosch' });
+    assert.equal(boschOnly.length, 2);
+    assert.ok(boschOnly.every((item) => item.module === 'Bosch'));
+
+    const cleared = lgr.clearMemoryLogs();
+    assert.equal(cleared.clearedCount, 3);
+    assert.equal(lgr.getRecentLogs({}).length, 0);
+
+    const adminSysRoutes = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'admin-system.routes.js'), 'utf8');
+    assert.ok(adminSysRoutes.includes('/api/admin/logs/stream'));
+    assert.ok(adminSysRoutes.includes('/api/admin/logs/clear'));
+
+    const hueRoutes = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
+    assert.ok(hueRoutes.includes('snapshot.logSummary'));
+
+    const panelPath = path.join(__dirname, '..', 'frontend', 'src', 'components', 'AdminLogsPanel.vue');
+    assert.ok(fs.existsSync(panelPath), 'AdminLogsPanel.vue deve esistere');
+    const panelSrc = fs.readFileSync(panelPath, 'utf8');
+    assert.ok(panelSrc.includes('/api/admin/logs/stream'));
+    assert.ok(panelSrc.includes('exportVisible'));
+
+    const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'adminStore.js'), 'utf8');
+    assert.ok(storeSrc.includes("'logs'") && storeSrc.includes('Log & Diagnostica'));
+
+    const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'views', 'AdminView.vue'), 'utf8');
+    assert.ok(viewSrc.includes('AdminLogsPanel'));
+
+    const backboneSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-system-backbone.js'), 'utf8');
+    assert.ok(!backboneSrc.includes('data-sys-group="logs"'), 'data-sys-group="logs" deve essere rimosso da Sistema & DB');
+  } finally {
+    fs.rmSync(tmpLogDir, { recursive: true, force: true });
+  }
+});
+
+test('#220 Auto-Prune / TTL Centro Notifiche: regole TTL, protezione pendenti, dismissedSourceKeys, endpoint HTTP e UI Vue 3', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const http = require('http');
+  const express = require('express');
+  const { Notifier, DEFAULT_AUTO_PRUNE } = require('../src/notifier');
+  const registerMailNotificationsRoutes = require('../src/routes/mail-notifications.routes');
+  const db = require('../src/db');
+
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const memDb = new Map();
+  db.get = async (k) => (memDb.has(k) ? JSON.parse(JSON.stringify(memDb.get(k))) : null);
+  db.set = async (k, v) => { memDb.set(k, JSON.parse(JSON.stringify(v))); };
+
+  const n = new Notifier();
+  let server = null;
+
+  try {
+    // 1. Clamp sicuro di _normalizeAutoPruneConfig
+    const norm = n._normalizeAutoPruneConfig({
+      enabled: 0,
+      resolvedMailDays: 999,
+      readDays: -5,
+      informativeDays: 500,
+      intervalMinutes: 2,
+      preservePendingActionable: false
+    });
+    assert.deepEqual(norm, {
+      enabled: false,
+      resolvedMailDays: 90,
+      readDays: 1,
+      informativeDays: 180,
+      preservePendingActionable: false,
+      intervalMinutes: 15
+    });
+    assert.deepEqual(n._normalizeAutoPruneConfig({}), DEFAULT_AUTO_PRUNE);
+
+    const nowMs = Date.parse('2026-12-02T10:00:00.000Z');
+    const daysAgoIso = (days) => new Date(nowMs - days * 86400000).toISOString();
+
+    n.feed = [
+      // resolvedMail scaduti (>= 3g)
+      {
+        id: 'deliv-old',
+        sourceKey: 'delivery:pkg-1',
+        sourceType: 'mail_delivery',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(4),
+        metadata: { deliveryId: 'pkg-1', deliveryStatus: 'delivered', receivedAt: daysAgoIso(4) }
+      },
+      {
+        id: 'bill-old',
+        sourceKey: 'bill:b-1',
+        sourceType: 'mail_bill',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(5),
+        metadata: { billId: 'b-1', billStatus: 'paid', paidAt: daysAgoIso(5) }
+      },
+      // resolvedMail sotto soglia (< 3g) -> preservato
+      {
+        id: 'deliv-fresh',
+        sourceKey: 'delivery:pkg-2',
+        sourceType: 'mail_delivery',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(2),
+        metadata: { deliveryId: 'pkg-2', deliveryStatus: 'delivered', receivedAt: daysAgoIso(2) }
+      },
+      // read scaduta (>= 7g) e sotto soglia (< 7g)
+      {
+        id: 'read-old',
+        sourceKey: 'climate:salone:20',
+        sourceType: 'climate',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(8),
+        createdAt: daysAgoIso(9)
+      },
+      {
+        id: 'read-fresh',
+        sourceKey: 'climate:cucina:20',
+        sourceType: 'climate',
+        level: 'info',
+        attentionTier: 'informative',
+        read: true,
+        readAt: daysAgoIso(6),
+        createdAt: daysAgoIso(6)
+      },
+      // informative / automation scaduta (>= 14g) e sotto soglia (< 14g)
+      {
+        id: 'info-old',
+        sourceKey: 'presence:home',
+        sourceType: 'automation',
+        level: 'info',
+        attentionTier: 'informative',
+        read: false,
+        createdAt: daysAgoIso(15),
+        updatedAt: daysAgoIso(15)
+      },
+      {
+        id: 'info-fresh',
+        sourceKey: 'hue:scene:relax',
+        sourceType: 'automation',
+        level: 'info',
+        attentionTier: 'informative',
+        read: false,
+        createdAt: daysAgoIso(10),
+        updatedAt: daysAgoIso(10)
+      },
+      // urgent / actionable / critical pendenti vecchi 60g -> protetti
+      {
+        id: 'urgent-pending',
+        sourceKey: 'auth:alert:1',
+        sourceType: 'security',
+        level: 'critical',
+        attentionTier: 'urgent',
+        read: false,
+        createdAt: daysAgoIso(60),
+        updatedAt: daysAgoIso(60)
+      },
+      {
+        id: 'actionable-pending',
+        sourceKey: 'delivery:pkg-3',
+        sourceType: 'mail_delivery',
+        level: 'warning',
+        attentionTier: 'actionable',
+        read: false,
+        createdAt: daysAgoIso(60),
+        updatedAt: daysAgoIso(60),
+        metadata: { deliveryId: 'pkg-3', deliveryStatus: 'out_for_delivery' }
+      },
+      // timestamp mancante -> preservato
+      {
+        id: 'no-ts',
+        sourceKey: 'system:no-ts',
+        sourceType: 'automation',
+        level: 'info',
+        attentionTier: 'informative',
+        read: false
+      }
+    ];
+
+    // 2. Dry-run non muta feed né stats
+    const dry = await n.pruneFeed({ trigger: 'manual', dryRun: true, nowMs });
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.removedCount, 4);
+    assert.deepEqual(dry.breakdown, { resolvedMail: 2, read: 1, informative: 1 });
+    assert.equal(dry.remainingCount, 6);
+    assert.equal(n.feed.length, 10);
+    assert.equal(n.autoPruneStats.lastRunAt, null);
+
+    // 3. Esecuzione reale pruneFeed
+    const run = await n.pruneFeed({ trigger: 'manual', dryRun: false, nowMs });
+    assert.equal(run.dryRun, false);
+    assert.equal(run.removedCount, 4);
+    assert.deepEqual(run.breakdown, { resolvedMail: 2, read: 1, informative: 1 });
+    assert.equal(n.feed.length, 6);
+    const remainingIds = n.feed.map((i) => i.id);
+    assert.ok(remainingIds.includes('deliv-fresh'));
+    assert.ok(remainingIds.includes('read-fresh'));
+    assert.ok(remainingIds.includes('info-fresh'));
+    assert.ok(remainingIds.includes('urgent-pending'));
+    assert.ok(remainingIds.includes('actionable-pending'));
+    assert.ok(remainingIds.includes('no-ts'));
+
+    // 4. dismissedSourceKeys popolato SOLO per resolvedMail
+    assert.equal(n.dismissedSourceKeys.has('delivery:pkg-1'), true);
+    assert.equal(n.dismissedSourceKeys.has('bill:b-1'), true);
+    assert.equal(n.dismissedSourceKeys.has('climate:salone:20'), false);
+    assert.equal(n.dismissedSourceKeys.has('presence:home'), false);
+
+    // 5. Persistenza autoPruneStats al reload
+    const n2 = new Notifier();
+    await n2.loadFeed();
+    assert.equal(n2.feed.length, 6);
+    assert.equal(n2.autoPruneStats.lastRemovedCount, 4);
+    assert.equal(n2.autoPruneStats.totalRemovedCount, 4);
+    assert.equal(n2.autoPruneStats.lastTrigger, 'manual');
+    assert.deepEqual(n2.autoPruneStats.lastBreakdown, { resolvedMail: 2, read: 1, informative: 1 });
+
+    // 6. Test endpoint HTTP reali su Express effimero
+    const app = express();
+    app.use(express.json());
+    registerMailNotificationsRoutes(app, {
+      notifier: n,
+      gmailHub: { getStatus: () => ({}) },
+      deliveryBillingParser: { getDeliveries: () => [], getBills: () => [] },
+      webPushManager: { getPublicKey: () => null, getStatus: () => ({}) },
+      telegramBot: { getStatus: () => ({}) },
+      securitySystem: { getSentinelConfig: () => ({}), getPetReferences: () => [] },
+      calendarHub: { getStatus: () => ({}) },
+      powerWatchdog: { getStatus: () => ({}) },
+      emailSender: { getStatus: () => ({}) }
+    });
+
+    await new Promise((resolve) => {
+      server = http.createServer(app);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const port = server.address().port;
+    const reqJson = (method, urlPath, body) => new Promise((resolve, reject) => {
+      const payload = body ? JSON.stringify(body) : null;
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method,
+        headers: payload
+          ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+          : {}
+      }, (res) => {
+        let raw = '';
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: JSON.parse(raw) });
+          } catch (err) {
+            reject(new Error(`Invalid JSON (${res.statusCode}) from ${method} ${urlPath}: ${raw.slice(0, 200)}`));
+          }
+        });
+      });
+      req.on('error', reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+
+    const feedRes = await reqJson('GET', '/api/notifications/feed?filter=unread&limit=20');
+    assert.equal(feedRes.status, 200);
+    assert.equal(feedRes.data.success, true);
+    assert.ok(feedRes.data.autoPrune && typeof feedRes.data.autoPrune === 'object');
+    assert.equal(feedRes.data.autoPrune.protectedPendingCount, 2);
+
+    const statusRes = await reqJson('GET', '/api/notifications/auto-prune');
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.data.success, true);
+    assert.equal(statusRes.data.feedCount, 6);
+
+    const cfgRes = await reqJson('POST', '/api/notifications/auto-prune/config', {
+      readDays: 5,
+      intervalMinutes: 30,
+      enabled: false
+    });
+    assert.equal(cfgRes.status, 200);
+    assert.equal(cfgRes.data.success, true);
+    assert.equal(cfgRes.data.config.readDays, 5);
+    assert.equal(cfgRes.data.config.intervalMinutes, 30);
+    assert.equal(cfgRes.data.config.enabled, false);
+
+    const legacyCfgRes = await reqJson('POST', '/api/notifications/config', {
+      autoPrune: { informativeDays: 21 }
+    });
+    assert.equal(legacyCfgRes.status, 200);
+    assert.equal(legacyCfgRes.data.notifier.autoPrune.informativeDays, 21);
+
+    const runDryRes = await reqJson('POST', '/api/notifications/auto-prune/run', { dryRun: true });
+    assert.equal(runDryRes.status, 200);
+    assert.equal(runDryRes.data.success, true);
+    assert.equal(runDryRes.data.result.dryRun, true);
+
+    const runRealRes = await reqJson('POST', '/api/notifications/auto-prune/run', { dryRun: false });
+    assert.equal(runRealRes.status, 200);
+    assert.equal(runRealRes.data.success, true);
+    assert.equal(runRealRes.data.result.dryRun, false);
+
+    // 7. Marker UI Vue 3 & cache-busting
+    const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'views', 'NotificationsView.vue'), 'utf8');
+    assert.ok(viewSrc.includes('Auto-pulizia') && viewSrc.includes('Auto-Pulizia &amp; TTL'));
+    assert.ok(viewSrc.includes('saveAutoPruneRules') && viewSrc.includes('runAutoPruneNow'));
+
+    const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'notificationsStore.js'), 'utf8');
+    assert.ok(storeSrc.includes('/api/notifications/auto-prune/config') && storeSrc.includes('/api/notifications/auto-prune/run'));
+
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('/vue/home-vue.js?v='));
+  } finally {
+    n.stopAutoPruneScheduler();
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    db.get = origDbGet;
+    db.set = origDbSet;
+  }
+});
+
+test('#247 Anti-ricomparsa notifiche mail & cestino Gmail automatico alla lettura', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const axios = require('axios');
+  const db = require('../src/db');
+  const { GmailHub } = require('../src/gmail-hub');
+  const { DeliveryBillingParser } = require('../src/delivery-billing-parser');
+  const { Notifier } = require('../src/notifier');
+
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const origAxiosPost = axios.post;
+  const memDb = new Map();
+  db.get = async (k) => (memDb.has(k) ? JSON.parse(JSON.stringify(memDb.get(k))) : null);
+  db.set = async (k, v) => { memDb.set(k, JSON.parse(JSON.stringify(v))); return true; };
+
+  const n = new Notifier();
+  try {
+    // 1. _upsertDelivery preserva status === 'delivered' e accumula gmailMessageIds
+    const parser = new DeliveryBillingParser();
+    const feedUpserts = [];
+    parser.notifier = {
+      upsertFeedItem: async (item) => { feedUpserts.push(item); }
+    };
+
+    const d1 = parser._upsertDelivery(
+      { trackingNumber: 'TRK-247', store: 'Shop', courier: 'DHL', status: 'in_transit' },
+      { id: 'msg-1', account: 'alex', subject: 'Spedizione partita', from: 'noreply@example.com' }
+    );
+    assert.equal(d1.status, 'in_transit');
+    assert.deepEqual(d1.gmailMessageIds, ['msg-1']);
+
+    parser.deliveries[0].status = 'delivered';
+    const d2 = parser._upsertDelivery(
+      { trackingNumber: 'TRK-247', store: 'Shop', courier: 'DHL', status: 'out_for_delivery' },
+      { id: 'msg-2', account: 'alex', subject: 'Aggiornamento', from: 'noreply@example.com' }
+    );
+    assert.equal(d2.status, 'delivered');
+    assert.deepEqual(d2.gmailMessageIds, ['msg-1', 'msg-2']);
+
+    // 2. _syncDeliveriesAndBillsToNotifierFeed() salta consegne delivered
+    parser._upsertDelivery(
+      { trackingNumber: 'TRK-248', store: 'Shop', courier: 'GLS', status: 'in_transit' },
+      { id: 'msg-3', account: 'cinzia', subject: 'In transito', from: 'noreply@example.com' }
+    );
+    await parser._syncDeliveriesAndBillsToNotifierFeed();
+    assert.equal(feedUpserts.length, 1);
+    assert.equal(feedUpserts[0].sourceKey, 'delivery:trk:TRK-248');
+    assert.equal(feedUpserts[0].metadata.gmailAccount, 'cinzia');
+    assert.deepEqual(feedUpserts[0].metadata.gmailMessageIds, ['msg-3']);
+
+    // 3. pruneFeed() aggiunge delivery:* / bill:* a dismissedSourceKeys anche per regola 'read'
+    await n.loadConfig();
+    const nowMs = Date.now();
+    const oldReadTs = new Date(nowMs - 10 * 86400000).toISOString();
+    n.feed = [
+      {
+        id: 'n-del-read',
+        sourceKey: 'delivery:trk:TRK-OLD',
+        sourceType: 'mail_delivery',
+        category: 'mail',
+        read: true,
+        readAt: oldReadTs,
+        createdAt: oldReadTs,
+        updatedAt: oldReadTs,
+        metadata: { deliveryStatus: 'in_transit' }
+      },
+      {
+        id: 'n-bill-read',
+        sourceKey: 'bill:bill:test:2026-01-01',
+        sourceType: 'mail_bill',
+        category: 'energy',
+        read: true,
+        readAt: oldReadTs,
+        createdAt: oldReadTs,
+        updatedAt: oldReadTs,
+        metadata: { billStatus: 'pending' }
+      }
+    ];
+    const pruneRes = await n.pruneFeed({ trigger: 'manual', dryRun: false, nowMs });
+    assert.equal(pruneRes.removedCount, 2);
+    assert.equal(pruneRes.breakdown.read, 2);
+    assert.equal(n.dismissedSourceKeys.has('delivery:trk:TRK-OLD'), true);
+    assert.equal(n.dismissedSourceKeys.has('bill:bill:test:2026-01-01'), true);
+
+    // 4. GmailHub.hasMailModifyAccess() e trashMessages()
+    const gh = new GmailHub();
+    gh.tokens.alex = {
+      accessToken: 'tok-ro',
+      expiresAt: Date.now() + 3600000,
+      scope: 'https://www.googleapis.com/auth/gmail.readonly',
+      authExpired: false
+    };
+    assert.equal(gh.hasMailModifyAccess('alex'), false);
+    assert.equal(gh.getStatus().accounts.alex.canTrashMail, false);
+
+    const reauthRes = await gh.trashMessages('alex', ['m-ro-1']);
+    assert.equal(reauthRes.needsReauth, true);
+    assert.equal(reauthRes.reason, 'missing_gmail_modify_scope');
+    assert.deepEqual(reauthRes.failed, ['m-ro-1']);
+
+    gh.tokens.alex = {
+      accessToken: 'tok-mod',
+      expiresAt: Date.now() + 3600000,
+      scope: 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email',
+      authExpired: false
+    };
+    assert.equal(gh.hasMailModifyAccess('alex'), true);
+    assert.equal(gh.getStatus().accounts.alex.canTrashMail, true);
+
+    const calledUrls = [];
+    axios.post = async (url) => {
+      calledUrls.push(url);
+      if (String(url).includes('/m-404/trash')) {
+        const err = new Error('Not Found');
+        err.response = { status: 404 };
+        throw err;
+      }
+      return { data: { id: 'ok', labelIds: ['TRASH'] } };
+    };
+    const trashRes = await gh.trashMessages('alex', ['m-ok-1', 'm-404', 'm-ok-1']);
+    assert.deepEqual(trashRes.trashed, ['m-ok-1']);
+    assert.deepEqual(trashRes.alreadyGone, ['m-404']);
+    assert.deepEqual(trashRes.failed, []);
+    assert.equal(trashRes.needsReauth, false);
+    assert.equal(calledUrls.length, 2);
+
+    // 5. Notifier.markAsRead() / markPackageReceived() / markBillPaid() con gmailSync.trashOnRead: true
+    const trashCalls = [];
+    n.deps = {
+      gmailHub: {
+        trashMessages: async (account, ids) => {
+          trashCalls.push({ account, ids });
+          return { trashed: ids, alreadyGone: [], failed: [], needsReauth: false, account };
+        },
+        getStatus: () => ({ accounts: { alex: { connected: true, canTrashMail: true } } })
+      },
+      deliveryBillingParser: {
+        markDeliveryReceived: async () => ({}),
+        updateBillStatus: async () => ({})
+      }
+    };
+    await n.updateConfig({ gmailSync: { trashOnRead: true } });
+
+    n.feed = [
+      {
+        id: 'notif-read',
+        sourceKey: 'delivery:trk:1',
+        sourceType: 'mail_delivery',
+        read: false,
+        metadata: { gmailAccount: 'alex', gmailMessageIds: ['g-1'] }
+      },
+      {
+        id: 'notif-pkg',
+        sourceKey: 'delivery:trk:2',
+        sourceType: 'mail_delivery',
+        read: false,
+        metadata: { deliveryId: 'trk:2', gmailAccount: 'cinzia', gmailMessageIds: ['g-2', 'g-3'] }
+      },
+      {
+        id: 'notif-bill',
+        sourceKey: 'bill:b-247',
+        sourceType: 'mail_bill',
+        read: false,
+        metadata: { billId: 'b-247', gmailAccount: 'alex', gmailMessageId: 'g-4' }
+      }
+    ];
+
+    const rItem = await n.markAsRead('notif-read');
+    assert.equal(rItem.metadata.gmailTrashed, true);
+    const pItem = await n.markPackageReceived('notif-pkg');
+    assert.equal(pItem.metadata.gmailTrashed, true);
+    const bItem = await n.markBillPaid('notif-bill');
+    assert.equal(bItem.metadata.gmailTrashed, true);
+
+    assert.equal(trashCalls.length, 3);
+    assert.deepEqual(trashCalls[0], { account: 'alex', ids: ['g-1'] });
+    assert.deepEqual(trashCalls[1], { account: 'cinzia', ids: ['g-2', 'g-3'] });
+    assert.deepEqual(trashCalls[2], { account: 'alex', ids: ['g-4'] });
+
+    // Cache-busting in public/index.html
+    const indexHtml247 = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.match(indexHtml247, /\/vue\/home-vue\.js\?v=[a-z0-9-]+/i);
+  } finally {
+    n.stopAutoPruneScheduler();
+    axios.post = origAxiosPost;
+    db.get = origDbGet;
+    db.set = origDbSet;
+  }
+});
+
+test('#245 Clima ECO con Persona Fidata accreditata e zero rimbalzo al rientro residente', async () => {
+  const db = require('../src/db');
+  const eventBus = require('../src/event-bus');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const securitySystem = require('../src/security-system');
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+
+  const origDbGet = db.get;
+  const origDbSet = db.set;
+  const origPresence = JSON.parse(JSON.stringify(iliadboxClient.presence));
+  const origAlexMacs = [...iliadboxClient.config.alexMacs];
+  const origCinziaMacs = [...iliadboxClient.config.cinziaMacs];
+  const origSentinelCfg = securitySystem._sentinelConfig
+    ? JSON.parse(JSON.stringify(securitySystem._sentinelConfig))
+    : null;
+  const origSecMode = securitySystem.mode;
+  const origSecIliad = securitySystem._iliadboxClient;
+
+  let opt = null;
+  let trustedListener = null;
+
+  try {
+    const memDb = new Map();
+    db.get = async (k) => (memDb.has(k) ? memDb.get(k) : null);
+    db.set = async (k, v) => { memDb.set(k, v); return true; };
+
+    iliadboxClient.config.alexMacs = ['AA:BB:CC:DD:EE:01'];
+    iliadboxClient.config.cinziaMacs = ['AA:BB:CC:DD:EE:02'];
+    iliadboxClient.presence = {
+      alex: { status: 'away', lastSeen: null, awaySince: null, activeMacs: [] },
+      cinzia: { status: 'away', lastSeen: null, awaySince: null, activeMacs: [] },
+      anyHome: false,
+      lastUpdated: new Date().toISOString()
+    };
+
+    securitySystem._iliadboxClient = iliadboxClient;
+    securitySystem.mode = 'away';
+    await securitySystem.initSentinel();
+    await securitySystem.setTrustedGuest(false, { source: 'test-245-init' });
+
+    let boschSetpoint = 20.5;
+    const setCalls = [];
+    const evalReasons = [];
+    const fakeHub = {
+      getUnifiedStatus: () => ({
+        bosch: {
+          connected: true,
+          zones: [{ id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: boschSetpoint }]
+        }
+      }),
+      setBoschZoneSetpoint: async (zoneId, temp) => {
+        setCalls.push({ zoneId, temp });
+        boschSetpoint = temp;
+      }
+    };
+
+    opt = new ClimateOptimizer({ evClimateHub: fakeHub, securitySystem });
+    opt.fetchWeatherForecast = async () => ({ sunny: false, outdoorTemp: 10, cloudCover: 80, weatherCode: 3 });
+    opt.persistState = async () => {};
+    await opt.init({ evClimateHub: fakeHub, securitySystem });
+    opt.config.enabled = true;
+    opt.config.enablePresenceTrim = true;
+    opt.config.enableNightShift = false;
+    opt.config.enableSolarTrim = false;
+    opt.config.enableHybridAc = false;
+
+    const origEval = opt.evaluateNow.bind(opt);
+    opt.evaluateNow = async (args = {}) => {
+      evalReasons.push(args.reason || 'manual');
+      return origEval(args);
+    };
+
+    // 1. Casa vuota + trustedGuest inattivo -> _isAllAway() === true e dryRun produce eco_away
+    assert.equal(opt._isAllAway(), true);
+    const dryRes = await opt.evaluateNow({ dryRun: true, nowMs: Date.parse('2026-11-14T14:00:00Z') });
+    assert.equal(dryRes.allAway, true);
+    assert.equal(dryRes.trustedGuestActive, false);
+    assert.equal(dryRes.results[0].badge, 'eco_away');
+
+    // Applica ciclo reale per abbassare setpoint in eco_away e registrare baseline 20.5°C
+    await opt.evaluateNow({ reason: 'manual', nowMs: Date.parse('2026-11-14T14:00:00Z') });
+    assert.ok(boschSetpoint < 20.5, 'in eco_away il setpoint deve scendere verso 19.0°C');
+
+    // 2. Attivazione setTrustedGuest(true) a casa vuota -> esce da eco_away e ripristina comfort
+    await securitySystem.setTrustedGuest(true, { source: 'test-245' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(opt._isAllAway(), false);
+    assert.equal(opt.getStatus().trustedGuestActive, true);
+    assert.equal(opt.getStatus().allAway, false);
+    assert.ok(evalReasons.includes('trusted_guest_changed'));
+    assert.notEqual(opt.zoneStates.zn10?.badge, 'eco_away');
+    assert.ok(boschSetpoint > 19.0, 'con Persona Fidata attiva deve risalire verso il comfort/baseline');
+
+    // 3. Revoca setTrustedGuest(false) a casa ancora vuota -> torna in eco_away
+    await securitySystem.setTrustedGuest(false, { source: 'test-245-revoke' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(opt._isAllAway(), true);
+    assert.equal(opt.getStatus().trustedGuestActive, false);
+    assert.equal(opt.zoneStates.zn10?.badge, 'eco_away');
+
+    // 4. Rientro residente con trustedGuest attivo: anyHome=true PRIMA di presence:changed -> zero rimbalzo
+    await securitySystem.setTrustedGuest(true, { source: 'test-245-return' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(securitySystem.isTrustedGuestActive(), true);
+    assert.equal(opt._isAllAway(), false);
+
+    const allAwaySnapshotsOnTrustedChange = [];
+    trustedListener = () => {
+      allAwaySnapshotsOnTrustedChange.push({
+        anyHome: iliadboxClient.getPresenceState().anyHome,
+        allAway: opt._isAllAway(),
+        trusted: securitySystem.isTrustedGuestActive()
+      });
+    };
+    eventBus.on('security:trusted_guest_changed', trustedListener);
+
+    // Simula rientro di Alex su Iliadbox mentre securitySystem.mode viene aggiornato a home al rientro
+    securitySystem.mode = 'home';
+    iliadboxClient.evaluatePresenceFromDevices(
+      [{ mac: 'AA:BB:CC:DD:EE:01', active: true, reachable: true }],
+      Date.now()
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(iliadboxClient.getPresenceState().anyHome, true);
+    assert.equal(securitySystem.isTrustedGuestActive(), false);
+    assert.equal(opt._isAllAway(), false);
+    assert.ok(allAwaySnapshotsOnTrustedChange.length >= 1, 'deve emettere security:trusted_guest_changed al rientro');
+    for (const snap of allAwaySnapshotsOnTrustedChange) {
+      assert.equal(snap.anyHome, true, 'anyHome deve essere già true prima della revoca trustedGuest');
+      assert.equal(snap.allAway, false, 'zero rimbalzo in eco_away durante il rientro residente');
+    }
+  } finally {
+    if (trustedListener && typeof eventBus.off === 'function') {
+      eventBus.off('security:trusted_guest_changed', trustedListener);
+    } else if (trustedListener && typeof eventBus.removeListener === 'function') {
+      eventBus.removeListener('security:trusted_guest_changed', trustedListener);
+    }
+    if (opt) {
+      opt.stop();
+      opt.config.enabled = false;
+      opt.config.enableHybridAc = false;
+    }
+    iliadboxClient.presence = origPresence;
+    iliadboxClient.config.alexMacs = origAlexMacs;
+    iliadboxClient.config.cinziaMacs = origCinziaMacs;
+    securitySystem._sentinelConfig = origSentinelCfg;
+    securitySystem.mode = origSecMode;
+    securitySystem._iliadboxClient = origSecIliad;
+    db.get = origDbGet;
+    db.set = origDbSet;
+  }
+});
+
+test('#219 Toggle diretto ON/OFF sulle card Prese Smart Meross (backend + Vue 3 + legacy/admin)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const merossEnergy = require('../src/meross-energy');
+
+  const root = path.join(__dirname, '..');
+  const testUuid = 'test-uuid-plug-219';
+  const testName = 'Presa Test 219';
+  const testNameLower = testName.toLowerCase();
+
+  const hadDevice = merossEnergy.devicesMap.has(testUuid);
+  const prevDevice = merossEnergy.devicesMap.get(testUuid);
+  const hadMetric = merossEnergy.metricsByName.has(testNameLower);
+  const prevMetric = merossEnergy.metricsByName.get(testNameLower);
+  const hadRelay = merossEnergy.relayStateByName.has(testNameLower);
+  const prevRelay = merossEnergy.relayStateByName.get(testNameLower);
+  const prevQueryElectricity = merossEnergy.queryDeviceElectricity;
+
+  try {
+    const calls = [];
+    merossEnergy.queryDeviceElectricity = () => {};
+    merossEnergy.devicesMap.set(testUuid, {
+      def: { uuid: testUuid, devName: testName, onlineStatus: 1 },
+      device: {
+        controlToggleX(channel, state, cb) {
+          calls.push({ channel, state });
+          cb(null, { ok: true });
+        }
+      }
+    });
+    merossEnergy.metricsByName.set(testNameLower, {
+      name: testName,
+      isOn: false,
+      powerW: 120.5,
+      currentA: 0.52,
+      voltageV: 230,
+      updatedAt: 0
+    });
+
+    // 1. Accensione tramite UUID
+    const onRes = await merossEnergy.togglePlugByName(testUuid, true);
+    assert.deepEqual(onRes, { success: true, uuid: testUuid, name: testName, state: true });
+    assert.deepEqual(calls[0], { channel: 0, state: true });
+    assert.equal(merossEnergy.relayStateByName.get(testNameLower), true);
+    assert.equal(merossEnergy.metricsByName.get(testNameLower).isOn, true);
+
+    // 2. Spegnimento tramite UUID -> azzera powerW e currentA
+    const offRes = await merossEnergy.togglePlugByName(testUuid, false);
+    assert.deepEqual(offRes, { success: true, uuid: testUuid, name: testName, state: false });
+    assert.deepEqual(calls[1], { channel: 0, state: false });
+    assert.equal(merossEnergy.relayStateByName.get(testNameLower), false);
+    const mAfterOff = merossEnergy.metricsByName.get(testNameLower);
+    assert.equal(mAfterOff.isOn, false);
+    assert.equal(mAfterOff.powerW, 0);
+    assert.equal(mAfterOff.currentA, 0);
+
+    // 3. Guardrail route POST /api/device/:id/toggle include isOn
+    const routeSrc = fs.readFileSync(path.join(root, 'src/routes/hue-appliances-spatial.routes.js'), 'utf8');
+    assert.match(routeSrc, /res\.json\(\{\s*success:\s*true,\s*isOn:\s*targetState/);
+
+    // 4. Guardrail Vue 3 store & view
+    const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+    assert.match(storeSrc, /async togglePlug\(plug/);
+    assert.match(storeSrc, /\/api\/device\/\$\{encodeURIComponent\(identifier\)\}\/toggle/);
+
+    const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+    assert.match(viewSrc, /<div[\s\S]*?v-for="p in store\.plugs"[\s\S]*?role="button"/);
+    assert.match(viewSrc, /<button[\s\S]*?role="switch"[\s\S]*?@click\.stop="store\.togglePlug\(p\)"/);
+
+    // 5. Guardrail Legacy & Admin JS
+    const legacyEnergySrc = fs.readFileSync(path.join(root, 'public/js/energy.js'), 'utf8');
+    assert.match(legacyEnergySrc, /async togglePlug\(/);
+    assert.match(legacyEnergySrc, /event\.stopPropagation\(\);\s*window\.energyManager\.togglePlug\(/);
+
+    const adminDevicesSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+    assert.match(adminDevicesSrc, /role="switch"/);
+    assert.match(adminDevicesSrc, /event\.stopPropagation\(\);\s*window\.energyManager\?\.togglePlug\(/);
+  } finally {
+    merossEnergy.queryDeviceElectricity = prevQueryElectricity;
+    if (hadDevice) merossEnergy.devicesMap.set(testUuid, prevDevice);
+    else merossEnergy.devicesMap.delete(testUuid);
+    if (hadMetric) merossEnergy.metricsByName.set(testNameLower, prevMetric);
+    else merossEnergy.metricsByName.delete(testNameLower);
+    if (hadRelay) merossEnergy.relayStateByName.set(testNameLower, prevRelay);
+    else merossEnergy.relayStateByName.delete(testNameLower);
+  }
+});
+
+test('#227 Diario Giornaliero Volvo EX30 (EV Timeline): timeline, soste, geocoding TiDB, OSRM fallback e Vue/Leaflet', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const {
+    VolvoTripsSync,
+    normalizeTripCategory,
+    buildGoogleMapsDirectionsUrl
+  } = require('../src/volvo-trips-sync');
+  const { TripsGeoService, GEOCODE_CACHE_KEY } = require('../src/trips-geo-service');
+
+  // 1. Normalizzazione categorie Privato / Privati / Lavoro
+  assert.equal(normalizeTripCategory('Privato'), 'Privati');
+  assert.equal(normalizeTripCategory('Privati'), 'Privati');
+  assert.equal(normalizeTripCategory('Lavoro'), 'Lavoro');
+
+  // 2. VolvoTripsSync: getCalendarIndex & getDailyTimeline con calcolo soste e KPI
+  const sync = new VolvoTripsSync();
+  sync.data = {
+    monthlySummaries: [
+      { year: 2026, monthIndex: 9, monthName: 'Settembre', costPerKwh: 0.22, totalChargedKwh: 100, totalCostEur: 22 }
+    ],
+    trips: [
+      {
+        id: 't2',
+        year: 2026,
+        month: 9,
+        category: 'Privato',
+        startedAt: '2026-09-30 14:00',
+        stoppedAt: '2026-09-30 14:20',
+        startAddress: 'Piazza Duomo 1, Milano',
+        endAddress: 'Corso Buenos Aires 10, Milano',
+        duration: '00:20 h',
+        distanceKm: 5.5,
+        energyKwh: 1.1,
+        notes: ''
+      },
+      {
+        id: 't1',
+        year: 2026,
+        month: 9,
+        category: 'Lavoro',
+        startedAt: '2026-09-30 08:00',
+        stoppedAt: '2026-09-30 08:30',
+        startAddress: 'Via Roma 1, Milano',
+        endAddress: 'Piazza Duomo 1, Milano',
+        duration: '00:30 h',
+        distanceKm: 12.5,
+        energyKwh: 2.5,
+        notes: 'Riunione'
+      },
+      {
+        id: 't0',
+        year: 2026,
+        month: 9,
+        category: 'Privati',
+        startedAt: '2026-09-29 18:00',
+        stoppedAt: '2026-09-29 18:15',
+        startAddress: 'Via Roma 1, Milano',
+        endAddress: 'Viale Monza 50, Milano',
+        duration: '00:15 h',
+        distanceKm: 4.0,
+        energyKwh: 0.8,
+        notes: ''
+      }
+    ]
+  };
+
+  const calAll = sync.getCalendarIndex({ category: 'all' });
+  assert.equal(calAll.latestDate, '2026-09-30');
+  assert.equal(calAll.totalDays, 2);
+  assert.equal(calAll.days['2026-09-30'].count, 2);
+  assert.equal(calAll.days['2026-09-30'].workCount, 1);
+  assert.equal(calAll.days['2026-09-30'].privateCount, 1);
+
+  const calPriv = sync.getCalendarIndex({ category: 'Privati' });
+  assert.equal(calPriv.totalTrips, 2);
+  assert.equal(calPriv.days['2026-09-30'].count, 1);
+
+  const daily = sync.getDailyTimeline({ date: '2026-09-30', category: 'all' });
+  assert.equal(daily.date, '2026-09-30');
+  assert.equal(daily.prevDate, '2026-09-29');
+  assert.equal(daily.nextDate, null);
+  assert.equal(daily.trips.length, 2);
+  // Ordine cronologico crescente: t1 (08:00) prima di t2 (14:00)
+  assert.equal(daily.trips[0].id, 't1');
+  assert.equal(daily.trips[1].id, 't2');
+  assert.equal(daily.trips[0].legIndex, 1);
+  assert.equal(daily.trips[0].durationMin, 30);
+  // Sosta tra 08:30 e 14:00 = 330 min (5h 30m)
+  assert.ok(daily.trips[0].stopAfter);
+  assert.equal(daily.trips[0].stopAfter.minutes, 330);
+  assert.equal(daily.trips[0].stopAfter.label, '5h 30m');
+  assert.equal(daily.trips[1].stopAfter, null);
+  assert.equal(daily.summary.totalKm, 18.0);
+  assert.equal(daily.summary.totalKwh, 3.6);
+  assert.equal(daily.summary.avgKwh100, 20.0);
+  assert.equal(daily.summary.totalDriveMin, 50);
+  assert.equal(daily.summary.estimatedCostEur, 0.79);
+  assert.ok(daily.googleMapsUrl.includes('https://www.google.com/maps/dir/'));
+  assert.ok(daily.googleMapsUrl.includes('waypoints='));
+
+  const gmapsSingle = buildGoogleMapsDirectionsUrl(['Via Roma 1, Milano']);
+  assert.ok(gmapsSingle.includes('https://www.google.com/maps/search/'));
+
+  // 3. TripsGeoService: cache TiDB, zero file locali, conversione GeoJSON -> Leaflet e fallback OSRM
+  const kvStoreMem = {};
+  const savedKeys = [];
+  const fakeDb = {
+    getSetting: async (k, def) => (kvStoreMem[k] !== undefined ? kvStoreMem[k] : def),
+    saveSetting: async (k, val) => {
+      savedKeys.push(k);
+      kvStoreMem[k] = val;
+    }
+  };
+
+  let nominatimCalls = 0;
+  let osrmShouldFail = false;
+  const fakeHttp = {
+    get: async (url, opts) => {
+      if (url.includes('nominatim.openstreetmap.org')) {
+        nominatimCalls++;
+        const q = String(opts?.params?.q || '');
+        if (q.includes('Via Roma')) {
+          return { data: [{ lat: '45.4642', lon: '9.1900', display_name: 'Via Roma 1, Milano' }] };
+        }
+        if (q.includes('Piazza Duomo')) {
+          return { data: [{ lat: '45.4641', lon: '9.1919', display_name: 'Piazza Duomo 1, Milano' }] };
+        }
+        return { data: [] };
+      }
+      if (url.includes('photon.komoot.io')) {
+        return { data: { features: [] } };
+      }
+      if (url.includes('router.project-osrm.org')) {
+        if (osrmShouldFail) throw new Error('OSRM timeout');
+        return {
+          data: {
+            routes: [{
+              distance: 1200,
+              geometry: {
+                coordinates: [[9.1900, 45.4642], [9.1910, 45.46415], [9.1919, 45.4641]]
+              }
+            }]
+          }
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }
+  };
+
+  const geo = new TripsGeoService({ db: fakeDb, httpClient: fakeHttp, nominatimDelayMs: 0 });
+  const r1 = await geo.resolveDailyRoute([daily.trips[0]]);
+  assert.equal(nominatimCalls, 2);
+  assert.ok(savedKeys.includes(GEOCODE_CACHE_KEY));
+  assert.equal(r1.legs.length, 1);
+  assert.equal(r1.legs[0].isFallback, false);
+  // Conversione GeoJSON [lng, lat] -> Leaflet [lat, lng]
+  assert.deepEqual(r1.legs[0].geometry[0], [45.4642, 9.19]);
+  assert.equal(r1.stops.length, 2);
+  assert.ok(Array.isArray(r1.bounds) && r1.bounds.length === 2);
+
+  // Seconda chiamata con cache TiDB già popolata -> 0 chiamate Nominatim
+  const geo2 = new TripsGeoService({ db: fakeDb, httpClient: fakeHttp, nominatimDelayMs: 0 });
+  osrmShouldFail = true;
+  const r2 = await geo2.resolveDailyRoute([daily.trips[0]]);
+  assert.equal(nominatimCalls, 2);
+  assert.equal(r2.cachedCount, 2);
+  assert.equal(r2.legs[0].isFallback, true);
+  assert.equal(r2.legs[0].geometry.length, 2);
+
+  // Nessun file cache indirizzi su disco
+  assert.equal(fs.existsSync(path.join(root, 'volvo-trips-geocode-cache.json')), false);
+
+  // 4. Guardrail rotte backend & frontend Vue 3 + Leaflet
+  const evRoutesSrc = fs.readFileSync(path.join(root, 'src/routes/ev-climate-energy.routes.js'), 'utf8');
+  for (const ep of ['/api/ev-climate/volvo/trips/calendar', '/api/ev-climate/volvo/trips/daily', '/api/ev-climate/volvo/trips/daily/route']) {
+    assert.ok(evRoutesSrc.includes(ep), `ev-climate-energy.routes.js deve esporre ${ep}`);
+  }
+
+  const timelineVueSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvDailyTimeline.vue'), 'utf8');
+  assert.ok(timelineVueSrc.includes("from 'leaflet'"), 'EvDailyTimeline.vue deve importare leaflet');
+  assert.ok(timelineVueSrc.includes('L.divIcon'), 'EvDailyTimeline.vue deve usare L.divIcon per i pin numerati');
+  assert.ok(timelineVueSrc.includes('tile.openstreetmap.org'), 'EvDailyTimeline.vue deve usare tile OpenStreetMap Standard senza API key');
+  assert.ok(timelineVueSrc.includes('ev-map-dark'), 'EvDailyTimeline.vue deve applicare classe ev-map-dark per il tema scuro');
+  assert.ok(!timelineVueSrc.includes('basemaps.cartocdn.com'), 'EvDailyTimeline.vue non deve usare CartoDB che richiede API key');
+
+  const mobViewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/MobilityView.vue'), 'utf8');
+  assert.ok(mobViewSrc.includes('<EvDailyTimeline'), 'MobilityView.vue deve montare EvDailyTimeline');
+
+  const mobStoreSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/mobilityStore.js'), 'utf8');
+  assert.ok(mobStoreSrc.includes('/api/ev-climate/volvo/trips/daily/route'), 'mobilityStore.js deve chiamare /daily/route');
+
+  const bundleJsPath = path.join(root, 'public/vue/home-vue.js');
+  const bundleCssPath = path.join(root, 'public/vue/home-vue.css');
+  assert.ok(fs.existsSync(bundleJsPath), 'Bundle home-vue.js deve esistere');
+  assert.ok(fs.existsSync(bundleCssPath), 'Bundle home-vue.css deve esistere');
+  assert.ok(fs.readFileSync(bundleJsPath, 'utf8').includes('loadTimelineDay'), 'Bundle home-vue.js deve includere loadTimelineDay');
+  assert.ok(fs.readFileSync(bundleCssPath, 'utf8').includes('leaflet-container'), 'Bundle home-vue.css deve includere CSS Leaflet');
+
+  // 5. Guardrail #256: Referrer-Policy + Google Maps API (Mappa + Geocoding + Admin UI)
+  const serverSrc = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  assert.match(serverSrc, /referrerPolicy:\s*\{\s*policy:\s*'strict-origin-when-cross-origin'\s*\}/);
+
+  assert.ok(evRoutesSrc.includes('/api/ev-climate/volvo/trips/maps-config'), 'ev-climate-energy.routes.js deve esporre /maps-config');
+  assert.ok(timelineVueSrc.includes('maps.googleapis.com/maps/api/js'), 'EvDailyTimeline.vue deve supportare Google Maps JS SDK');
+  assert.ok(timelineVueSrc.includes('gm_authFailure'), 'EvDailyTimeline.vue deve gestire fallback automatico gm_authFailure verso Leaflet');
+  assert.ok(timelineVueSrc.includes('gmapInstance.getDiv() !== gmapContainerRef.value'), 'EvDailyTimeline.vue deve verificare il binding DOM Google Maps (#258)');
+  assert.ok(timelineVueSrc.includes('mapInstance.getContainer() !== mapContainerRef.value'), 'EvDailyTimeline.vue deve verificare il binding DOM Leaflet (#258)');
+  assert.ok(!timelineVueSrc.includes('v-if="store.timelineDailyLoading"'), 'EvDailyTimeline.vue non deve smontare la mappa durante il caricamento (#258)');
+
+  const adminEvSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+  assert.ok(adminEvSrc.includes('saveGoogleMapsKey') && adminEvSrc.includes('clearGoogleMapsKey'), 'admin-devices-ev.js deve esporre saveGoogleMapsKey/clearGoogleMapsKey');
+
+  // Test unitario saveMapsApiKey + Google Geocoding mockato + invalidazione notFound
+  const geoGoogle = new TripsGeoService({
+    db: {
+      getSetting: async (k, def) => (kvStoreMem[k] !== undefined ? kvStoreMem[k] : def),
+      saveSetting: async (k, val) => { kvStoreMem[k] = val; },
+      encryptSecret: (s) => `enc:${s}`,
+      decryptSecret: (s) => (String(s).startsWith('enc:') ? String(s).slice(4) : s)
+    },
+    httpClient: {
+      get: async (url) => {
+        if (url.includes('maps.googleapis.com/maps/api/geocode/json')) {
+          return {
+            data: {
+              status: 'OK',
+              results: [{ geometry: { location: { lat: 45.47, lng: 9.18 } }, formatted_address: 'Via Test 1, Milano' }]
+            }
+          };
+        }
+        return { data: [] };
+      }
+    },
+    nominatimDelayMs: 0
+  });
+  geoGoogle._geocodeCache['via test 1, milano'] = { notFound: true, cachedAt: Date.now() };
+  const savedCfg = await geoGoogle.saveMapsApiKey('AIzaFakeTestKey12345');
+  assert.equal(savedCfg.configured, true);
+  assert.equal(savedCfg.source, 'tidb');
+  assert.equal(geoGoogle._geocodeCache['via test 1, milano'], undefined, 'saveMapsApiKey deve pulire le entry notFound');
+  const gHit = await geoGoogle.geocodeAddress('Via Test 1, Milano');
+  assert.equal(gHit.coords.provider, 'google');
+  assert.equal(gHit.coords.lat, 45.47);
+});
+
+test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spatial e Cabina di Regia Vue', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const moduleRegistry = require('../src/module-registry');
+  const { MODULES_CATALOG, MODULE_GROUPS } = moduleRegistry;
+  const spatialEngine = require('../src/spatial-engine');
+  const twinklyLocal = require('../src/twinkly-local');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+  const { AIOrchestrator } = require('../src/ai-orchestrator');
+
+  const memDbStore = {};
+  const mockDb = {
+    get: async (k) => (memDbStore[k] !== undefined ? memDbStore[k] : null),
+    set: async (k, v) => { memDbStore[k] = v; }
+  };
+
+  await moduleRegistry.init({ db: mockDb, services: { twinklyLocal } });
+
+  // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
+  assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
+  assert.equal(MODULES_CATALOG.length, 20, 'Devono esistere 20 moduli nel catalogo');
+  const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
+  assert.equal(allDefaultPins.length, 52, 'spatialEngine.defaultPins deve contenere 52 pin');
+  for (const p of allDefaultPins) {
+    const mod = moduleRegistry.getModuleForPin(p.pin);
+    assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
+  }
+
+  // 2. core_system non disattivabile
+  await assert.rejects(
+    () => moduleRegistry.setModuleEnabled('core_system', false, { actor: 'test' }),
+    /Core Sistema/i,
+    'core_system non deve essere disattivabile'
+  );
+  assert.equal(moduleRegistry.isEnabled('core_system'), true);
+
+  // 3. Toggle twinkly -> OFF: Pin #51 sparisce in lettura, coordinate intatte, onCinemaEnter skipped
+  const prevTwinklyIp = twinklyLocal._ipOverride;
+  const prevTwinklySeasonal = twinklyLocal.state.seasonalEnabled;
+  twinklyLocal._ipOverride = '192.0.2.51';
+  twinklyLocal.state.seasonalEnabled = true;
+  const beforeTwinkly = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(beforeTwinkly.pins.some((p) => Number(p.pin) === 51), 'Pin #51 deve essere presente con twinkly ON');
+
+  await moduleRegistry.setModuleEnabled('twinkly', false, { actor: 'test' });
+  const afterTwinklyOff = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(!afterTwinklyOff.pins.some((p) => Number(p.pin) === 51), 'Pin #51 deve sparire con twinkly OFF');
+  assert.ok(spatialEngine.pins.some((p) => Number(p.pin) === 51), 'Le coordinate salvate in spatialEngine.pins devono restare intatte');
+  const cinemaSkip = await twinklyLocal.onCinemaEnter();
+  assert.equal(cinemaSkip.skipped, true, 'twinklyLocal.onCinemaEnter deve restituire skipped: true quando modulo OFF');
+
+  // 4. Toggle haier_ac -> OFF: service-status + AIOrchestrator (prompt, liveContext, executeAction)
+  const mockHaier = {
+    getStatus: () => ({
+      units: [{ id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 21, statusLabel: 'ON' }]
+    })
+  };
+  const orch = new AIOrchestrator({
+    moduleRegistry,
+    haierAc: mockHaier,
+    evClimateHub: { getUnifiedStatus: () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} }) },
+    hueLocal: { lights: [], motionSensor: {}, getVoiceCatalog: () => ({ rooms: [], scenes: [], lights: [], effects: [] }) },
+    securitySystem: { getStatus: () => ({ mode: 'disarmed' }) }
+  });
+
+  const snapWithHaier = evaluateServicesSnapshot({ moduleRegistry, haierAc: mockHaier });
+  assert.ok(snapWithHaier.some((s) => s.id === 'haier_ac'), 'service-status deve includere haier_ac quando ON');
+  assert.ok(orch._buildSystemPrompt().includes('controlHaierAc'), 'Prompt AI deve includere controlHaierAc quando ON');
+  assert.ok(orch._buildLiveHomeContext().includes('HaierAC:'), 'LiveContext AI deve includere HaierAC quando ON');
+
+  await moduleRegistry.setModuleEnabled('haier_ac', false, { actor: 'test' });
+  const snapWithoutHaier = evaluateServicesSnapshot({ moduleRegistry, haierAc: mockHaier });
+  assert.ok(!snapWithoutHaier.some((s) => s.id === 'haier_ac'), 'service-status deve escludere haier_ac quando OFF');
+  assert.ok(!orch._buildSystemPrompt().includes('controlHaierAc'), 'Prompt AI deve escludere controlHaierAc quando OFF');
+  assert.ok(!orch._buildLiveHomeContext().includes('HaierAC:'), 'LiveContext AI deve escludere HaierAC quando OFF');
+  const blockedExec = await orch.executeAction({ tool: 'controlHaierAc', args: { unit: 'salone', power: true } });
+  assert.equal(blockedExec.blockedByModule, true, 'executeAction deve bloccare tool di modulo OFF');
+
+  // 5. Riattivazione ON ripristina Pin #51 e servizi
+  await moduleRegistry.setModuleEnabled('twinkly', true, { actor: 'test' });
+  await moduleRegistry.setModuleEnabled('haier_ac', true, { actor: 'test' });
+  const restoredTwinkly = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(restoredTwinkly.pins.some((p) => Number(p.pin) === 51), 'Pin #51 deve tornare visibile alla riattivazione');
+  const restoredSnap = evaluateServicesSnapshot({ moduleRegistry, haierAc: mockHaier });
+  assert.ok(restoredSnap.some((s) => s.id === 'haier_ac'), 'service-status deve ripristinare haier_ac alla riattivazione');
+  twinklyLocal._ipOverride = prevTwinklyIp;
+  twinklyLocal.state.seasonalEnabled = prevTwinklySeasonal;
+
+  // 6. Verifica bundle Vue frontend
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('/api/system/modules'), 'Bundle home-vue.js deve contenere /api/system/modules');
+  assert.ok(bundleJs.includes('data-module-card'), 'Bundle home-vue.js deve contenere data-module-card');
+});
+
+test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, AdminCard & SearchCatalog)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  const moduleRegistry = require('../src/module-registry');
+  const { MODULES_CATALOG } = moduleRegistry;
+  const spatialEngine = require('../src/spatial-engine');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+
+  // Assicura tutti i moduli ON per la verifica integrale
+  await moduleRegistry.init({ db: { get: async () => null, set: async () => {} } });
+
+  // 1. 100% Pin Coverage
+  const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
+  assert.equal(allDefaultPins.length, 52, 'Devono esistere 52 pin di default');
+  for (const p of allDefaultPins) {
+    const mod = moduleRegistry.getModuleForPin(p.pin);
+    assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
+  }
+
+  // 2. 100% ServiceStatus Coverage (nessun servizio orfano)
+  const servicesSnap = evaluateServicesSnapshot({
+    moduleRegistry,
+    powerWatchdog: { getStatus: () => ({ state: { status: 'online' }, config: { enabled: true } }) },
+    emailSender: { getStatus: () => ({ configured: true }) }
+  });
+  const mappedServiceIds = new Set(['drive_sync']);
+  for (const mod of MODULES_CATALOG) {
+    for (const sid of (mod.serviceStatusIds || [])) mappedServiceIds.add(sid);
+  }
+  for (const srv of servicesSnap) {
+    assert.ok(
+      mappedServiceIds.has(srv.id),
+      `Guardrail #244: Servizio "${srv.id}" di service-status.js non è mappato in src/module-registry.js`
+    );
+  }
+
+  // 3. 100% Admin Card & Search Catalog Coverage
+  const catalogUrl = pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href;
+  const { ADMIN_SEARCH_CATALOG } = await import(catalogUrl);
+  assert.ok(Array.isArray(ADMIN_SEARCH_CATALOG) && ADMIN_SEARCH_CATALOG.length >= 30, 'ADMIN_SEARCH_CATALOG deve censire tutte le card Admin');
+
+  const catalogById = new Map(ADMIN_SEARCH_CATALOG.map((item) => [item.id, item]));
+  const moduleIdsSet = new Set(MODULES_CATALOG.map((m) => m.id));
+
+  for (const item of ADMIN_SEARCH_CATALOG) {
+    assert.ok(
+      moduleIdsSet.has(item.moduleId),
+      `Guardrail #244: Entry "${item.id}" in adminSearchCatalog.js referenzia moduleId inesistente "${item.moduleId}"`
+    );
+  }
+
+  const adminSourceFiles = [
+    path.join(root, 'public/js/admin.js'),
+    path.join(root, 'public/js/admin/admin-climate.js'),
+    path.join(root, 'public/js/admin/admin-devices-ev.js'),
+    path.join(root, 'public/js/admin/admin-security-nest.js'),
+    path.join(root, 'public/js/admin/admin-system-backbone.js'),
+    path.join(root, 'frontend/src/views/AdminView.vue')
+  ];
+  const foundCards = new Set();
+  const cardRegex = /data-admin-card="([^"]+)"/g;
+  for (const filePath of adminSourceFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    let match;
+    while ((match = cardRegex.exec(content)) !== null) {
+      foundCards.add(match[1]);
+    }
+  }
+  assert.ok(foundCards.size >= 30, `Trovate solo ${foundCards.size} card data-admin-card`);
+  for (const cardId of foundCards) {
+    assert.ok(
+      catalogById.has(cardId),
+      `Guardrail #244: Card data-admin-card="${cardId}" trovata nei file Admin ma assente da frontend/src/constants/adminSearchCatalog.js`
+    );
+  }
+  for (const item of ADMIN_SEARCH_CATALOG) {
+    assert.ok(
+      foundCards.has(item.id),
+      `Guardrail #244: Entry "${item.id}" presente in adminSearchCatalog.js ma nessun elemento data-admin-card="${item.id}" trovato nei template Admin`
+    );
+  }
+
+  // 4. Verifica riorganizzazione 4 sezioni / 11 schede + bundle Vue + AGENTS/DEVELOPMENT
+  const adminStoreSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/adminStore.js'), 'utf8');
+  assert.ok(adminStoreSrc.includes('ADMIN_SECTIONS'), 'adminStore.js deve esportare ADMIN_SECTIONS');
+  for (const tabId of ['modules', 'climate', 'lights', 'media_home', 'security', 'floorplan', 'energy', 'ev', 'apps', 'system', 'logs']) {
+    assert.ok(adminStoreSrc.includes(`'${tabId}'`), `adminStore.js deve includere la scheda '${tabId}'`);
+  }
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('Modulo OFF'), 'Bundle home-vue.js deve includere il badge Modulo OFF · Attiva');
+
+  const agentsMd = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  const devMd = fs.readFileSync(path.join(root, 'DEVELOPMENT.md'), 'utf8');
+  assert.ok(agentsMd.includes('Regola Ferrea: Architettura Modulare Obbligatoria'), 'AGENTS.md deve contenere la Regola Ferrea');
+  assert.ok(devMd.includes('Conformità Modulare (#244)'), 'DEVELOPMENT.md deve contenere la checklist Conformità Modulare');
 });

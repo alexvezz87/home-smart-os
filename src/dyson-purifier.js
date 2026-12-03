@@ -481,6 +481,16 @@ class DysonPurifierClient {
     }, 60000);
   }
 
+  stopPolling() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stopPolling();
+  }
+
   async refreshStatus() {
     if (this.state.mqttConnected) {
       this.requestCurrentState();

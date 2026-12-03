@@ -292,6 +292,18 @@ class HueLocalManager extends EventEmitter {
     }, 3000);
   }
 
+  stopPolling() {
+    if (this.pollInterval) clearInterval(this.pollInterval);
+    this.pollInterval = null;
+    if (this.pairingInterval) clearInterval(this.pairingInterval);
+    this.pairingInterval = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stopPolling();
+  }
+
   async syncAll() {
     if (!this.apiKey) return false;
     try {

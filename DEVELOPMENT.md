@@ -160,6 +160,9 @@ Il progetto utilizza una separazione netta dei ruoli:
   - Connessione MySQL2 con TLS/SSL obbligatorio (`mysql2/promise`).
   - Separazione totale dal database di altri progetti (`dfn-laravel` resta completamente isolato).
   - Fallback grazioso in memoria/cache locale durante lo sviluppo offline.
+- **Modularità Obbligatoria (`ModuleRegistry` & Ricerca Unificata `#244`)**:
+  - Ogni dispositivo, Pin, servizio di stato (`src/service-status.js`), tool AI (`src/ai-orchestrator.js`) e pannello Admin deve essere censito in `src/module-registry.js` (con pausa a caldo non distruttiva su `kv_store`).
+  - Ogni card Admin deve esporre `data-admin-card="<id>"` ed essere registrata in `frontend/src/constants/adminSearchCatalog.js` (Single Source of Truth per la ricerca globale).
 
 ---
 
@@ -182,4 +185,5 @@ Prima di dichiarare completato qualsiasi task, verificare:
 - [ ] **Controllo Sicurezza Repo Pubblico**: Zero credenziali, token, VIN, POD/PDR o dati personali nel diff.
 - [ ] **Controllo Sintassi & Test**: `node -c server.js` e verifica funzionale superati.
 - [ ] **Documentazione Wiki aggiornata**: Aggiornati i file pertinenti in `wiki/` + riga in `wiki/Storico-Modifiche.md`.
+- [ ] **Conformità Modulare (#244)**: modulo/pin/servizio/tool AI registrati in `src/module-registry.js` (pausa non distruttiva) e card Admin censita con `data-admin-card` in `frontend/src/constants/adminSearchCatalog.js`.
 - [ ] **Report Finale nel file Task (`tasks/`)**: Compilato l'esito per il Cervello.

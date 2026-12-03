@@ -360,6 +360,93 @@ class FloorplanEngine {
           }
         } catch (_) {}
       });
+      es.addEventListener('samsung_tv:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.smartthingsTvId));
+          if (!pin) return;
+          pin.tv = { ...(pin.tv || {}), ...d, localConfigured: Boolean(d.configured) };
+          pin.localTvConfigured = Boolean(d.configured);
+          pin.localTvPaired = Boolean(d.paired);
+          pin.isOn = Boolean(d.isOn);
+          pin.online = Boolean(d.online || d.standbyMode);
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
+      es.addEventListener('smartthings:tv_state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.smartthingsTvId));
+          if (!pin) return;
+          pin.tv = d;
+          pin.isOn = Boolean(d.isOn);
+          pin.online = Boolean(d.online);
+          pin.pictureMode = d.pictureMode || null;
+          pin.inputSource = d.inputSource || null;
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
+      es.addEventListener('smartthings:soundbar_state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.soundbarId));
+          if (!pin) return;
+          pin.soundbar = { ...(pin.soundbar || {}), ...d, smartthingsConfigured: true };
+          if (d.soundMode !== undefined) pin.soundbar.soundMode = d.soundMode;
+          if (d.nightMode !== undefined) pin.soundbar.nightMode = d.nightMode;
+          if (d.voiceEnhancement !== undefined) pin.soundbar.voiceEnhancement = d.voiceEnhancement;
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
+      es.addEventListener('twinkly:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const pin = pins.find((p) => Boolean(p.twinklyId));
+          if (!pin) return;
+          pin.twinkly = d;
+          pin.online = Boolean(d.online);
+          pin.isOn = Boolean(d.online && d.isOn);
+          pin.brightness = d.brightness ?? 0;
+          pin.colorHex = d.colorHex || '#10b981';
+          this.render();
+          window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+          const drawer = document.getElementById('device-drawer');
+          if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(pin.pin)) {
+            window.deviceSheet.open(pin);
+          }
+        } catch (_) {}
+      });
     } catch (_) {}
   }
 
@@ -1549,6 +1636,25 @@ class FloorplanEngine {
         iconColor = '#64748b';
         stroke = isSelected ? '#22d3ee' : '#334155';
       }
+    } else if (p.category === 'light' && p.twinklyId) {
+      iconGlyph = '&#xf1bb;';
+      if (!p.online) {
+        iconColor = '#64748b';
+        fill = '#0f172a';
+        stroke = isSelected ? '#22d3ee' : '#334155';
+        subBadge = 'OFFLINE';
+      } else if (p.isOn) {
+        const activeHex = /^#[0-9a-f]{6}$/i.test(String(p.colorHex || '')) ? p.colorHex : '#10b981';
+        iconColor = activeHex;
+        fill = '#064e3b';
+        stroke = isSelected ? '#22d3ee' : activeHex;
+        subBadge = p.brightness !== undefined ? `${p.brightness}%` : 'ON';
+      } else {
+        iconColor = '#64748b';
+        fill = '#0f172a';
+        stroke = isSelected ? '#22d3ee' : '#334155';
+        subBadge = 'OFF';
+      }
     } else if (p.category === 'light') {
       iconGlyph = '&#xf0eb;';
       if (p.isOn) {
@@ -1621,6 +1727,8 @@ class FloorplanEngine {
       stroke = isSelected ? '#22d3ee' : '#c084fc';
       if (p.soundbarId) {
         subBadge = p.muted ? 'MUTO' : (p.volumePct != null ? `${p.volumePct}%` : (p.isOn ? 'ON' : 'STBY'));
+      } else if (p.smartthingsTvId) {
+        subBadge = p.isOn ? (p.inputSource ? String(p.inputSource).slice(0, 5).toUpperCase() : 'ON') : 'OFF';
       } else {
         subBadge = p.syncBoxId
           ? (p.isOn ? (p.syncBox?.mode ? String(p.syncBox.mode).toUpperCase().slice(0, 4) : 'SYNC') : 'SYNC')
@@ -1765,6 +1873,7 @@ class FloorplanEngine {
   resolveLightGlowHex(p) {
     const rawHex = String(p?.colorHex || '').trim();
     if (/^#[0-9a-f]{6}$/i.test(rawHex)) return rawHex.toLowerCase();
+    if (p?.twinklyId) return '#10b981';
     if (p?.pin === 23 || p?.pin === 25) return '#a855f7';
     if (p?.pin === 3) return '#38bdf8';
     return '#f59e0b';

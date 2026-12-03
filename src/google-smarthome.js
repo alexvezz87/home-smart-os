@@ -157,6 +157,10 @@ class GoogleSmartHomeManager {
     return this._deps.haierAc || require('./haier-ac');
   }
 
+  get twinklyLocal() {
+    return this._deps.twinklyLocal || require('./twinkly-local');
+  }
+
   _getHaierGoogleDevices() {
     return [
       {
@@ -206,7 +210,7 @@ class GoogleSmartHomeManager {
         syncStarted: Boolean(res?.syncStarted),
         tvPlugOff: Boolean(res?.tvPlugOff)
       });
-      this._announceComfortAsync(speech, { bypassQuietHours: false, playChime: true });
+      this._announceComfortAsync(speech, { bypassQuietHours: true, playChime: true });
     } else {
       await this.spatialEngine.deactivateCinemaMode();
       const speech = 'Modalità cinema disattivata, sincronizzazione luci fermata.';
@@ -214,7 +218,7 @@ class GoogleSmartHomeManager {
         source: 'Google Nest',
         deviceId: 'switch-cinema-mode'
       });
-      this._announceComfortAsync(speech, { bypassQuietHours: false, playChime: true });
+      this._announceComfortAsync(speech, { bypassQuietHours: true, playChime: true });
     }
   }
 
@@ -249,7 +253,7 @@ class GoogleSmartHomeManager {
       const ackText = intent === 'hot'
         ? 'Ricevuto, abbasso o spengo le zone in eccesso e ti aggiorno subito.'
         : 'Ricevuto, attivo il comfort termico e ti aggiorno tra un attimo.';
-      this._announceComfortAsync(ackText, { bypassQuietHours: false, playChime: true });
+      this._announceComfortAsync(ackText, { bypassQuietHours: true, playChime: true });
     }
 
     const res = await this.assistant.handleComfortBoost({
@@ -269,7 +273,7 @@ class GoogleSmartHomeManager {
       const finalText = res?.speech || res?.reply;
       if (finalText) {
         this._announceComfortAsync(finalText, {
-          bypassQuietHours: false,
+          bypassQuietHours: true,
           playChime: !hasWarmupSupport
         });
       }
@@ -910,7 +914,21 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   maxThresholdCelsius: 30
                 }
               }
-            }))
+            })),
+            ...(this.twinklyLocal?.isVisible?.()
+              ? [{
+                  id: 'twinkly-christmas-tree',
+                  type: 'action.devices.types.LIGHT',
+                  traits: ['action.devices.traits.OnOff', 'action.devices.traits.Brightness'],
+                  name: {
+                    defaultNames: ['Albero di Natale'],
+                    name: 'Albero di Natale',
+                    nicknames: ['Albero di Natale', 'Albero', 'Luci Albero', 'Twinkly']
+                  },
+                  willReportState: false,
+                  roomHint: 'Salone'
+                }]
+              : [])
           ]
         }
       };
@@ -946,6 +964,16 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
         }
         if (id === 'switch-volvo-status') {
           devicesMap[id] = { online: true, status: 'SUCCESS', on: false };
+          continue;
+        }
+        if (id === 'twinkly-christmas-tree') {
+          const tw = this.twinklyLocal?.getState?.() || {};
+          devicesMap[id] = {
+            online: Boolean(tw.online),
+            status: 'SUCCESS',
+            on: Boolean(tw.online && tw.isOn),
+            brightness: Number.isFinite(Number(tw.brightness)) ? Number(tw.brightness) : 0
+          };
           continue;
         }
         const haierDev = this._getHaierGoogleDevices().find((h) => h.id === id);
@@ -1051,7 +1079,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                 temperature: res?.temperature ?? null
               });
               if (res?.success === true || res?.action === 'comfort_boost_already_warm') {
-                this._announceComfortAsync(res);
+                this._announceComfortAsync(res, { bypassQuietHours: true });
                 commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
               } else {
                 commandResults.push({
@@ -1122,6 +1150,27 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                 continue;
               }
 
+              if (devId === 'twinkly-christmas-tree') {
+                const twState = this.twinklyLocal?.getState?.() || {};
+                if (!twState.online) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
+                  continue;
+                }
+                const turnOn = Boolean(exec?.params?.on);
+                await this.twinklyLocal.setPower(turnOn);
+                const updated = this.twinklyLocal.getState();
+                commandResults.push({
+                  ids: [devId],
+                  status: 'SUCCESS',
+                  states: {
+                    online: Boolean(updated.online),
+                    on: Boolean(updated.isOn),
+                    brightness: Number.isFinite(Number(updated.brightness)) ? Number(updated.brightness) : 0
+                  }
+                });
+                continue;
+              }
+
               const haierDev = this._getHaierGoogleDevices().find((h) => h.id === devId);
               if (haierDev) {
                 const haierUnits = Array.isArray(this.haierAc?.getStatus?.()?.units) ? this.haierAc.getStatus().units : [];
@@ -1187,7 +1236,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   switchId: devId,
                   clearedCount: resetRes?.clearedCount ?? 0
                 });
-                this._announceComfortAsync(resetRes);
+                this._announceComfortAsync(resetRes, { bypassQuietHours: true });
                 commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: false } });
               }
               continue;
@@ -1338,6 +1387,31 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
               } else {
                 commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'notSupported' });
               }
+              continue;
+            }
+
+            if (cmd === 'action.devices.commands.BrightnessAbsolute') {
+              if (devId === 'twinkly-christmas-tree') {
+                const twState = this.twinklyLocal?.getState?.() || {};
+                if (!twState.online) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
+                  continue;
+                }
+                const bri = Math.max(0, Math.min(100, Math.round(Number(exec?.params?.brightness ?? 100))));
+                await this.twinklyLocal.setBrightness(bri);
+                const updated = this.twinklyLocal.getState();
+                commandResults.push({
+                  ids: [devId],
+                  status: 'SUCCESS',
+                  states: {
+                    online: Boolean(updated.online),
+                    on: Boolean(updated.isOn),
+                    brightness: Number.isFinite(Number(updated.brightness)) ? Number(updated.brightness) : bri
+                  }
+                });
+                continue;
+              }
+              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
               continue;
             }
 

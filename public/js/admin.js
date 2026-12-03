@@ -15,7 +15,7 @@ class AdminManager {
     this.historyCategory = 'all';
     this.isCapturingBosch = false;
     this.currentBoschOAuthUrl = BOSCH_DEFAULT_OAUTH_URL;
-    this.activeTab = localStorage.getItem('admin_active_tab') || 'climate';
+    this.activeTab = localStorage.getItem('admin_active_tab') || 'modules';
     this.systemCategory = localStorage.getItem('admin_sys_category') || 'all';
     this.systemSearchQuery = '';
     this.globalSearchQuery = '';
@@ -79,13 +79,16 @@ class AdminManager {
   }
 
   _renderActiveServiceContent(tabId, data, ev, tidbConnected) {
-    switch (tabId) {
+    const normalized = tabId === 'plugs' ? 'energy' : tabId;
+    switch (normalized) {
       case 'climate': return this.renderClimatePane(data, ev);
       case 'lights': return this.renderLightsPane(data);
-      case 'plugs': return this.renderPlugsPane(data);
-      case 'ev': return this.renderEvPane(data, ev);
+      case 'media_home': return typeof this.renderMediaHomePane === 'function' ? this.renderMediaHomePane(data) : '';
       case 'security': return this.renderSecurityPane(data);
       case 'floorplan': return this.renderFloorplanPane(data);
+      case 'energy': return typeof this.renderEnergyPane === 'function' ? this.renderEnergyPane(data) : this.renderPlugsPane(data);
+      case 'ev': return this.renderEvPane(data, ev);
+      case 'apps': return typeof this.renderAppsPane === 'function' ? this.renderAppsPane(data) : '';
       case 'system': return this.renderSystemPane(data, tidbConnected);
       default: return this.renderClimatePane(data, ev);
     }
@@ -161,7 +164,7 @@ class AdminManager {
 
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     if (!isMobile && !this.activeTab) {
-      this.activeTab = localStorage.getItem('admin_active_tab') || 'climate';
+      this.activeTab = localStorage.getItem('admin_active_tab') || 'modules';
     }
 
     container.innerHTML = `
@@ -301,7 +304,6 @@ class AdminManager {
     }
     if (this.activeTab === 'system') {
       if (typeof this.applySystemFilters === 'function') this.applySystemFilters();
-      this.loadHistory();
       this.loadBackbonePanels();
     }
   }
@@ -312,7 +314,7 @@ class AdminManager {
 
   renderFloorplanPane(data) {
     return `
-      <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-5">
+      <div data-admin-card="floorplan-editor" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-5">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3 flex-wrap gap-3">
           <div class="flex items-center gap-2.5">
             <i class="fa-solid fa-map-pin text-amber-400 text-lg"></i>

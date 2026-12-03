@@ -107,6 +107,8 @@ function getInitialTab() {
 let feedbackTimer = null;
 let effectTimer = null;
 let tripsSearchDebounce = null;
+let dailyReqSeq = 0;
+let routeReqSeq = 0;
 
 export const useMobilityStore = defineStore('mobility', {
   state: () => ({
@@ -127,6 +129,19 @@ export const useMobilityStore = defineStore('mobility', {
     tripsLoading: false,
     tripsFilter: { year: 'all', month: 'all', search: '', limit: 60 },
     showTripsList: false,
+    tripsViewMode: 'timeline',
+    timelineCategory: 'all',
+    timelineDate: null,
+    timelineCalendar: null,
+    timelineCalendarLoading: false,
+    timelineDaily: null,
+    timelineDailyLoading: false,
+    timelineRoute: null,
+    timelineRouteLoading: false,
+    timelineRouteError: null,
+    selectedLegId: null,
+    mapsConfig: null,
+    mapsConfigLoaded: false,
     wallboxHistoryData: null,
     wallboxHistoryLoading: false,
     wallboxFilter: { year: 'all', month: 'all', limit: 60 },
@@ -465,8 +480,16 @@ export const useMobilityStore = defineStore('mobility', {
     async renderView() {
       this.syncViewportWidth();
       await this.refreshEvStatus({ fetchRemote: false });
-      if (this.activeTab === 'trips' && !this.tripsData && !this.tripsLoading) {
-        await this.loadTripsData();
+      if (this.activeTab === 'trips') {
+        if (!this.mapsConfigLoaded) {
+          this.loadMapsConfig();
+        }
+        if (!this.tripsData && !this.tripsLoading) {
+          await this.loadTripsData();
+        }
+        if (!this.timelineCalendar && !this.timelineCalendarLoading) {
+          await this.loadTimelineCalendar({ autoLoadDaily: true });
+        }
       } else if (this.activeTab === 'wallbox' && !this.wallboxHistoryData && !this.wallboxHistoryLoading) {
         await this.loadWallboxHistory();
       }
@@ -481,8 +504,16 @@ export const useMobilityStore = defineStore('mobility', {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('mobility_active_tab', this.activeTab);
       }
-      if (this.activeTab === 'trips' && !this.tripsData && !this.tripsLoading) {
-        this.loadTripsData();
+      if (this.activeTab === 'trips') {
+        if (!this.mapsConfigLoaded) {
+          this.loadMapsConfig();
+        }
+        if (!this.tripsData && !this.tripsLoading) {
+          this.loadTripsData();
+        }
+        if (!this.timelineCalendar && !this.timelineCalendarLoading) {
+          this.loadTimelineCalendar({ autoLoadDaily: true });
+        }
       } else if (this.activeTab === 'wallbox' && !this.wallboxHistoryData && !this.wallboxHistoryLoading) {
         this.loadWallboxHistory();
       }
@@ -758,6 +789,7 @@ export const useMobilityStore = defineStore('mobility', {
         } else {
           await this.loadTripsData();
         }
+        await this.loadTimelineCalendar({ autoLoadDaily: true });
         const total = json.data?.status?.totalTrips ?? this.tripsData?.tripsCount ?? 0;
         const msg = `Drive sincronizzato: ${total} viaggi`;
         this.setFeedback('ok', msg);
@@ -798,6 +830,146 @@ export const useMobilityStore = defineStore('mobility', {
 
     toggleTripsList() {
       this.showTripsList = !this.showTripsList;
+    },
+
+    setTripsViewMode(mode) {
+      this.tripsViewMode = mode === 'list' ? 'list' : 'timeline';
+      if (this.tripsViewMode === 'timeline' && !this.timelineCalendar && !this.timelineCalendarLoading) {
+        this.loadTimelineCalendar({ autoLoadDaily: true });
+      }
+    },
+
+    async loadMapsConfig(force = false) {
+      if (this.mapsConfigLoaded && !force) return this.mapsConfig;
+      try {
+        const res = await fetch('/api/ev-climate/volvo/trips/maps-config');
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.mapsConfig = json.data || null;
+          this.mapsConfigLoaded = true;
+          if (force && this.timelineDate) {
+            this.loadTimelineRoute(this.timelineDate);
+          }
+        }
+      } catch (_) {}
+      return this.mapsConfig;
+    },
+
+    async loadTimelineCalendar({ autoLoadDaily = true } = {}) {
+      if (!this.mapsConfigLoaded) {
+        this.loadMapsConfig();
+      }
+      this.timelineCalendarLoading = true;
+      try {
+        const params = new URLSearchParams({
+          category: String(this.timelineCategory || 'all')
+        });
+        const res = await fetch(`/api/ev-climate/volvo/trips/calendar?${params.toString()}`);
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.timelineCalendar = json.data || null;
+          if (autoLoadDaily) {
+            const targetDate = this.timelineDate || this.timelineCalendar?.latestDate || null;
+            await this.loadTimelineDay(targetDate);
+          }
+        }
+      } catch (_) {} finally {
+        this.timelineCalendarLoading = false;
+      }
+    },
+
+    async loadTimelineDay(date = null) {
+      const seq = ++dailyReqSeq;
+      this.timelineDailyLoading = true;
+      this.selectedLegId = null;
+      this.timelineRouteError = null;
+      try {
+        const params = new URLSearchParams({
+          category: String(this.timelineCategory || 'all')
+        });
+        if (date) params.set('date', String(date));
+        const res = await fetch(`/api/ev-climate/volvo/trips/daily?${params.toString()}`);
+        const json = await res.json();
+        if (seq !== dailyReqSeq) return;
+        if (res.ok && json?.success && json.data) {
+          this.timelineDaily = json.data;
+          const resolvedDate = json.data.date || date || null;
+          this.timelineDate = resolvedDate;
+          if (Array.isArray(json.data.trips) && json.data.trips.length > 0 && resolvedDate) {
+            this.loadTimelineRoute(resolvedDate);
+          } else {
+            routeReqSeq++;
+            this.timelineRoute = null;
+            this.timelineRouteLoading = false;
+          }
+        }
+      } catch (_) {} finally {
+        if (seq === dailyReqSeq) {
+          this.timelineDailyLoading = false;
+        }
+      }
+    },
+
+    async loadTimelineRoute(date) {
+      const seq = ++routeReqSeq;
+      this.timelineRouteLoading = true;
+      this.timelineRouteError = null;
+      try {
+        const params = new URLSearchParams({
+          category: String(this.timelineCategory || 'all')
+        });
+        if (date) params.set('date', String(date));
+        const res = await fetch(`/api/ev-climate/volvo/trips/daily/route?${params.toString()}`);
+        const json = await res.json();
+        if (seq !== routeReqSeq) return;
+        if (res.ok && json?.success && json.data) {
+          this.timelineRoute = json.data;
+        } else {
+          this.timelineRoute = null;
+          this.timelineRouteError = json?.error || 'Impossibile calcolare il percorso sulla mappa.';
+        }
+      } catch (err) {
+        if (seq === routeReqSeq) {
+          this.timelineRoute = null;
+          this.timelineRouteError = err?.message || 'Errore di rete durante il caricamento mappa.';
+        }
+      } finally {
+        if (seq === routeReqSeq) {
+          this.timelineRouteLoading = false;
+        }
+      }
+    },
+
+    async setTimelineCategory(category) {
+      const normalized = ['all', 'Lavoro', 'Privati'].includes(category) ? category : 'all';
+      if (this.timelineCategory === normalized) return;
+      this.timelineCategory = normalized;
+      await this.loadTimelineCalendar({ autoLoadDaily: true });
+    },
+
+    stepTimelineDay(direction) {
+      const target = direction < 0 ? this.timelineDaily?.prevDate : this.timelineDaily?.nextDate;
+      if (target) {
+        this.loadTimelineDay(target);
+      }
+    },
+
+    openDayInTimeline(dateStr) {
+      if (!dateStr) return;
+      this.tripsViewMode = 'timeline';
+      if (this.tripsFilter.search) {
+        this.tripsFilter.search = '';
+      }
+      if (this.timelineCategory !== 'all') {
+        this.timelineCategory = 'all';
+        this.loadTimelineCalendar({ autoLoadDaily: false }).then(() => this.loadTimelineDay(dateStr));
+      } else {
+        this.loadTimelineDay(dateStr);
+      }
+    },
+
+    selectTimelineLeg(tripId) {
+      this.selectedLegId = this.selectedLegId === tripId ? null : tripId;
     },
 
     async loadWallboxHistory() {

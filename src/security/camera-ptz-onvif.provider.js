@@ -277,6 +277,15 @@ module.exports = {
 
     this.saveConfig();
 
+    if (targetMode === 'away') {
+      try {
+        const spatialEngine = require('../spatial-engine');
+        if (spatialEngine && typeof spatialEngine.shutdownEntertainmentArea === 'function') {
+          spatialEngine.shutdownEntertainmentArea('fuori_casa').catch(() => {});
+        }
+      } catch (_) {}
+    }
+
     const desc = targetMode === 'home'
       ? '🏠 Modalità "A Casa" inserita: telecamere in Privacy Mode (obiettivi ruotati/oscurati).'
       : '🚨 Modalità "Fuori Casa / Notte" inserita: telecamere armate e rilevamento movimento ONVIF attivo.';

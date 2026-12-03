@@ -357,15 +357,154 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const sb = services.samsungSoundbar || require('../samsung-soundbar');
       const cur = sb.getState();
-      if (!cur.configured) {
+      if (!cur.configured && !cur.smartthingsConfigured) {
         return res.status(503).json({ success: false, error: 'Samsung Soundbar non configurata' });
       }
-      const { volumePct, muted, stopCast } = req.body || {};
-      const result = await sb.control({ volumePct, muted, stopCast });
+      const {
+        volumePct, muted, stopCast,
+        power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
+        cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
+      } = req.body || {};
+      const result = await sb.control({
+        volumePct, muted, stopCast,
+        power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
+        cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
+      });
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
       return res.status(code).json({ success: false, error: String(error?.message || 'Errore controllo Soundbar') });
+    }
+  });
+
+  // 0k-bis. Samsung SmartThings API (OAuth2 + Discovery + Samsung TV #52 + Spegnimento Coordinato)
+  app.get('/api/smartthings/status', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      if (String(req.query?.refresh || '') === '1') {
+        const status = await st.refreshState();
+        return res.json({ success: true, ...status });
+      }
+      return res.json({ success: true, ...st.getPublicStatus() });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore stato SmartThings') });
+    }
+  });
+
+  app.get('/api/smartthings/discover', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const result = await st.discoverDevices();
+      return res.json({ success: true, ...result, status: st.getPublicStatus() });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 500;
+      return res.status(code).json({ success: false, error: String(error?.message || 'Errore discovery SmartThings') });
+    }
+  });
+
+  app.get('/api/smartthings/oauth/url', (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const base = typeof services.getRequestBaseUrl === 'function' ? services.getRequestBaseUrl(req) : '';
+      const url = st.getOAuthUrl(base);
+      return res.json({ success: true, url });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: String(error?.message || 'Errore URL OAuth2 SmartThings') });
+    }
+  });
+
+  app.post('/api/smartthings/config', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const status = await st.saveConfig(req.body || {});
+      return res.json({ success: true, status });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: String(error?.message || 'Errore configurazione SmartThings') });
+    }
+  });
+
+  // 0k-ter. Samsung Smart TV Locale (Tizen :8001/:8002 + Wake-on-LAN)
+  app.get('/api/samsung-tv/state', async (req, res) => {
+    try {
+      const tv = services.samsungTvLocal || require('../samsung-tv-local');
+      if (String(req.query?.refresh || '') === '1') {
+        const state = await tv.refreshState();
+        return res.json({ success: true, ...state });
+      }
+      return res.json({ success: true, ...tv.getState() });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore lettura stato Samsung TV locale') });
+    }
+  });
+
+  app.post('/api/samsung-tv/control', async (req, res) => {
+    try {
+      const tv = services.samsungTvLocal || require('../samsung-tv-local');
+      const result = await tv.control(req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 503;
+      return res.status(code).json({ success: false, error: String(error?.message || 'Errore controllo Samsung TV locale') });
+    }
+  });
+
+  app.post('/api/smartthings/tv/control', async (req, res) => {
+    try {
+      const st = services.smartthings || require('../smartthings');
+      const body = req.body || {};
+      const stPub = st.getPublicStatus?.() || {};
+      const tvLocal = services.samsungTvLocal || require('../samsung-tv-local');
+      if ((!stPub.authMode || stPub.authMode === 'none') && tvLocal?.getState?.()?.configured && (typeof body.power === 'boolean' || body.inputSource === 'HDMI1')) {
+        const result = await tvLocal.control({
+          ...(typeof body.power === 'boolean' ? { power: body.power } : {}),
+          ...(body.inputSource === 'HDMI1' ? { switchToGoogleTv: true } : {})
+        });
+        return res.json({ success: true, ...result });
+      }
+      const result = await st.controlTv(body);
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 503;
+      return res.status(code).json({ success: false, error: String(error?.message || 'Errore controllo Samsung TV') });
+    }
+  });
+
+  app.post('/api/smartthings/shutdown', async (req, res) => {
+    try {
+      const se = services.spatialEngine || require('../spatial-engine');
+      const reason = String(req.body?.reason || 'manual');
+      const result = await se.shutdownEntertainmentArea(reason);
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore spegnimento coordinato') });
+    }
+  });
+
+  // 0l. Twinkly Strings 500 RGBW (Locale HTTP /xled/v1/*)
+  app.get('/api/twinkly/state', async (req, res) => {
+    try {
+      const tw = services.twinklyLocal || require('../twinkly-local');
+      if (String(req.query?.refresh || '') === '1') {
+        const state = await tw.refreshState();
+        return res.json({ success: true, ...state });
+      }
+      return res.json({ success: true, ...tw.getState() });
+    } catch (error) {
+      return res.status(500).json({ success: false, error: String(error?.message || 'Errore lettura stato Twinkly') });
+    }
+  });
+
+  app.post('/api/twinkly/control', async (req, res) => {
+    try {
+      const tw = services.twinklyLocal || require('../twinkly-local');
+      const state = await tw.control(req.body || {});
+      return res.json({ success: true, state, ...state });
+    } catch (error) {
+      const code = Number(error?.statusCode) || 503;
+      const ip = String(process.env.TWINKLY_TREE_IP || '').trim();
+      let msg = String(error?.message || 'Errore controllo Twinkly');
+      if (ip) msg = msg.split(ip).join('[HOST]');
+      return res.status(code).json({ success: false, error: msg });
     }
   });
 
@@ -374,22 +513,37 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const {
         mcp, merossEnergy, securitySystem, pantumPrinter,
-        lgThinq, dysonPurifier, haierAc, spatialEngine, evClimateHub,
-        climateOptimizer, iliadboxClient, getHomeAvatars
+        lgThinq, dysonPurifier, haierAc, smartthings, spatialEngine, evClimateHub,
+        climateOptimizer, iliadboxClient, getHomeAvatars, moduleRegistry
       } = services;
+      const modOn = (id) => !moduleRegistry || moduleRegistry.isEnabled(id);
       const snapshot = await mcp.getHomeSnapshot();
       const enriched = merossEnergy.enrichDevices(snapshot.devices);
       snapshot.devices = enriched.devices;
-      snapshot.energySummary = enriched.energySummary;
-      snapshot.security = securitySystem.getStatus();
-      snapshot.printer = pantumPrinter ? pantumPrinter.getStatus() : null;
-      snapshot.thinq = lgThinq ? lgThinq.getStatus() : null;
-      snapshot.dyson = dysonPurifier ? dysonPurifier.getStatus() : null;
-      snapshot.haierAc = haierAc ? haierAc.getStatus() : null;
+      snapshot.energySummary = modOn('meross_plugs') ? enriched.energySummary : null;
+      const rawSec = securitySystem.getStatus();
+      if (rawSec && Array.isArray(rawSec.cameras)) {
+        rawSec.cameras = rawSec.cameras.filter((cam) => {
+          const idOrName = `${cam?.id || ''} ${cam?.name || ''}`.toLowerCase();
+          const isBaby = idOrName.includes('baby') || idOrName.includes('ghb') || idOrName.includes('francesco');
+          return isBaby ? modOn('baby_monitor') : modOn('security_cameras');
+        });
+      }
+      snapshot.security = rawSec;
+      snapshot.printer = (modOn('pantum_printer') && pantumPrinter) ? pantumPrinter.getStatus() : null;
+      snapshot.thinq = (modOn('lg_thinq') && lgThinq) ? lgThinq.getStatus() : null;
+      snapshot.dyson = (modOn('dyson') && dysonPurifier) ? dysonPurifier.getStatus() : null;
+      snapshot.haierAc = (modOn('haier_ac') && haierAc) ? haierAc.getStatus() : null;
+      snapshot.smartthings = (modOn('cinema_media') && smartthings) ? smartthings.getPublicStatus() : null;
+      snapshot.twinkly = (modOn('twinkly') && services.twinklyLocal) ? services.twinklyLocal.getState() : null;
       snapshot.evClimate = evClimateHub.getUnifiedStatus(snapshot);
       snapshot.spatial = spatialEngine.getEnrichedMapState(snapshot);
-      snapshot.presence = iliadboxClient ? iliadboxClient.getPresenceState() : null;
-      snapshot.avatars = typeof getHomeAvatars === 'function' ? await getHomeAvatars() : { alex: null, cinzia: null };
+      snapshot.presence = (modOn('iliadbox_presence') && iliadboxClient) ? iliadboxClient.getPresenceState() : null;
+      snapshot.modules = moduleRegistry ? moduleRegistry.getPublicSnapshot() : null;
+      const includeAvatars = req.query?.includeAvatars === '1' || req.query?.includeAvatars === 'true';
+      if (includeAvatars) {
+        snapshot.avatars = typeof getHomeAvatars === 'function' ? await getHomeAvatars() : { alex: null, cinzia: null };
+      }
 
       const ws = climateOptimizer?.metrics?.weatherSummary || {};
       if (climateOptimizer && typeof climateOptimizer.fetchWeatherForecast === 'function') {
@@ -407,6 +561,12 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         sunny: ws.sunny ?? null,
         updatedAt: ws.updatedAt ?? null
       };
+      snapshot.logSummary = services.logger
+        ? {
+            errorCount: services.logger.getStatus().errorCount,
+            memoryCount: services.logger.getStatus().memoryCount
+          }
+        : { errorCount: 0, memoryCount: 0 };
 
       res.json({ success: true, data: snapshot });
     } catch (error) {
@@ -420,6 +580,39 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const { chandelierId, mode, brightness } = req.body;
       const result = await services.spatialEngine.setChandelierMode(chandelierId, mode, brightness);
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/spatial/chandelier/bulb', async (req, res) => {
+    try {
+      const { chandelierId, bulbName, targetState, on, state } = req.body || {};
+      const cleanChandelierId = String(chandelierId || '').trim();
+      const cleanBulbName = String(bulbName || '').trim();
+      if (!cleanChandelierId || !cleanBulbName) {
+        return res.status(400).json({
+          success: false,
+          error: 'Parametri chandelierId e bulbName obbligatori.'
+        });
+      }
+      let parsedTargetState;
+      const rawState = targetState !== undefined ? targetState : (on !== undefined ? on : state);
+      if (typeof rawState === 'boolean') {
+        parsedTargetState = rawState;
+      } else if (rawState === 'true' || rawState === 1 || rawState === '1') {
+        parsedTargetState = true;
+      } else if (rawState === 'false' || rawState === 0 || rawState === '0') {
+        parsedTargetState = false;
+      }
+
+      const result = await services.spatialEngine.toggleChandelierBulb(
+        cleanChandelierId,
+        cleanBulbName,
+        parsedTargetState,
+        { mcp: services.mcp }
+      );
       res.json(result);
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
@@ -500,7 +693,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         ? Boolean(req.body.on)
         : Boolean(req.body.state);
       await services.mcp.toggleDevice(id, targetState);
-      res.json({ success: true, message: `Dispositivo impostato a ${targetState ? 'acceso' : 'spento'}` });
+      res.json({ success: true, isOn: targetState, message: `Dispositivo impostato a ${targetState ? 'acceso' : 'spento'}` });
     } catch (error) {
       console.error('[API /api/device/toggle Error]:', error.message);
       res.status(500).json({ success: false, error: error.message });
@@ -566,7 +759,8 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const command = req.body?.command || req.body?.message || req.body?.text;
       const humanConfirmed = Boolean(req.body?.humanConfirmed);
-      const result = await services.processAssistantCommand(command, { humanConfirmed });
+      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+      const result = await services.processAssistantCommand(command, { humanConfirmed, history });
       res.json({ success: result?.success !== false, ...result });
     } catch (error) {
       console.error('[API /api/assistant Error]:', error.message);
@@ -579,6 +773,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/assistant/audio', async (req, res) => {
     try {
       const { audioBase64, mimeType, prompt, humanConfirmed } = req.body || {};
+      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
       if (!audioBase64) {
         return res.status(400).json({ success: false, error: 'audioBase64 mancante.' });
       }
@@ -586,7 +781,8 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         audioBase64,
         mimeType,
         prompt,
-        humanConfirmed: Boolean(humanConfirmed)
+        humanConfirmed: Boolean(humanConfirmed),
+        history
       });
       res.json({ success: result?.success !== false, ...result });
     } catch (error) {

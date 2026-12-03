@@ -96,10 +96,17 @@ class DeviceSheetManager {
     switch (p.category) {
       case 'light':
       case 'chandelier':
-        categoryIcon = p.category === 'chandelier' ? 'fa-wand-magic-sparkles' : 'fa-lightbulb';
-        categoryLabel = p.category === 'chandelier' ? 'Lampadario Multi-Bulbo' : 'Luce';
-        badgeColor = p.isOn ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-400';
-        bodyHtml = this.renderLightControls(p);
+        if (p.category === 'light' && p.twinklyId) {
+          categoryIcon = 'fa-tree';
+          categoryLabel = 'Twinkly Strings 500 RGBW';
+          badgeColor = p.isOn ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-400';
+          bodyHtml = this.renderTwinklyControls(p);
+        } else {
+          categoryIcon = p.category === 'chandelier' ? 'fa-wand-magic-sparkles' : 'fa-lightbulb';
+          categoryLabel = p.category === 'chandelier' ? 'Lampadario Multi-Bulbo' : 'Luce';
+          badgeColor = p.isOn ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-400';
+          bodyHtml = this.renderLightControls(p);
+        }
         break;
 
       case 'thermostat':
@@ -177,7 +184,9 @@ class DeviceSheetManager {
         categoryIcon = p.soundbarId ? 'fa-volume-high' : 'fa-tv';
         categoryLabel = p.soundbarId
           ? 'Samsung Soundbar 5.1.2'
-          : (p.syncBoxId ? 'Philips Hue Play HDMI Sync Box 4K' : 'TV / Intrattenimento');
+          : (p.syncBoxId
+            ? 'Philips Hue Play HDMI Sync Box 4K'
+            : (p.smartthingsTvId ? 'Samsung Smart TV (SmartThings)' : 'TV / Intrattenimento'));
         badgeColor = p.isOn
           ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
           : 'bg-slate-800 text-slate-400';
@@ -185,7 +194,9 @@ class DeviceSheetManager {
           ? this.renderSoundbarControls(p)
           : (p.syncBoxId
             ? this.renderHueSyncBoxControls(p)
-            : `${p.poweredOffByPlug ? `<div class="mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">🔌 Presa televisione spenta (#22) — nessuna alimentazione</div>` : ''}<div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-center text-xs text-slate-400">Nessun controllo specifico per questa TV.</div>`);
+            : (p.smartthingsTvId
+              ? this.renderSamsungTvControls(p)
+              : `${p.poweredOffByPlug ? `<div class="mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">🔌 Presa televisione spenta (#22) — nessuna alimentazione</div>` : ''}<div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-center text-xs text-slate-400">Nessun controllo specifico per questa TV.</div>`));
         break;
 
       default:
@@ -339,6 +350,62 @@ class DeviceSheetManager {
           </div>
         </div>
       ` : ''}
+
+      ${isChandelier ? (() => {
+        const bulbs = Array.isArray(p.bulbs) && p.bulbs.length
+          ? p.bulbs
+          : (p.hueNames || []).map((name) => ({ name, isOn: false, brightness: 0 }));
+        const activeBulbs = bulbs.filter((b) => Boolean(b.isOn)).length;
+        const totalBulbs = bulbs.length;
+        const safeChandelierId = this.escapeHtml(String(p.chandelierId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        const rowsHtml = bulbs.map((b) => {
+          const isBulbOn = Boolean(b.isOn);
+          const bulbBri = Math.max(0, Math.min(100, Number(b.brightness || (isBulbOn ? 100 : 0))));
+          const hasHex = isBulbOn && b.colorHex && /^#[0-9a-f]{6}$/i.test(String(b.colorHex).trim());
+          const iconStyle = hasHex
+            ? `style="background-color: ${b.colorHex}26; color: ${b.colorHex}; border-color: ${b.colorHex}66;"`
+            : '';
+          const iconCls = isBulbOn
+            ? (hasHex ? 'border' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40')
+            : 'bg-slate-800 text-slate-500 border border-slate-700/60';
+          const safeBulbName = this.escapeHtml(String(b.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+          return `
+            <div class="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl bg-slate-950/70 border border-slate-800/90">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div ${iconStyle} class="w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0 transition-colors ${iconCls}">
+                  <i class="fa-solid fa-lightbulb"></i>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-slate-100 truncate">${this.escapeHtml(b.name)}</div>
+                  <div class="text-[10px] ${isBulbOn ? 'text-amber-300/90' : 'text-slate-500'} font-medium">
+                    ${isBulbOn ? `Accesa · ${bulbBri}%` : 'Spenta'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-pressed="${isBulbOn ? 'true' : 'false'}"
+                onclick="toggleChandelierBulbUi(${p.pin}, '${safeChandelierId}', '${safeBulbName}', ${!isBulbOn})"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-black tracking-wide transition-all active:scale-95 shrink-0 ${isBulbOn ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm' : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'}"
+              >
+                ${isBulbOn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-slate-200 flex items-center gap-1.5">
+                <i class="fa-regular fa-lightbulb text-amber-400"></i> Singole Luci (${activeBulbs}/${totalBulbs} accese)
+              </span>
+            </div>
+            <div class="space-y-1.5">
+              ${rowsHtml}
+            </div>
+          </div>
+        `;
+      })() : ''}
 
       ${isColorCapable ? `
         <!-- Selettore Colore & Palette RGB (Philips Hue Multicolor) -->
@@ -1570,6 +1637,97 @@ async function setChandelierModeUi(chandelierId, mode, brightness = 85) {
   }
 }
 
+async function toggleChandelierBulbUi(pinNum, chandelierId, bulbName, targetState) {
+  const pins = window.homeData?.spatial?.pins || [];
+  const p = pins.find((item) => item.pin === Number(pinNum));
+  const nextOn = Boolean(targetState);
+  const snapshot = p ? {
+    bulbs: Array.isArray(p.bulbs) ? p.bulbs.map((b) => ({ ...b })) : null,
+    isOn: p.isOn,
+    activeBulbs: p.activeBulbs,
+    totalBulbs: p.totalBulbs,
+    brightness: p.brightness
+  } : null;
+
+  const refreshUi = () => {
+    if (window.floorplan && typeof window.floorplan.render === 'function') {
+      window.floorplan.render();
+    }
+    if (p && window.deviceSheet?.currentPin?.pin === Number(pinNum)) {
+      window.deviceSheet.open(p);
+    }
+  };
+
+  if (p) {
+    const baseBulbs = Array.isArray(p.bulbs) && p.bulbs.length
+      ? p.bulbs.map((b) => ({ ...b }))
+      : (p.hueNames || []).map((name) => ({ name, isOn: false, brightness: 0 }));
+    const needle = String(bulbName || '').trim().toLowerCase();
+    p.bulbs = baseBulbs.map((b) => {
+      if (String(b.name || '').trim().toLowerCase() !== needle) return b;
+      return {
+        ...b,
+        isOn: nextOn,
+        brightness: nextOn ? (Number(b.brightness) > 0 ? Number(b.brightness) : 100) : 0
+      };
+    });
+    const onBulbs = p.bulbs.filter((b) => Boolean(b.isOn));
+    p.totalBulbs = p.bulbs.length;
+    p.activeBulbs = onBulbs.length;
+    p.isOn = onBulbs.length > 0;
+    p.brightness = onBulbs.length > 0
+      ? Math.round(onBulbs.reduce((s, b) => s + Number(b.brightness || 0), 0) / onBulbs.length)
+      : 0;
+    refreshUi();
+  }
+
+  try {
+    const res = await fetch('/api/spatial/chandelier/bulb', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chandelierId, bulbName, targetState: nextOn })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || `HTTP ${res.status}`);
+    }
+
+    if (p) {
+      if (Array.isArray(json.bulbs)) p.bulbs = json.bulbs;
+      if (json.activeBulbs !== undefined) p.activeBulbs = json.activeBulbs;
+      if (json.totalBulbs !== undefined) p.totalBulbs = json.totalBulbs;
+      if (json.chandelierOn !== undefined) p.isOn = Boolean(json.chandelierOn);
+      else if (json.activeBulbs !== undefined) p.isOn = Number(json.activeBulbs) > 0;
+      if (json.brightness !== undefined) p.brightness = json.brightness;
+      refreshUi();
+    }
+
+    if (typeof showToast === 'function') {
+      showToast(`${bulbName}: ${nextOn ? 'Accesa' : 'Spenta'}`, 'success');
+    }
+
+    if (typeof loadDashboard === 'function') {
+      await loadDashboard();
+      if (window.deviceSheet?.currentPin?.pin === Number(pinNum)) {
+        const updatedPin = window.homeData?.spatial?.pins?.find((item) => item.pin === Number(pinNum));
+        if (updatedPin) window.deviceSheet.open(updatedPin);
+      }
+    }
+  } catch (e) {
+    if (p && snapshot) {
+      p.bulbs = snapshot.bulbs;
+      p.isOn = snapshot.isOn;
+      p.activeBulbs = snapshot.activeBulbs;
+      p.totalBulbs = snapshot.totalBulbs;
+      p.brightness = snapshot.brightness;
+      refreshUi();
+    }
+    if (typeof showToast === 'function') {
+      showToast('Errore lampadina: ' + e.message, 'error');
+    }
+  }
+}
+
 async function togglePlugPin(pinNum, turnOn) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find(item => item.pin === Number(pinNum));
@@ -2077,6 +2235,7 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
   const mode = p.mode || 'cool';
   const fan = p.fanSpeed || 'auto';
   const swingOn = p.swing === 'vertical';
+  const quietOn = Boolean(p.quiet);
 
   const modes = [
     { id: 'cool', label: 'Freddo', icon: 'fa-snowflake', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
@@ -2141,7 +2300,7 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
 
       <div class="flex items-center justify-between gap-2">
         <div class="flex-1">
-          <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Ventola</div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Ventola${quietOn ? ' <span class="text-indigo-300 font-semibold normal-case">· Silenzioso attivo</span>' : ''}</div>
           <div class="grid grid-cols-4 gap-1.5">
             ${fans.map((f) => `
               <button onclick="controlHaierAcUi(${p.pin}, '${unitId}', { fanSpeed: '${f.id}' })"
@@ -2156,6 +2315,14 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
           <button onclick="controlHaierAcUi(${p.pin}, '${unitId}', { swing: ${!swingOn} })"
             class="px-3 py-1.5 rounded-lg border text-[11px] font-medium transition ${swingOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-200'}">
             ${swingOn ? 'Attivo' : 'Off'}
+          </button>
+        </div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Silenzioso</div>
+          <button onclick="controlHaierAcUi(${p.pin}, '${unitId}', { quiet: ${!quietOn} })"
+            class="px-3 py-1.5 rounded-lg border text-[11px] font-medium transition flex items-center gap-1 ${quietOn ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-200'}">
+            <i class="fa-solid fa-moon"></i>
+            <span>${quietOn ? 'Attivo' : 'Off'}</span>
           </button>
         </div>
       </div>
@@ -2202,13 +2369,20 @@ async function controlHaierAcUi(pinNum, unitId, payload) {
         if (unit.mode) pinObj.mode = unit.mode;
         if (unit.fanSpeed) pinObj.fanSpeed = unit.fanSpeed;
         if (unit.swing) pinObj.swing = unit.swing;
+        if (typeof unit.quiet === 'boolean') pinObj.quiet = unit.quiet;
         if (unit.statusLabel) pinObj.statusLabel = unit.statusLabel;
       } else {
         if (typeof payload.power === 'boolean') pinObj.isOn = payload.power;
-        else if (payload.mode || payload.targetTemperature != null || payload.fanSpeed) pinObj.isOn = true;
+        else if (payload.mode || payload.targetTemperature != null || payload.fanSpeed || typeof payload.quiet === 'boolean') pinObj.isOn = true;
         if (payload.targetTemperature != null) pinObj.targetTemperature = payload.targetTemperature;
         if (payload.mode) pinObj.mode = payload.mode;
         if (payload.fanSpeed) pinObj.fanSpeed = payload.fanSpeed;
+        if (typeof payload.quiet === 'boolean') {
+          pinObj.quiet = payload.quiet;
+          if (payload.quiet && !payload.fanSpeed) pinObj.fanSpeed = 'min';
+        } else if (payload.fanSpeed) {
+          pinObj.quiet = false;
+        }
         if (typeof payload.swing === 'boolean') pinObj.swing = payload.swing ? 'vertical' : 'off';
       }
       if (window.floorplan && typeof window.floorplan.render === 'function') {
@@ -2380,12 +2554,24 @@ window.controlHueSyncBoxUi = controlHueSyncBoxUi;
 
 DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
   const sb = p.soundbar || {};
-  const configured = Boolean(sb.configured);
+  const configured = Boolean(sb.configured || sb.smartthingsConfigured);
   const online = Boolean(sb.online ?? p.online);
   const isOn = Boolean(sb.isOn ?? p.isOn);
   const vol = Number.isFinite(Number(sb.volumePct ?? p.volumePct)) ? Number(sb.volumePct ?? p.volumePct) : 15;
   const muted = Boolean(sb.muted ?? p.muted);
   const castingApp = sb.castingApp || null;
+  const stConfigured = Boolean(sb.smartthingsConfigured);
+  const soundMode = sb.soundMode || '';
+  const soundModes = Array.isArray(sb.supportedSoundModes) && sb.supportedSoundModes.length > 0
+    ? sb.supportedSoundModes
+    : ['standard', 'surround', 'adaptive sound', 'game'];
+  const inputSource = sb.inputSource || '';
+  const inputSources = Array.isArray(sb.supportedInputSources) && sb.supportedInputSources.length > 0
+    ? sb.supportedInputSources
+    : ['D.IN', 'TV ARC', 'HDMI1', 'BT', 'WIFI'];
+  const nightMode = Boolean(sb.nightMode);
+  const voiceEnh = Boolean(sb.voiceEnhancement);
+  const autoNight = sb.autoNightModeEnabled !== false;
 
   return `
     <div class="space-y-3">
@@ -2399,13 +2585,20 @@ DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
           <div class="text-xs font-bold text-white">${sb.friendlyName || 'Q-Series Soundbar'}</div>
           <div class="text-[11px] ${!configured ? 'text-amber-300' : (online ? (isOn ? 'text-emerald-300' : 'text-slate-400') : 'text-rose-400')}">
             ${!configured ? 'Non configurata (.env)' : (online ? (isOn ? 'ON' : 'Standby') : 'Offline')}
+            ${soundMode ? ` · ${soundMode}` : ''}
             ${castingApp ? ` · Cast: ${castingApp}` : ''}
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1.5">
           <button onclick="refreshSoundbarUi(${p.pin})" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Aggiorna stato">
             <i class="fa-solid fa-rotate"></i>
           </button>
+          ${stConfigured ? `
+            <button onclick="controlSoundbarUi(${p.pin}, { power: ${!isOn} })"
+                    class="px-2.5 py-2 rounded-lg text-xs font-bold border transition-all ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'}">
+              ${isOn ? 'Spegni' : 'Accendi'}
+            </button>
+          ` : ''}
           <button onclick="controlSoundbarUi(${p.pin}, { muted: ${!muted} })"
                   class="px-3 py-2 rounded-lg text-xs font-bold border transition-all ${muted ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'}">
             ${muted ? 'Unmute' : 'Mute'}
@@ -2435,6 +2628,157 @@ DeviceSheetManager.prototype.renderSoundbarControls = function (p) {
           </button>
         ` : ''}
       </div>
+
+      ${stConfigured ? `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-purple-300"><i class="fa-solid fa-sliders mr-1"></i>Profili DSP SmartThings</span>
+            <button onclick="controlSoundbarUi(${p.pin}, { profile: 'cinema' })"
+                    class="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-400/40 text-[11px] font-bold">
+              🎬 Profilo Cinema
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Sound Mode</label>
+              <select onchange="controlSoundbarUi(${p.pin}, { soundMode: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${soundModes.map((m) => `<option value="${m}" ${String(soundMode).toLowerCase() === String(m).toLowerCase() ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Sorgente Audio</label>
+              <select onchange="controlSoundbarUi(${p.pin}, { inputSource: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${inputSources.map((s) => `<option value="${s}" ${String(inputSource).toLowerCase() === String(s).toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="controlSoundbarUi(${p.pin}, { nightMode: ${!nightMode} })"
+                    class="py-2 px-2.5 rounded-lg text-xs font-bold border transition-all ${nightMode ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/50' : 'bg-slate-800 text-slate-300 border-slate-700'}">
+              🌙 Night Mode: ${nightMode ? 'ON' : 'OFF'}
+            </button>
+            <button onclick="controlSoundbarUi(${p.pin}, { voiceEnhancement: ${!voiceEnh} })"
+                    class="py-2 px-2.5 rounded-lg text-xs font-bold border transition-all ${voiceEnh ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50' : 'bg-slate-800 text-slate-300 border-slate-700'}">
+              🗣️ Dialoghi: ${voiceEnh ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          <label class="flex items-center justify-between text-[11px] text-slate-300 pt-1 border-t border-slate-800 cursor-pointer">
+            <span>Auto Night Mode serale (dopo le 22:30)</span>
+            <input type="checkbox" ${autoNight ? 'checked' : ''} onchange="controlSoundbarUi(${p.pin}, { autoNightModeEnabled: this.checked })" class="accent-indigo-400" />
+          </label>
+        </div>
+      ` : `
+        <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400">
+          Collega SmartThings in <span class="text-cyan-300 font-semibold">Sistema &amp; DB</span> per sbloccare Sound Mode, Night Mode, Voice Enhancement e sorgenti HDMI/eARC.
+        </div>
+      `}
+    </div>
+  `;
+};
+
+DeviceSheetManager.prototype.renderSamsungTvControls = function (p) {
+  const tv = p.tv || {};
+  const localConfigured = Boolean(p.localTvConfigured || tv.localConfigured);
+  const stConnected = Boolean(p.smartthingsConnected || tv.smartthingsConnected);
+  const configured = localConfigured || Boolean(p.smartthingsConfigured || tv.configured);
+  const paired = Boolean(p.localTvPaired ?? tv.paired);
+  const online = Boolean(tv.online ?? p.online);
+  const isOn = Boolean(tv.isOn ?? p.isOn);
+  const pictureMode = tv.pictureMode || p.pictureMode || '';
+  const picModes = Array.isArray(tv.supportedPictureModes) && tv.supportedPictureModes.length > 0
+    ? tv.supportedPictureModes
+    : ['FILMMAKER MODE', 'Film', 'Standard', 'Naturale', 'Dinamica'];
+  const inputSource = tv.inputSource || p.inputSource || 'HDMI1';
+  const inputSources = Array.isArray(tv.supportedInputSources) && tv.supportedInputSources.length > 0
+    ? tv.supportedInputSources
+    : ['HDMI1', 'HDMI2', 'HDMI3', 'dtv'];
+
+  const statusText = p.poweredOffByPlug
+    ? 'Presa TV #22 spenta'
+    : (!configured
+      ? 'Non configurata'
+      : (isOn
+        ? (localConfigured ? 'Accesa (Tizen LAN)' : 'Accesa')
+        : (localConfigured ? 'Standby (Pronta WoL)' : (online ? 'Standby' : 'Offline'))));
+
+  return `
+    <div class="space-y-3">
+      ${p.poweredOffByPlug ? `
+        <div class="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
+          🔌 Presa televisione spenta (#22) — nessuna alimentazione
+        </div>
+      ` : ''}
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-bold text-white">${tv.name || 'Samsung Smart TV'}</div>
+          <div class="text-[11px] text-slate-400">Display Google TV Streamer (HDMI1)</div>
+          <div class="text-[11px] ${!configured ? 'text-amber-300' : (isOn ? 'text-emerald-300' : 'text-slate-400')}">
+            ${statusText}${pictureMode ? ` · ${pictureMode}` : ''}${inputSource ? ` · ${inputSource}` : ''}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="refreshSamsungTvUi(${p.pin})" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Aggiorna stato">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+          <button onclick="controlSamsungTvUi(${p.pin}, { power: ${!isOn} })"
+                  class="px-3 py-2 rounded-lg text-xs font-bold border transition-all ${isOn ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border-indigo-400/40'}">
+            ${isOn ? 'Spegni TV' : 'Accendi TV (WoL)'}
+          </button>
+        </div>
+      </div>
+
+      ${localConfigured ? `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="controlSamsungTvUi(${p.pin}, { switchToGoogleTv: true, local: true })"
+                    class="py-2 px-2.5 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/40 text-xs font-bold">
+              🎯 Torna su HDMI1 (Google TV)
+            </button>
+            <button onclick="coordinatedShutdownTvUi(${p.pin})"
+                    class="py-2 px-2.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-200 border border-rose-500/40 text-xs font-bold">
+              🌙 Spegni Tutto Cinema
+            </button>
+          </div>
+          ${!paired ? `
+            <div class="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+              <span class="text-[11px] text-amber-300">Conferma "Consenti" sul popup della TV al primo abbinamento</span>
+              <button onclick="controlSamsungTvUi(${p.pin}, { pair: true, local: true })"
+                      class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/40 text-[11px] font-bold shrink-0">
+                🔗 Abbina Telecomando (1 volta)
+              </button>
+            </div>
+          ` : `
+            <div class="text-[10px] text-emerald-400/90">✓ Telecomando Tizen LAN abbinato (nessuna scadenza)</div>
+          `}
+        </div>
+      ` : ''}
+
+      ${stConnected ? `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Picture Mode ${tv.pictureModeWritable === false ? '(Sola lettura)' : ''}</label>
+              <select onchange="controlSamsungTvUi(${p.pin}, { pictureMode: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${picModes.map((m) => `<option value="${m}" ${String(pictureMode).toLowerCase() === String(m).toLowerCase() ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">Sorgente HDMI</label>
+              <select onchange="controlSamsungTvUi(${p.pin}, { inputSource: this.value })"
+                      class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                ${inputSources.map((s) => `<option value="${s}" ${String(inputSource).toLowerCase() === String(s).toLowerCase() ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <button onclick="controlSamsungTvUi(${p.pin}, { pictureMode: 'Filmmaker Mode' })"
+                  class="w-full py-2 px-2.5 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-400/40 text-xs font-bold">
+            🎬 Filmmaker Mode
+          </button>
+        </div>
+      ` : ''}
     </div>
   `;
 };
@@ -2485,8 +2829,84 @@ async function controlSoundbarUi(pinNum, payload) {
   }
 }
 
+async function refreshSamsungTvUi(pinNum) {
+  try {
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    const useLocal = Boolean(pin?.localTvConfigured || pin?.tv?.localConfigured || !pin?.smartthingsConnected);
+    const res = await fetch(useLocal ? '/api/samsung-tv/state?refresh=1' : '/api/smartthings/status?refresh=1').then((r) => r.json());
+    if (!res.success) return;
+    const tv = res.tv || res;
+    if (pin) {
+      pin.tv = { ...(pin.tv || {}), ...tv };
+      pin.isOn = Boolean(tv.isOn);
+      pin.online = Boolean(tv.online || tv.standbyMode);
+      if (tv.paired !== undefined) pin.localTvPaired = Boolean(tv.paired);
+      if (tv.pictureMode) pin.pictureMode = tv.pictureMode;
+      if (tv.inputSource) pin.inputSource = tv.inputSource;
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+  } catch (_) {}
+}
+
+async function controlSamsungTvUi(pinNum, payload) {
+  try {
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    const useLocal = Boolean(payload?.local || (pin?.localTvConfigured && !payload?.pictureMode && (!payload?.inputSource || payload?.inputSource === 'HDMI1')));
+    const endpoint = useLocal ? '/api/samsung-tv/control' : '/api/smartthings/tv/control';
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then((r) => r.json());
+    if (!res.success) {
+      if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Samsung TV', 'error');
+      return;
+    }
+    const tv = res.state || res;
+    if (pin) {
+      pin.tv = { ...(pin.tv || {}), ...tv };
+      pin.isOn = Boolean(tv.isOn);
+      pin.online = Boolean(tv.online || tv.standbyMode);
+      if (tv.paired !== undefined) pin.localTvPaired = Boolean(tv.paired);
+      if (tv.pictureMode) pin.pictureMode = tv.pictureMode;
+      if (tv.inputSource) pin.inputSource = tv.inputSource;
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+    if (res.paired && payload?.pair && typeof showToast === 'function') {
+      showToast('Samsung TV abbinata in LAN con successo!', 'success');
+    } else if (Array.isArray(res.warnings) && res.warnings.length > 0 && typeof showToast === 'function') {
+      showToast(res.warnings[0], 'warning');
+    }
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore Samsung TV: ' + e.message, 'error');
+  }
+}
+
+async function coordinatedShutdownTvUi(pinNum) {
+  try {
+    const res = await fetch('/api/smartthings/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'ui_manual' })
+    }).then((r) => r.json());
+    if (res.success && typeof showToast === 'function') {
+      showToast('Spegnimento coordinato TV + Soundbar + Sync Box eseguito', 'success');
+    }
+    await refreshSamsungTvUi(pinNum);
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore spegnimento coordinato: ' + e.message, 'error');
+  }
+}
+
 window.refreshSoundbarUi = refreshSoundbarUi;
 window.controlSoundbarUi = controlSoundbarUi;
+window.refreshSamsungTvUi = refreshSamsungTvUi;
+window.controlSamsungTvUi = controlSamsungTvUi;
+window.coordinatedShutdownTvUi = coordinatedShutdownTvUi;
 window.refreshThinqUi = refreshThinqUi;
 window.controlThinqDryerUi = controlThinqDryerUi;
 window.refreshPantumPrinterUi = refreshPantumPrinterUi;
@@ -2521,6 +2941,7 @@ window.setLightHexColor = setLightHexColor;
 window.previewHueColorUi = previewHueColorUi;
 window.flushHueColorUi = flushHueColorUi;
 window.setChandelierModeUi = setChandelierModeUi;
+window.toggleChandelierBulbUi = toggleChandelierBulbUi;
 window.togglePlugPin = togglePlugPin;
 window.roomOff = roomOff;
 window.ptzMove = ptzMove;
@@ -2530,5 +2951,210 @@ window.toggleVolvoLock = toggleVolvoLock;
 window.toggleVolvoClimate = toggleVolvoClimate;
 window.toggleWallboxCharging = toggleWallboxCharging;
 window.setWallboxAmps = setWallboxAmps;
+
+DeviceSheetManager.prototype.renderTwinklyControls = function (p) {
+  const tw = p.twinkly || {};
+  const configured = Boolean(tw.configured);
+  const online = Boolean(tw.online ?? p.online);
+  const isOn = Boolean(online && (tw.isOn ?? p.isOn));
+  const mode = tw.mode || 'off';
+  const brightness = Number.isFinite(Number(tw.brightness)) ? Number(tw.brightness) : (Number(p.brightness) || 0);
+  const color = tw.color || { red: 0, green: 0, blue: 0, white: 255 };
+  const rgbHex = '#' + [color.red || 0, color.green || 0, color.blue || 0]
+    .map((v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).padStart(2, '0'))
+    .join('');
+  const whiteVal = Math.max(0, Math.min(255, Math.round(Number(color.white) || 0)));
+  const movies = Array.isArray(tw.movies) ? tw.movies : [];
+  const activeMovieId = tw.activeMovieId !== null && tw.activeMovieId !== undefined ? Number(tw.activeMovieId) : null;
+  const cinemaPolicy = tw.cinemaPolicy || 'dim_15';
+  const seasonalEnabled = tw.seasonalEnabled !== false;
+  const fwLabel = tw.fwVersion ? `v${tw.fwVersion}` : 'TWS500SPP1';
+
+  const cinemaPolicies = [
+    { id: 'dim_15', label: 'Dimming 15%' },
+    { id: 'warm_15', label: 'Bianco Caldo 15%' },
+    { id: 'off', label: 'Spegni' },
+    { id: 'ignore', label: 'Ignora' }
+  ];
+
+  const presets = [
+    { label: 'Bianco Caldo', red: 0, green: 0, blue: 0, white: 255, dot: '#fef3c7' },
+    { label: 'Rosso Natale', red: 255, green: 20, blue: 20, white: 0, dot: '#ef4444' },
+    { label: 'Verde Pino', red: 16, green: 185, blue: 80, white: 0, dot: '#10b981' },
+    { label: 'Oro', red: 255, green: 170, blue: 0, white: 80, dot: '#f59e0b' }
+  ];
+
+  return `
+    <div class="space-y-3">
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-bold text-white flex items-center gap-1.5">
+            <span>Albero di Natale</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${fwLabel}</span>
+          </div>
+          <div class="text-[11px] ${!configured ? 'text-amber-300' : (online ? (isOn ? 'text-emerald-300' : 'text-slate-400') : 'text-rose-400')}">
+            ${!configured ? 'Non configurato (.env)' : (online ? (isOn ? `Online · ${mode}` : 'Online · Spento') : 'Offline / scollegato')}
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="refreshTwinklyUi(${p.pin})" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Aggiorna stato">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+          <button onclick="controlTwinklyUi(${p.pin}, { on: ${!isOn} })"
+                  class="px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${isOn ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'}">
+            ${isOn ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+        <div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <span>Luminosità</span>
+            <span id="twinkly-bri-val-${p.pin}" class="font-mono text-emerald-300 font-bold">${brightness}%</span>
+          </div>
+          <input type="range" min="0" max="100" step="1" value="${brightness}"
+                 oninput="document.getElementById('twinkly-bri-val-${p.pin}').textContent = this.value + '%'"
+                 onchange="controlTwinklyUi(${p.pin}, { brightness: Number(this.value) })"
+                 class="w-full accent-emerald-500 cursor-pointer" />
+        </div>
+
+        ${movies.length > 0 ? `
+          <div>
+            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Effetti Salvati</div>
+            <div class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+              ${movies.map((m) => `
+                <button onclick="controlTwinklyUi(${p.pin}, { movieId: ${Number(m.id)} })"
+                        class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border text-left truncate transition-all ${activeMovieId === Number(m.id) && mode === 'movie' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60' : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800'}">
+                  ${String(m.name || ('Effetto ' + m.id)).replace(/</g, '&lt;')}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : `
+          <div class="text-[11px] text-slate-500 italic">Nessun effetto salvato rilevato sul dispositivo.</div>
+        `}
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold text-slate-400">Colore Statico RGBW</span>
+          <input id="twinkly-rgb-${p.pin}" type="color" value="${rgbHex}"
+                 onchange="applyTwinklyRgbwUi(${p.pin})"
+                 class="w-8 h-6 rounded bg-transparent border border-slate-700 cursor-pointer" />
+        </div>
+        <div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <span>Canale Bianco Caldo (W)</span>
+            <span id="twinkly-w-val-${p.pin}" class="font-mono text-amber-200 font-bold">${whiteVal}</span>
+          </div>
+          <input id="twinkly-w-${p.pin}" type="range" min="0" max="255" step="5" value="${whiteVal}"
+                 oninput="document.getElementById('twinkly-w-val-${p.pin}').textContent = this.value"
+                 onchange="applyTwinklyRgbwUi(${p.pin})"
+                 class="w-full accent-amber-300 cursor-pointer" />
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 pt-1">
+          ${presets.map((pr) => `
+            <button onclick="controlTwinklyUi(${p.pin}, { color: { red: ${pr.red}, green: ${pr.green}, blue: ${pr.blue}, white: ${pr.white} } })"
+                    class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${pr.dot}"></span>
+              <span class="truncate">${pr.label}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+        <div>
+          <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Comportamento in Modalità Cinema</div>
+          <select onchange="controlTwinklyUi(${p.pin}, { cinemaPolicy: this.value })"
+                  class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            ${cinemaPolicies.map((cp) => `
+              <option value="${cp.id}" ${cinemaPolicy === cp.id ? 'selected' : ''}>${cp.label}</option>
+            `).join('')}
+          </select>
+        </div>
+
+        <div class="flex items-center justify-between pt-1 border-t border-slate-800">
+          <div>
+            <div class="text-xs font-semibold text-slate-200">Modalità Stagionale</div>
+            <div class="text-[10px] text-slate-400">Mostra o archivia il pin dalla planimetria</div>
+          </div>
+          <button onclick="controlTwinklyUi(${p.pin}, { seasonalEnabled: ${!seasonalEnabled} })"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${seasonalEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
+            ${seasonalEnabled ? 'Visibile' : 'Archiviato'}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+function applyTwinklyRgbwUi(pinNum) {
+  const hexEl = document.getElementById(`twinkly-rgb-${pinNum}`);
+  const wEl = document.getElementById(`twinkly-w-${pinNum}`);
+  const hex = String(hexEl?.value || '#000000').replace('#', '');
+  const red = parseInt(hex.slice(0, 2), 16) || 0;
+  const green = parseInt(hex.slice(2, 4), 16) || 0;
+  const blue = parseInt(hex.slice(4, 6), 16) || 0;
+  const white = Math.max(0, Math.min(255, Number(wEl?.value ?? 0)));
+  return controlTwinklyUi(pinNum, { color: { red, green, blue, white } });
+}
+
+async function refreshTwinklyUi(pinNum) {
+  try {
+    const res = await fetch('/api/twinkly/state?refresh=1').then((r) => r.json());
+    if (!res.success) return;
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    if (pin) {
+      pin.twinkly = res;
+      pin.online = Boolean(res.online);
+      pin.isOn = Boolean(res.online && res.isOn);
+      pin.brightness = res.brightness ?? 0;
+      pin.colorHex = res.colorHex || '#10b981';
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+  } catch (_) {}
+}
+
+async function controlTwinklyUi(pinNum, payload) {
+  try {
+    const res = await fetch('/api/twinkly/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then((r) => r.json());
+    if (!res.success) {
+      if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Twinkly', 'error');
+      return;
+    }
+    const st = res.state || res;
+    if (st.seasonalEnabled === false) {
+      window.deviceSheet?.close?.();
+      if (typeof window.loadDashboard === 'function') window.loadDashboard();
+      return;
+    }
+    const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
+    if (pin) {
+      pin.twinkly = st;
+      pin.online = Boolean(st.online);
+      pin.isOn = Boolean(st.online && st.isOn);
+      pin.brightness = st.brightness ?? 0;
+      pin.colorHex = st.colorHex || '#10b981';
+      window.floorplan?.render?.();
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+      window.deviceSheet?.open?.(pin);
+    }
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore Twinkly: ' + e.message, 'error');
+  }
+}
+
+window.refreshTwinklyUi = refreshTwinklyUi;
+window.controlTwinklyUi = controlTwinklyUi;
+window.applyTwinklyRgbwUi = applyTwinklyRgbwUi;
+
 
 

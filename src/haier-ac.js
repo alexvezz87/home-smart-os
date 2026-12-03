@@ -199,6 +199,7 @@ class HaierAcManager extends EventEmitter {
     super();
     this._deps = deps;
     this.heartbeatMs = Number(deps.heartbeatMs || process.env.HAIER_AC_HEARTBEAT_MS || DEFAULT_HEARTBEAT_MS);
+    this.commandGapMs = deps.commandGapMs !== undefined ? Number(deps.commandGapMs) : 150;
     this.units = new Map();
     this._initialized = false;
     this._stopped = false;
@@ -266,6 +267,8 @@ class HaierAcManager extends EventEmitter {
       backoffMs: 3000,
       heartbeatTimer: null,
       reconnectTimer: null,
+      _cmdChain: Promise.resolve(),
+      _lastSendAt: 0,
       state: {
         power: false,
         currentTemperature: null,
@@ -274,7 +277,9 @@ class HaierAcManager extends EventEmitter {
         fanSpeed: 'auto',
         swing: 'off',
         limits: 0,
-        health: false
+        health: false,
+        eco: false,
+        quiet: false
       }
     };
     this.units.set(unitCfg.id, rec);
@@ -523,102 +528,141 @@ class HaierAcManager extends EventEmitter {
       return { success: false, paused: true, error: 'Sistema in pausa (Sandbox)' };
     }
 
-    const nextState = { ...rec.state };
-    const hasStateUpdates =
-      params.mode !== undefined ||
-      params.targetTemperature !== undefined ||
-      params.fanSpeed !== undefined ||
-      params.swing !== undefined ||
-      params.health !== undefined ||
-      params.eco !== undefined ||
-      params.quiet !== undefined;
+    if (!rec._cmdChain) rec._cmdChain = Promise.resolve();
 
-    if (params.mode !== undefined) {
-      const m = String(params.mode).toLowerCase();
-      if (HAIER_MODES[m] === undefined) throw new Error(`Modalità non valida: ${params.mode}`);
-      nextState.mode = m;
-    }
-    if (params.fanSpeed !== undefined) {
-      const f = String(params.fanSpeed).toLowerCase();
-      if (HAIER_FAN_SPEEDS[f] === undefined) throw new Error(`Velocità ventola non valida: ${params.fanSpeed}`);
-      nextState.fanSpeed = f;
-    }
-    if (params.targetTemperature !== undefined) {
-      const t = Number(params.targetTemperature);
-      if (!Number.isFinite(t)) throw new Error('Temperatura target non valida');
-      nextState.targetTemperature = Math.max(MIN_TEMP_C, Math.min(MAX_TEMP_C, Math.round(t)));
-    }
-    if (params.swing !== undefined) {
-      const sw = params.swing === true || String(params.swing).toLowerCase() === 'vertical' ? 'vertical' : 'off';
-      nextState.swing = sw;
-      nextState.limits = sw === 'vertical' ? HAIER_SWING.vertical : HAIER_SWING.off;
-    }
-    if (params.health !== undefined) {
-      nextState.health = Boolean(params.health);
-    }
-    if (params.eco !== undefined) {
-      nextState.eco = Boolean(params.eco);
-    }
-    if (params.quiet !== undefined) {
-      nextState.quiet = Boolean(params.quiet);
-      if (params.quiet === true && params.fanSpeed === undefined) {
-        nextState.fanSpeed = 'min';
+    const exec = async () => {
+      const wasPowerOn = Boolean(rec.state.power);
+      const nextState = { ...rec.state };
+      const hasStateUpdates =
+        params.mode !== undefined ||
+        params.targetTemperature !== undefined ||
+        params.fanSpeed !== undefined ||
+        params.swing !== undefined ||
+        params.health !== undefined ||
+        params.eco !== undefined ||
+        params.quiet !== undefined;
+
+      if (params.mode !== undefined) {
+        const m = String(params.mode).toLowerCase();
+        if (HAIER_MODES[m] === undefined) throw new Error(`Modalità non valida: ${params.mode}`);
+        nextState.mode = m;
       }
-    }
+      if (params.fanSpeed !== undefined) {
+        const f = String(params.fanSpeed).toLowerCase();
+        if (HAIER_FAN_SPEEDS[f] === undefined) throw new Error(`Velocità ventola non valida: ${params.fanSpeed}`);
+        nextState.fanSpeed = f;
+        if (params.quiet === undefined) {
+          nextState.quiet = false;
+        }
+      }
+      if (params.targetTemperature !== undefined) {
+        const t = Number(params.targetTemperature);
+        if (!Number.isFinite(t)) throw new Error('Temperatura target non valida');
+        nextState.targetTemperature = Math.max(MIN_TEMP_C, Math.min(MAX_TEMP_C, Math.round(t)));
+      }
+      if (params.swing !== undefined) {
+        const sw = params.swing === true || String(params.swing).toLowerCase() === 'vertical' ? 'vertical' : 'off';
+        nextState.swing = sw;
+        nextState.limits = sw === 'vertical' ? HAIER_SWING.vertical : HAIER_SWING.off;
+      }
+      if (params.health !== undefined) {
+        nextState.health = Boolean(params.health);
+      }
+      if (params.eco !== undefined) {
+        nextState.eco = Boolean(params.eco);
+      }
+      if (params.quiet !== undefined) {
+        nextState.quiet = Boolean(params.quiet);
+        if (params.quiet === true && params.fanSpeed === undefined) {
+          nextState.fanSpeed = 'min';
+        }
+      }
 
-    const isDryRun = this.sandboxManager?.config?.mode === 'dry_run';
-    if (isDryRun) {
-      if (typeof params.power === 'boolean') nextState.power = params.power;
-      else if (hasStateUpdates) nextState.power = true;
+      const isDryRun = this.sandboxManager?.config?.mode === 'dry_run';
+      if (isDryRun) {
+        if (typeof params.power === 'boolean') nextState.power = params.power;
+        else if (hasStateUpdates) nextState.power = true;
+        rec.state = nextState;
+        return { success: true, dryRun: true, unit: this.getUnitStatus(rec.config.id) };
+      }
+
+      if (!rec.connected || !rec.socket || rec.socket.destroyed) {
+        this._connectUnit(rec);
+        await new Promise((r) => setTimeout(r, 600));
+      }
+      if (!rec.connected) {
+        throw new Error(`Condizionatore ${rec.config.name} (${rec.config.ip}) non connesso`);
+      }
+
+      const gapMs = Math.max(0, Number(this.commandGapMs || 0));
+      if (gapMs > 0 && rec._lastSendAt > 0) {
+        const elapsed = Date.now() - rec._lastSendAt;
+        if (elapsed < gapMs) {
+          await new Promise((r) => setTimeout(r, gapMs - elapsed));
+        }
+      }
+
+      rec.seq = (rec.seq + 1) & 0xff;
+      if (params.power !== false && hasStateUpdates && !wasPowerOn) {
+        const powerFrame = buildPowerCommand(rec.config.mac, true, rec.seq);
+        if (!this._sendFrame(rec, powerFrame)) {
+          throw new Error(`Invio comando ON fallito verso ${rec.config.name}`);
+        }
+        rec._lastSendAt = Date.now();
+        if (gapMs > 0) {
+          await new Promise((r) => setTimeout(r, gapMs));
+        }
+        rec.seq = (rec.seq + 1) & 0xff;
+        const stateFrame = buildSetStateCommand(rec.config.mac, nextState, rec.seq);
+        if (!this._sendFrame(rec, stateFrame)) {
+          throw new Error(`Invio comando stato fallito verso ${rec.config.name}`);
+        }
+        rec._lastSendAt = Date.now();
+        nextState.power = true;
+      } else {
+        let frame;
+        if (params.power === false) {
+          frame = buildPowerCommand(rec.config.mac, false, rec.seq);
+          nextState.power = false;
+        } else if (hasStateUpdates) {
+          frame = buildSetStateCommand(rec.config.mac, nextState, rec.seq);
+          nextState.power = true;
+        } else if (params.power === true) {
+          frame = buildPowerCommand(rec.config.mac, true, rec.seq);
+          nextState.power = true;
+        } else {
+          frame = buildHelloCommand(rec.config.mac, rec.seq);
+        }
+
+        const sent = this._sendFrame(rec, frame);
+        if (!sent) {
+          throw new Error(`Invio comando fallito verso ${rec.config.name}`);
+        }
+        rec._lastSendAt = Date.now();
+      }
+
       rec.state = nextState;
-      return { success: true, dryRun: true, unit: this.getUnitStatus(rec.config.id) };
-    }
+      // Richiede subito conferma stato aggiornato dopo 400ms
+      const confirmTimer = setTimeout(() => {
+        if (rec.connected) this._sendHello(rec);
+      }, 400);
+      if (typeof confirmTimer.unref === 'function') confirmTimer.unref();
 
-    if (!rec.connected || !rec.socket || rec.socket.destroyed) {
-      this._connectUnit(rec);
-      await new Promise((r) => setTimeout(r, 600));
-    }
-    if (!rec.connected) {
-      throw new Error(`Condizionatore ${rec.config.name} (${rec.config.ip}) non connesso`);
-    }
+      this.eventLogger?.log?.(
+        'haier_ac',
+        `❄️ ${rec.config.name}: ${nextState.power ? `ON (${nextState.mode.toUpperCase()} ${nextState.targetTemperature}°C, ventola ${nextState.fanSpeed}${nextState.quiet ? ', quiet' : ''})` : 'OFF'}`,
+        { unitId: rec.config.id, room: rec.config.room, params }
+      );
 
-    rec.seq = (rec.seq + 1) & 0xff;
-    let frame;
-    if (params.power === false) {
-      frame = buildPowerCommand(rec.config.mac, false, rec.seq);
-      nextState.power = false;
-    } else if (hasStateUpdates) {
-      frame = buildSetStateCommand(rec.config.mac, nextState, rec.seq);
-      nextState.power = true;
-    } else if (params.power === true) {
-      frame = buildPowerCommand(rec.config.mac, true, rec.seq);
-      nextState.power = true;
-    } else {
-      frame = buildHelloCommand(rec.config.mac, rec.seq);
-    }
-
-    const sent = this._sendFrame(rec, frame);
-    if (!sent) {
-      throw new Error(`Invio comando fallito verso ${rec.config.name}`);
-    }
-
-    rec.state = nextState;
-    // Richiede subito conferma stato aggiornato dopo 400ms
-    const confirmTimer = setTimeout(() => {
-      if (rec.connected) this._sendHello(rec);
-    }, 400);
-    if (typeof confirmTimer.unref === 'function') confirmTimer.unref();
-
-    this.eventLogger?.log?.(
-      'haier_ac',
-      `❄️ ${rec.config.name}: ${nextState.power ? `ON (${nextState.mode.toUpperCase()} ${nextState.targetTemperature}°C, ventola ${nextState.fanSpeed})` : 'OFF'}`,
-      { unitId: rec.config.id, room: rec.config.room, params }
-    );
-
-    return {
-      success: true,
-      unit: this.getUnitStatus(rec.config.id)
+      return {
+        success: true,
+        unit: this.getUnitStatus(rec.config.id)
+      };
     };
+
+    const run = rec._cmdChain.then(exec, exec);
+    rec._cmdChain = run.catch(() => {});
+    return run;
   }
 
   async discoverFromIliadbox() {
@@ -666,7 +710,7 @@ class HaierAcManager extends EventEmitter {
     const statusLabel = !rec.connected
       ? 'Offline'
       : (st.power
-        ? `${modeIt[st.mode] || st.mode} ${st.targetTemperature ?? '--'}°C`
+        ? `${modeIt[st.mode] || st.mode} ${st.targetTemperature ?? '--'}°C${st.quiet ? ' · Silenzioso' : ''}`
         : (st.currentTemperature != null ? `Spento (${st.currentTemperature}°C)` : 'Spento'));
     return {
       id: rec.config.id,
