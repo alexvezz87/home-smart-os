@@ -249,6 +249,9 @@ async function initGoogleMap() {
   try {
     const gmaps = await loadGoogleMapsSdk(store.mapsConfig.apiKey);
     if (!gmapContainerRef.value || googleMapsFailed.value) return;
+    if (gmapInstance && typeof gmapInstance.getDiv === 'function' && gmapInstance.getDiv() !== gmapContainerRef.value) {
+      cleanupGoogleMap();
+    }
     if (!gmapInstance) {
       gmapInstance = new gmaps.Map(gmapContainerRef.value, {
         center: { lat: 45.4642, lng: 9.19 },
@@ -388,7 +391,11 @@ function applyGoogleLegHighlightAndBounds() {
 // LEAFLET + OPENSTREETMAP FALLBACK ENGINE
 // ============================================================================
 function initLeafletMap() {
-  if (mapInstance || !mapContainerRef.value) return;
+  if (!mapContainerRef.value) return;
+  if (mapInstance && typeof mapInstance.getContainer === 'function' && mapInstance.getContainer() !== mapContainerRef.value) {
+    cleanupLeafletMap();
+  }
+  if (mapInstance) return;
   mapInstance = L.map(mapContainerRef.value, {
     center: [45.4642, 9.19],
     zoom: 11,
@@ -537,7 +544,12 @@ function resetMapZoom() {
 }
 
 watch(() => store.tripsViewMode, (mode) => {
-  if (mode === 'timeline') syncActiveMap();
+  if (mode === 'timeline') {
+    syncActiveMap();
+  } else {
+    cleanupGoogleMap();
+    cleanupLeafletMap();
+  }
 });
 
 watch(useGoogleMaps, () => {
@@ -773,132 +785,142 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Loading giornata -->
-      <div v-if="store.timelineDailyLoading" class="py-10 text-center text-xs text-slate-400">
-        <i class="fa-solid fa-spinner fa-spin mr-1.5 text-sky-400"></i>Caricamento diario spostamenti...
-      </div>
-
-      <!-- Empty State -->
-      <div v-else-if="trips.length === 0" class="rounded-2xl bg-slate-900/60 border border-slate-800 py-10 px-4 text-center space-y-2">
-        <div class="text-slate-300 text-xs font-semibold">
-          <i class="fa-solid fa-calendar-xmark text-slate-500 mr-1.5"></i>
-          Nessuno spostamento registrato per {{ formattedDateLabel }}<span v-if="store.timelineCategory !== 'all'"> ({{ store.timelineCategory }})</span>.
-        </div>
-        <div v-if="daily?.prevDate || daily?.nextDate" class="flex items-center justify-center gap-2 pt-1">
-          <button
-            v-if="daily?.prevDate"
-            type="button"
-            @click="store.stepTimelineDay(-1)"
-            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
-          >
-            ← Giorno precedente ({{ daily.prevDate }})
-          </button>
-          <button
-            v-if="daily?.nextDate"
-            type="button"
-            @click="store.stepTimelineDay(1)"
-            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
-          >
-            Giorno successivo ({{ daily.nextDate }}) →
-          </button>
-        </div>
-      </div>
-
-      <!-- Split Timeline (Sinistra) + Mappa Interattiva (Destra) -->
-      <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      <!-- Split Timeline (Sinistra) + Mappa Interattiva (Destra) sempre montati per evitare salti di scroll -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <!-- Timeline Cronologica Verticale -->
-        <div class="lg:col-span-5 lg:max-h-[540px] lg:overflow-y-auto pr-1 space-y-1">
-          <template v-for="t in trips" :key="t.id">
-            <div
-              role="button"
-              tabindex="0"
-              @click="store.selectTimelineLeg(t.id)"
-              @keydown.enter.self="store.selectTimelineLeg(t.id)"
-              @keydown.space.self.prevent="store.selectTimelineLeg(t.id)"
-              class="rounded-2xl p-3.5 border transition-all cursor-pointer space-y-2"
-              :class="store.selectedLegId === t.id
-                ? 'bg-slate-800/90 border-sky-400/70 shadow-lg shadow-sky-500/10'
-                : 'bg-slate-900/75 border-slate-800 hover:border-slate-700 hover:bg-slate-900'"
-            >
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-2">
-                  <span
-                    class="w-6 h-6 rounded-full text-[11px] font-black text-slate-950 flex items-center justify-center shrink-0"
-                    :style="{ backgroundColor: t.color || '#38bdf8' }"
-                  >
-                    {{ t.legIndex }}
-                  </span>
-                  <span class="font-mono text-xs font-bold text-slate-100">{{ t.startTime }} → {{ t.endTime }}</span>
-                  <span class="text-[11px] text-slate-400">• {{ t.durationLabel }}</span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <span
-                    class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
-                    :class="t.normalizedCategory === 'Lavoro'
-                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'"
-                  >
-                    {{ t.normalizedCategory }}
-                  </span>
-                  <a
-                    v-if="store.safeUrl(t.googleMapsLegUrl)"
-                    :href="store.safeUrl(t.googleMapsLegUrl)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    @click.stop
-                    title="Apri tratta su Google Maps"
-                    class="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-[10px] border border-slate-700"
-                  >
-                    <i class="fa-solid fa-up-right-from-square"></i>
-                  </a>
-                </div>
-              </div>
+        <div class="lg:col-span-5 relative min-h-[240px] lg:h-[540px] lg:overflow-y-auto pr-1 space-y-1">
+          <div
+            v-if="store.timelineDailyLoading && trips.length === 0"
+            class="h-full min-h-[220px] rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center justify-center text-xs text-slate-400"
+          >
+            <i class="fa-solid fa-spinner fa-spin mr-1.5 text-sky-400"></i>Caricamento diario spostamenti...
+          </div>
 
-              <div class="space-y-1 text-xs">
-                <div class="flex items-start gap-2 text-slate-200">
-                  <i class="fa-regular fa-circle-dot text-emerald-400 mt-0.5 text-[11px] shrink-0"></i>
-                  <span class="leading-snug">{{ t.startAddress || '--' }}</span>
-                </div>
-                <div class="flex items-start gap-2 text-slate-300">
-                  <i class="fa-solid fa-location-dot text-rose-400 mt-0.5 text-[11px] shrink-0"></i>
-                  <span class="leading-snug">{{ t.endAddress || '--' }}</span>
-                </div>
-              </div>
-
-              <div v-if="t.notes" class="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg px-2 py-1">
-                {{ t.notes }}
-              </div>
-
-              <div class="flex items-center justify-between pt-1.5 border-t border-slate-800/80 text-[11px] tabular-nums">
-                <span class="font-bold text-white">{{ fmtNum(t.distanceKm, 1) }} km</span>
-                <span class="font-semibold text-sky-300">{{ fmtNum(t.energyKwh, 2) }} kWh</span>
-                <span class="text-slate-400">{{ t.avgKwh100 != null ? `${fmtNum(t.avgKwh100, 1)} /100` : '--' }}</span>
-                <span class="font-semibold text-emerald-300">{{ fmtNum(t.estimatedCostEur, 2) }} €</span>
-              </div>
+          <div
+            v-else-if="!store.timelineDailyLoading && trips.length === 0"
+            class="h-full min-h-[220px] rounded-2xl bg-slate-900/60 border border-slate-800 py-10 px-4 text-center flex flex-col items-center justify-center space-y-3"
+          >
+            <div class="text-slate-300 text-xs font-semibold">
+              <i class="fa-solid fa-calendar-xmark text-slate-500 mr-1.5"></i>
+              Nessuno spostamento registrato per {{ formattedDateLabel }}<span v-if="store.timelineCategory !== 'all'"> ({{ store.timelineCategory }})</span>.
             </div>
-
-            <!-- Connettore Sosta tra una tratta e la successiva -->
-            <div v-if="t.stopAfter" class="flex items-center gap-2 pl-6 py-1.5 text-[11px] text-slate-400">
-              <div class="w-0.5 h-5 bg-slate-700 rounded-full"></div>
-              <span class="px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-300 flex items-center gap-1.5">
-                <i class="fa-solid fa-square-parking text-indigo-400 text-[10px]"></i>
-                <span>Sosta • <strong class="text-white">{{ t.stopAfter.label }}</strong></span>
-              </span>
+            <div v-if="daily?.prevDate || daily?.nextDate" class="flex flex-wrap items-center justify-center gap-2">
+              <button
+                v-if="daily?.prevDate"
+                type="button"
+                @click="store.stepTimelineDay(-1)"
+                class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+              >
+                ← Giorno precedente ({{ daily.prevDate }})
+              </button>
+              <button
+                v-if="daily?.nextDate"
+                type="button"
+                @click="store.stepTimelineDay(1)"
+                class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+              >
+                Giorno successivo ({{ daily.nextDate }}) →
+              </button>
             </div>
-          </template>
+          </div>
+
+          <div
+            v-else
+            class="space-y-1 transition-opacity"
+            :class="{ 'opacity-50 pointer-events-none': store.timelineDailyLoading }"
+          >
+            <template v-for="t in trips" :key="t.id">
+              <div
+                role="button"
+                tabindex="0"
+                @click="store.selectTimelineLeg(t.id)"
+                @keydown.enter.self="store.selectTimelineLeg(t.id)"
+                @keydown.space.self.prevent="store.selectTimelineLeg(t.id)"
+                class="rounded-2xl p-3.5 border transition-all cursor-pointer space-y-2"
+                :class="store.selectedLegId === t.id
+                  ? 'bg-slate-800/90 border-sky-400/70 shadow-lg shadow-sky-500/10'
+                  : 'bg-slate-900/75 border-slate-800 hover:border-slate-700 hover:bg-slate-900'"
+              >
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="w-6 h-6 rounded-full text-[11px] font-black text-slate-950 flex items-center justify-center shrink-0"
+                      :style="{ backgroundColor: t.color || '#38bdf8' }"
+                    >
+                      {{ t.legIndex }}
+                    </span>
+                    <span class="font-mono text-xs font-bold text-slate-100">{{ t.startTime }} → {{ t.endTime }}</span>
+                    <span class="text-[11px] text-slate-400">• {{ t.durationLabel }}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <span
+                      class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                      :class="t.normalizedCategory === 'Lavoro'
+                        ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'"
+                    >
+                      {{ t.normalizedCategory }}
+                    </span>
+                    <a
+                      v-if="store.safeUrl(t.googleMapsLegUrl)"
+                      :href="store.safeUrl(t.googleMapsLegUrl)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      @click.stop
+                      title="Apri tratta su Google Maps"
+                      class="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-[10px] border border-slate-700"
+                    >
+                      <i class="fa-solid fa-up-right-from-square"></i>
+                    </a>
+                  </div>
+                </div>
+
+                <div class="space-y-1 text-xs">
+                  <div class="flex items-start gap-2 text-slate-200">
+                    <i class="fa-regular fa-circle-dot text-emerald-400 mt-0.5 text-[11px] shrink-0"></i>
+                    <span class="leading-snug">{{ t.startAddress || '--' }}</span>
+                  </div>
+                  <div class="flex items-start gap-2 text-slate-300">
+                    <i class="fa-solid fa-location-dot text-rose-400 mt-0.5 text-[11px] shrink-0"></i>
+                    <span class="leading-snug">{{ t.endAddress || '--' }}</span>
+                  </div>
+                </div>
+
+                <div v-if="t.notes" class="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-500/20 rounded-lg px-2 py-1">
+                  {{ t.notes }}
+                </div>
+
+                <div class="flex items-center justify-between pt-1.5 border-t border-slate-800/80 text-[11px] tabular-nums">
+                  <span class="font-bold text-white">{{ fmtNum(t.distanceKm, 1) }} km</span>
+                  <span class="font-semibold text-sky-300">{{ fmtNum(t.energyKwh, 2) }} kWh</span>
+                  <span class="text-slate-400">{{ t.avgKwh100 != null ? `${fmtNum(t.avgKwh100, 1)} /100` : '--' }}</span>
+                  <span class="font-semibold text-emerald-300">{{ fmtNum(t.estimatedCostEur, 2) }} €</span>
+                </div>
+              </div>
+
+              <!-- Connettore Sosta tra una tratta e la successiva -->
+              <div v-if="t.stopAfter" class="flex items-center gap-2 pl-6 py-1.5 text-[11px] text-slate-400">
+                <div class="w-0.5 h-5 bg-slate-700 rounded-full"></div>
+                <span class="px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-300 flex items-center gap-1.5">
+                  <i class="fa-solid fa-square-parking text-indigo-400 text-[10px]"></i>
+                  <span>Sosta • <strong class="text-white">{{ t.stopAfter.label }}</strong></span>
+                </span>
+              </div>
+            </template>
+          </div>
         </div>
 
         <!-- Mappa Interattiva Dual-Engine (Google Maps o Leaflet OSM) -->
-        <div class="lg:col-span-7 relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 min-h-[360px] lg:min-h-[540px]">
+        <div class="lg:col-span-7 relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 h-[360px] lg:h-[540px]">
           <div
             v-if="useGoogleMaps"
             ref="gmapContainerRef"
-            class="w-full h-full min-h-[360px] lg:min-h-[540px]"
+            class="w-full h-full"
           ></div>
           <div
             v-else
             ref="mapContainerRef"
-            class="w-full h-full min-h-[360px] lg:min-h-[540px]"
+            class="w-full h-full"
             :class="{ 'ev-map-dark': mapMode === 'dark' }"
           ></div>
 
@@ -936,9 +958,9 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- Spinner Loading Geocoding/Routing -->
+          <!-- Spinner Loading Giorno / Geocoding / Routing -->
           <div
-            v-if="store.timelineRouteLoading"
+            v-if="store.timelineDailyLoading || store.timelineRouteLoading"
             class="absolute inset-0 z-[450] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center"
           >
             <div class="px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-sky-500/40 text-xs text-sky-200 font-semibold shadow-xl flex items-center gap-2">
@@ -947,9 +969,19 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <!-- Overlay Giorno Vuoto -->
+          <div
+            v-else-if="trips.length === 0"
+            class="absolute inset-0 z-[390] bg-slate-950/55 backdrop-blur-[1px] flex items-center justify-center pointer-events-none"
+          >
+            <span class="px-3.5 py-2 rounded-xl bg-slate-900/90 border border-slate-700/80 text-xs text-slate-300 font-semibold">
+              Nessuno spostamento in questa data
+            </span>
+          </div>
+
           <!-- Avviso Indirizzi Non Trovati -->
           <div
-            v-if="!store.timelineRouteLoading && (routeData?.missingAddresses?.length > 0 || store.timelineRouteError)"
+            v-if="!store.timelineDailyLoading && !store.timelineRouteLoading && trips.length > 0 && (routeData?.missingAddresses?.length > 0 || store.timelineRouteError)"
             class="absolute bottom-3 left-3 right-3 z-[400] px-3 py-2 rounded-xl bg-amber-950/85 border border-amber-500/40 text-[11px] text-amber-200 backdrop-blur-md flex items-center justify-between gap-2"
           >
             <span>
