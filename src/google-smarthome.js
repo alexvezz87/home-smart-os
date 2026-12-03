@@ -210,7 +210,7 @@ class GoogleSmartHomeManager {
         syncStarted: Boolean(res?.syncStarted),
         tvPlugOff: Boolean(res?.tvPlugOff)
       });
-      this._announceComfortAsync(speech, { bypassQuietHours: false, playChime: true });
+      this._announceComfortAsync(speech, { bypassQuietHours: true, playChime: true });
     } else {
       await this.spatialEngine.deactivateCinemaMode();
       const speech = 'Modalità cinema disattivata, sincronizzazione luci fermata.';
@@ -218,7 +218,7 @@ class GoogleSmartHomeManager {
         source: 'Google Nest',
         deviceId: 'switch-cinema-mode'
       });
-      this._announceComfortAsync(speech, { bypassQuietHours: false, playChime: true });
+      this._announceComfortAsync(speech, { bypassQuietHours: true, playChime: true });
     }
   }
 
@@ -253,7 +253,7 @@ class GoogleSmartHomeManager {
       const ackText = intent === 'hot'
         ? 'Ricevuto, abbasso o spengo le zone in eccesso e ti aggiorno subito.'
         : 'Ricevuto, attivo il comfort termico e ti aggiorno tra un attimo.';
-      this._announceComfortAsync(ackText, { bypassQuietHours: false, playChime: true });
+      this._announceComfortAsync(ackText, { bypassQuietHours: true, playChime: true });
     }
 
     const res = await this.assistant.handleComfortBoost({
@@ -273,7 +273,7 @@ class GoogleSmartHomeManager {
       const finalText = res?.speech || res?.reply;
       if (finalText) {
         this._announceComfortAsync(finalText, {
-          bypassQuietHours: false,
+          bypassQuietHours: true,
           playChime: !hasWarmupSupport
         });
       }
@@ -1079,7 +1079,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                 temperature: res?.temperature ?? null
               });
               if (res?.success === true || res?.action === 'comfort_boost_already_warm') {
-                this._announceComfortAsync(res);
+                this._announceComfortAsync(res, { bypassQuietHours: true });
                 commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
               } else {
                 commandResults.push({
@@ -1236,7 +1236,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   switchId: devId,
                   clearedCount: resetRes?.clearedCount ?? 0
                 });
-                this._announceComfortAsync(resetRes);
+                this._announceComfortAsync(resetRes, { bypassQuietHours: true });
                 commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: false } });
               }
               continue;
