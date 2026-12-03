@@ -7,6 +7,7 @@ import { useMobilityStore } from '../stores/mobilityStore';
 const store = useMobilityStore();
 
 const mapContainerRef = ref(null);
+const mapDarkTheme = ref(true);
 const calendarPopoverOpen = ref(false);
 const calendarPopoverRef = ref(null);
 const calMonthYear = ref({ year: new Date().getFullYear(), month: new Date().getMonth() });
@@ -136,9 +137,8 @@ function initLeafletMap() {
     attributionControl: true
   });
 
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    subdomains: 'abcd',
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors',
     maxZoom: 19
   }).addTo(mapInstance);
 
@@ -628,10 +628,19 @@ onBeforeUnmount(() => {
 
         <!-- Mappa Dark Interattiva Leaflet -->
         <div class="lg:col-span-7 relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 min-h-[360px] lg:min-h-[540px]">
-          <div ref="mapContainerRef" class="w-full h-full min-h-[360px] lg:min-h-[540px]"></div>
+          <div ref="mapContainerRef" class="w-full h-full min-h-[360px] lg:min-h-[540px]" :class="{ 'ev-map-dark': mapDarkTheme }"></div>
 
-          <!-- Controllo Overlay Mostra Tutto -->
+          <!-- Controlli Overlay Tema & Centra -->
           <div class="absolute top-3 right-3 z-[400] flex items-center gap-2">
+            <button
+              type="button"
+              @click="mapDarkTheme = !mapDarkTheme"
+              :title="mapDarkTheme ? 'Passa a mappa chiara' : 'Passa a mappa scura'"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-100 border border-slate-700/80 text-[11px] font-semibold shadow-lg backdrop-blur-md flex items-center gap-1.5"
+            >
+              <i class="fa-solid" :class="mapDarkTheme ? 'fa-sun text-amber-400' : 'fa-moon text-indigo-300'"></i>
+              <span>{{ mapDarkTheme ? 'Chiara' : 'Scura' }}</span>
+            </button>
             <button
               type="button"
               @click="resetMapZoom"
@@ -674,6 +683,9 @@ onBeforeUnmount(() => {
 .leaflet-container {
   background: #020617 !important;
   font-family: inherit;
+}
+.ev-map-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
 }
 .leaflet-control-zoom a {
   background-color: rgba(15, 23, 42, 0.92) !important;

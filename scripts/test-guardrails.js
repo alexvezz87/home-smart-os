@@ -10285,7 +10285,9 @@ test('#227 Diario Giornaliero Volvo EX30 (EV Timeline): timeline, soste, geocodi
   const timelineVueSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvDailyTimeline.vue'), 'utf8');
   assert.ok(timelineVueSrc.includes("from 'leaflet'"), 'EvDailyTimeline.vue deve importare leaflet');
   assert.ok(timelineVueSrc.includes('L.divIcon'), 'EvDailyTimeline.vue deve usare L.divIcon per i pin numerati');
-  assert.ok(timelineVueSrc.includes('basemaps.cartocdn.com/dark_all'), 'EvDailyTimeline.vue deve usare tile CartoDB Dark');
+  assert.ok(timelineVueSrc.includes('tile.openstreetmap.org'), 'EvDailyTimeline.vue deve usare tile OpenStreetMap Standard senza API key');
+  assert.ok(timelineVueSrc.includes('ev-map-dark'), 'EvDailyTimeline.vue deve applicare classe ev-map-dark per il tema scuro');
+  assert.ok(!timelineVueSrc.includes('basemaps.cartocdn.com'), 'EvDailyTimeline.vue non deve usare CartoDB che richiede API key');
 
   const mobViewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/MobilityView.vue'), 'utf8');
   assert.ok(mobViewSrc.includes('<EvDailyTimeline'), 'MobilityView.vue deve montare EvDailyTimeline');

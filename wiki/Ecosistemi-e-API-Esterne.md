@@ -173,7 +173,7 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
   - **OpenStreetMap Nominatim** (primario, rate-limited `1050ms`) + **Photon Komoot** (fallback) + retry senza numero civico per risolvere gli indirizzi dei viaggi in coordinate `{ lat, lng }`.
   - **Cache TiDB Cloud (`kv_store`: `volvo-trips-geocode-cache`)**: ogni indirizzo è geocodificato una sola volta e persistito cifrato AES-256-GCM su TiDB (negative cache 7 giorni), senza mai scrivere indirizzi o coordinate sul filesystem locale.
   - **OSRM (`router.project-osrm.org`)**: calcolo percorso stradale GeoJSON (`overview=simplified`) con cache LRU in RAM (500 tratte) e fallback automatico a linea diretta in caso di timeout/offline.
-  - **CartoDB Dark Matter & Google Maps URL**: render su mappa scura Leaflet (`L.divIcon` senza asset PNG esterni) e link diretto `https://www.google.com/maps/dir/?api=1&...` per aprire l'itinerario completo su Google Maps.
+  - **OpenStreetMap Standard & Google Maps URL**: render su mappa Leaflet (`tile.openstreetmap.org`, zero API key) con filtro CSS dark (`.leaflet-tile-pane`) + toggle Scura/Chiara, `L.divIcon` senza asset PNG esterni e link diretto `https://www.google.com/maps/dir/?api=1&...` per aprire l'itinerario completo su Google Maps.
 - **Endpoint API**: `GET /api/ev-climate/volvo/trips/calendar`, `GET /api/ev-climate/volvo/trips/daily`, `GET /api/ev-climate/volvo/trips/daily/route`.
 
 ### Comfort Boost Vocale & Routine Google Home (`#138`)

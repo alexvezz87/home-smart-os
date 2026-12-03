@@ -151,7 +151,7 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 - **Diario Giornaliero Spostamenti Volvo EX30 — "EV Timeline" (`#227`)**: in **Storico Viaggi**, il componente `EvDailyTimeline.vue` sostituisce la tabella piatta con un diario interattivo giorno-per-giorno stile Google Timeline:
   - **Navigatore Giorno & Mini-Calendario**: pulsanti `◀`/`▶` per saltare tra giorni con viaggi e popover calendario mensile con indicatori colorati per categoria (`Lavoro` / `Privati`).
   - **Filtro Categoria & 5 KPI Giornalieri**: switch `Tutti | Lavoro | Privati` (con normalizzazione `Privato`/`Privati`), km totali, kWh consumati, media `kWh/100km`, tempo di guida + soste e costo stimato `€` calcolato sulla tariffa effettiva del mese.
-  - **Timeline Cronologica con Soste & Mappa Dark Leaflet**: elenco verticale cronologico delle tratte con calcolo automatico del tempo di sosta tra una tappa e la successiva, pin numerati (`L.divIcon`) e percorsi stradali OSRM su mappa scura **CartoDB Dark Matter**, zoom/evidenziazione singola tratta al click e pulsante diretto **Apri in Google Maps** (senza API Key). Switch rapido verso la **Lista completa** con pulsante `Diario` su ogni riga.
+  - **Timeline Cronologica con Soste & Mappa Dark Leaflet**: elenco verticale cronologico delle tratte con calcolo automatico del tempo di sosta tra una tappa e la successiva, pin numerati (`L.divIcon`) e percorsi stradali OSRM su mappa **OpenStreetMap Standard con filtro CSS dark (`.leaflet-tile-pane`) e toggle Scura/Chiara**, zoom/evidenziazione singola tratta al click e pulsante diretto **Apri in Google Maps** (senza API Key). Switch rapido verso la **Lista completa** con pulsante `Diario` su ogni riga.
 
 ---
 
