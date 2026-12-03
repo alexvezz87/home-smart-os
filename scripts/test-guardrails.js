@@ -9294,7 +9294,7 @@ test('#240 Albero Twinkly opzionale in Modalità Cinema: toggle Admin, persisten
 
   // Marker Admin & API
   const adminSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-system-backbone.js'), 'utf8');
-  assert.ok(adminSrc.includes('data-sys-card="twinkly-cinema"') && adminSrc.includes('cinemaIncluded'));
+  assert.ok(adminSrc.includes('data-admin-card="twinkly-cinema"') && adminSrc.includes('cinemaIncluded'));
   const routesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'hue-appliances-spatial.routes.js'), 'utf8');
   assert.ok(routesSrc.includes('snapshot.twinkly'));
 });
@@ -10443,4 +10443,105 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('/api/system/modules'), 'Bundle home-vue.js deve contenere /api/system/modules');
   assert.ok(bundleJs.includes('data-module-card'), 'Bundle home-vue.js deve contenere data-module-card');
+});
+
+test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, AdminCard & SearchCatalog)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  const moduleRegistry = require('../src/module-registry');
+  const { MODULES_CATALOG } = moduleRegistry;
+  const spatialEngine = require('../src/spatial-engine');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+
+  // Assicura tutti i moduli ON per la verifica integrale
+  await moduleRegistry.init({ db: { get: async () => null, set: async () => {} } });
+
+  // 1. 100% Pin Coverage
+  const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
+  assert.equal(allDefaultPins.length, 52, 'Devono esistere 52 pin di default');
+  for (const p of allDefaultPins) {
+    const mod = moduleRegistry.getModuleForPin(p.pin);
+    assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
+  }
+
+  // 2. 100% ServiceStatus Coverage (nessun servizio orfano)
+  const servicesSnap = evaluateServicesSnapshot({
+    moduleRegistry,
+    powerWatchdog: { getStatus: () => ({ state: { status: 'online' }, config: { enabled: true } }) },
+    emailSender: { getStatus: () => ({ configured: true }) }
+  });
+  const mappedServiceIds = new Set(['drive_sync']);
+  for (const mod of MODULES_CATALOG) {
+    for (const sid of (mod.serviceStatusIds || [])) mappedServiceIds.add(sid);
+  }
+  for (const srv of servicesSnap) {
+    assert.ok(
+      mappedServiceIds.has(srv.id),
+      `Guardrail #244: Servizio "${srv.id}" di service-status.js non è mappato in src/module-registry.js`
+    );
+  }
+
+  // 3. 100% Admin Card & Search Catalog Coverage
+  const catalogUrl = pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href;
+  const { ADMIN_SEARCH_CATALOG } = await import(catalogUrl);
+  assert.ok(Array.isArray(ADMIN_SEARCH_CATALOG) && ADMIN_SEARCH_CATALOG.length >= 30, 'ADMIN_SEARCH_CATALOG deve censire tutte le card Admin');
+
+  const catalogById = new Map(ADMIN_SEARCH_CATALOG.map((item) => [item.id, item]));
+  const moduleIdsSet = new Set(MODULES_CATALOG.map((m) => m.id));
+
+  for (const item of ADMIN_SEARCH_CATALOG) {
+    assert.ok(
+      moduleIdsSet.has(item.moduleId),
+      `Guardrail #244: Entry "${item.id}" in adminSearchCatalog.js referenzia moduleId inesistente "${item.moduleId}"`
+    );
+  }
+
+  const adminSourceFiles = [
+    path.join(root, 'public/js/admin.js'),
+    path.join(root, 'public/js/admin/admin-climate.js'),
+    path.join(root, 'public/js/admin/admin-devices-ev.js'),
+    path.join(root, 'public/js/admin/admin-security-nest.js'),
+    path.join(root, 'public/js/admin/admin-system-backbone.js'),
+    path.join(root, 'frontend/src/views/AdminView.vue')
+  ];
+  const foundCards = new Set();
+  const cardRegex = /data-admin-card="([^"]+)"/g;
+  for (const filePath of adminSourceFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    let match;
+    while ((match = cardRegex.exec(content)) !== null) {
+      foundCards.add(match[1]);
+    }
+  }
+  assert.ok(foundCards.size >= 30, `Trovate solo ${foundCards.size} card data-admin-card`);
+  for (const cardId of foundCards) {
+    assert.ok(
+      catalogById.has(cardId),
+      `Guardrail #244: Card data-admin-card="${cardId}" trovata nei file Admin ma assente da frontend/src/constants/adminSearchCatalog.js`
+    );
+  }
+  for (const item of ADMIN_SEARCH_CATALOG) {
+    assert.ok(
+      foundCards.has(item.id),
+      `Guardrail #244: Entry "${item.id}" presente in adminSearchCatalog.js ma nessun elemento data-admin-card="${item.id}" trovato nei template Admin`
+    );
+  }
+
+  // 4. Verifica riorganizzazione 4 sezioni / 11 schede + bundle Vue + AGENTS/DEVELOPMENT
+  const adminStoreSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/adminStore.js'), 'utf8');
+  assert.ok(adminStoreSrc.includes('ADMIN_SECTIONS'), 'adminStore.js deve esportare ADMIN_SECTIONS');
+  for (const tabId of ['modules', 'climate', 'lights', 'media_home', 'security', 'floorplan', 'energy', 'ev', 'apps', 'system', 'logs']) {
+    assert.ok(adminStoreSrc.includes(`'${tabId}'`), `adminStore.js deve includere la scheda '${tabId}'`);
+  }
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('Modulo OFF'), 'Bundle home-vue.js deve includere il badge Modulo OFF · Attiva');
+
+  const agentsMd = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  const devMd = fs.readFileSync(path.join(root, 'DEVELOPMENT.md'), 'utf8');
+  assert.ok(agentsMd.includes('Regola Ferrea: Architettura Modulare Obbligatoria'), 'AGENTS.md deve contenere la Regola Ferrea');
+  assert.ok(devMd.includes('Conformità Modulare (#244)'), 'DEVELOPMENT.md deve contenere la checklist Conformità Modulare');
 });

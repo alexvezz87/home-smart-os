@@ -43,7 +43,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['bosch'],
     aiTools: ['controlBoschClimate', 'triggerComfortBoost'],
     serviceKeys: ['climateOptimizer', 'thermalAnalytics'],
-    adminTab: 'climate'
+    adminTab: 'climate',
+    adminCard: 'bosch-climate'
   },
   {
     id: 'haier_ac',
@@ -57,7 +58,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['haier_ac'],
     aiTools: ['controlHaierAc'],
     serviceKeys: ['haierAc'],
-    adminTab: 'climate'
+    adminTab: 'climate',
+    adminCard: 'haier-ac'
   },
   {
     id: 'dyson',
@@ -71,7 +73,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['dyson'],
     aiTools: ['controlDyson'],
     serviceKeys: ['dysonPurifier'],
-    adminTab: 'system'
+    adminTab: 'climate',
+    adminCard: 'dyson-hp11'
   },
   {
     id: 'hue_lights',
@@ -85,7 +88,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['hue'],
     aiTools: ['activateHueScene', 'setHueLightEffect', 'setHueColorOrBrightness'],
     serviceKeys: ['hueLocal'],
-    adminTab: 'lights'
+    adminTab: 'lights',
+    adminCard: 'hue-bridge'
   },
   {
     id: 'twinkly',
@@ -99,7 +103,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: [],
     aiTools: [],
     serviceKeys: ['twinklyLocal'],
-    adminTab: 'system'
+    adminTab: 'lights',
+    adminCard: 'twinkly-cinema'
   },
   {
     id: 'cinema_media',
@@ -113,7 +118,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['smartthings', 'samsung_tv_local'],
     aiTools: ['controlCinemaAndSyncBox', 'controlSoundbar', 'controlSamsungTv'],
     serviceKeys: ['hueSyncBox', 'samsungSoundbar', 'samsungTvLocal', 'smartthings'],
-    adminTab: 'system'
+    adminTab: 'media_home',
+    adminCard: 'smartthings-tv'
   },
   {
     id: 'nest_speakers',
@@ -127,7 +133,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['google_home_mcp'],
     aiTools: ['speakOnNest'],
     serviceKeys: ['nestCaster'],
-    adminTab: 'security'
+    adminTab: 'security',
+    adminCard: 'nest-cast'
   },
   {
     id: 'lg_thinq',
@@ -141,7 +148,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['lg_thinq'],
     aiTools: [],
     serviceKeys: ['lgThinq'],
-    adminTab: 'system'
+    adminTab: 'media_home',
+    adminCard: 'lg-thinq'
   },
   {
     id: 'pantum_printer',
@@ -155,7 +163,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['pantum'],
     aiTools: [],
     serviceKeys: ['pantumPrinter'],
-    adminTab: 'system'
+    adminTab: 'media_home',
+    adminCard: 'pantum-printer'
   },
   {
     id: 'meross_plugs',
@@ -169,7 +178,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['meross'],
     aiTools: ['controlMerossPlug'],
     serviceKeys: ['merossEnergy'],
-    adminTab: 'plugs'
+    adminTab: 'energy',
+    adminCard: 'meross-plugs'
   },
   {
     id: 'dolomiti_bills',
@@ -183,7 +193,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: [],
     aiTools: [],
     serviceKeys: ['dolomitiBillsSync'],
-    adminTab: 'ev'
+    adminTab: 'energy',
+    adminCard: 'dolomiti-bills'
   },
   {
     id: 'volvo_ev',
@@ -197,7 +208,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['volvo'],
     aiTools: ['controlVolvo'],
     serviceKeys: ['volvoTripsSync'],
-    adminTab: 'ev'
+    adminTab: 'ev',
+    adminCard: 'volvo-ev'
   },
   {
     id: 'abb_wallbox',
@@ -211,7 +223,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['wallbox'],
     aiTools: ['controlWallbox'],
     serviceKeys: ['wallboxSync'],
-    adminTab: 'ev'
+    adminTab: 'ev',
+    adminCard: 'abb-wallbox'
   },
   {
     id: 'security_cameras',
@@ -225,7 +238,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['cameras'],
     aiTools: ['analyzeCameraScene'],
     serviceKeys: [],
-    adminTab: 'security'
+    adminTab: 'security',
+    adminCard: 'security-cameras'
   },
   {
     id: 'baby_monitor',
@@ -239,7 +253,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: [],
     aiTools: [],
     serviceKeys: [],
-    adminTab: 'security'
+    adminTab: 'security',
+    adminCard: 'baby-monitor'
   },
   {
     id: 'iliadbox_presence',
@@ -253,7 +268,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['iliadbox', 'power_watchdog'],
     aiTools: [],
     serviceKeys: ['iliadboxClient'],
-    adminTab: 'system'
+    adminTab: 'security',
+    adminCard: 'iliadbox-presence'
   },
   {
     id: 'calendar_hub',
@@ -267,7 +283,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: [],
     aiTools: [],
     serviceKeys: ['calendarHub'],
-    adminTab: 'system'
+    adminTab: 'apps',
+    adminCard: 'calendar-hub'
   },
   {
     id: 'gmail_hub',
@@ -281,7 +298,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['gmail_hub'],
     aiTools: [],
     serviceKeys: ['gmailHub'],
-    adminTab: 'system'
+    adminTab: 'apps',
+    adminCard: 'gmail-hub'
   },
   {
     id: 'telegram_bot',
@@ -295,7 +313,8 @@ const MODULES_CATALOG = [
     serviceStatusIds: ['telegram_bot'],
     aiTools: [],
     serviceKeys: ['telegramBot'],
-    adminTab: 'system'
+    adminTab: 'apps',
+    adminCard: 'telegram-bot'
   }
 ];
 

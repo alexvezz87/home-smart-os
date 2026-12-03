@@ -1,44 +1,47 @@
 import { defineStore } from 'pinia';
+import { ADMIN_SEARCH_CATALOG, filterAdminSearchCatalog } from '../constants/adminSearchCatalog';
 
-export const ADMIN_TABS = ['modules', 'climate', 'lights', 'plugs', 'ev', 'security', 'floorplan', 'system', 'logs'];
-
-export const ADMIN_SEARCH_INDEX = [
-  { id: 'climate-bosch', title: 'Caldaia Bosch CT200 & Termovalvole', subtitle: 'Telemetria, fiamma, pressione e zone', tab: 'climate', tabLabel: 'Clima & Caldaia', icon: 'fa-fire', keywords: 'caldaia bosch ct200 termovalvole pressione fiamma acqua calda riscaldamento' },
-  { id: 'climate-profile', title: 'Profilo Cinzia & Francesco', subtitle: 'Programmazione oraria e comfort neonati', tab: 'climate', tabLabel: 'Clima & Caldaia', icon: 'fa-baby', keywords: 'cinzia francesco profilo programmazione orari temperature comfort' },
-  { id: 'climate-oauth', title: 'Login Bosch SingleKey ID', subtitle: 'Autenticazione cloud PointT OAuth', tab: 'climate', tabLabel: 'Clima & Caldaia', icon: 'fa-key', keywords: 'login singlekey bosch oauth token redirect pointt' },
-  { id: 'climate-optimizer', title: 'Ottimizzatore Termico AI', subtitle: 'Riscaldamento intelligente e curva climatica', tab: 'climate', tabLabel: 'Clima & Caldaia', icon: 'fa-temperature-arrow-up', keywords: 'ottimizzatore termico riscaldamento intelligente inerzia' },
-  { id: 'lights-hue', title: 'Philips Hue Bridge LAN', subtitle: 'Scene, luci, dimmer e sensore corridoio', tab: 'lights', tabLabel: 'Luci & Hue', icon: 'fa-lightbulb', keywords: 'philips hue luci bridge lan scene lampadari sensore corridoio sse' },
-  { id: 'plugs-meross', title: 'Prese Smart Meross & Carichi', subtitle: 'Monitoraggio carichi elettrici e angolo cucina', tab: 'plugs', tabLabel: 'Prese & Carichi', icon: 'fa-plug', keywords: 'meross prese smart watt carichi cucina elettrodomestici' },
-  { id: 'ev-volvo-wallbox', title: 'Volvo EX30, Wallbox ABB & Drive', subtitle: 'OAuth Volvo, wallbox e sincronizzazione bollette/viaggi', tab: 'ev', tabLabel: 'Mobilità EV', icon: 'fa-car', keywords: 'volvo ex30 wallbox abb drive viaggi bollette dolomiti oauth' },
-  { id: 'sec-cams-nest', title: 'Telecamere Tapo, Nest & Sentinella', subtitle: 'ONVIF/RTSP, Baby Monitor, TTS Nest e Pet', tab: 'security', tabLabel: 'Sicurezza & Cam', icon: 'fa-video', keywords: 'telecamere tapo baby monitor nest cast tts sentinella pet' },
-  { id: 'fp-editor', title: 'Editor Piantina Drag & Drop', subtitle: 'Posizionamento pin e reset coordinate', tab: 'floorplan', tabLabel: 'Editor Piantina', icon: 'fa-map-pin', keywords: 'piantina pin drag drop coordinate reset stanze' },
-  { id: 'sys-tidb', title: 'Parametri Database TiDB Cloud & Sicurezza', subtitle: 'Endpoint AWS Frankfurt, tabelle e Kiosk PIN', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'infra', targetSelector: '[data-sys-card="tidb"]', icon: 'fa-database', keywords: 'tidb cloud database mysql endpoint kv_store kiosk pin oauth' },
-  { id: 'sys-dual-env', title: 'Ambiente Duale WAMP & Sandbox (#71)', subtitle: 'Switch ambiente dev/prod e db_home_os_dev', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'infra', targetSelector: '[data-sys-card="dual-env"]', icon: 'fa-flask', keywords: 'ambiente duale staging wamp sandbox db_home_os_dev test' },
-  { id: 'sys-avatars', title: 'Avatar Presenza Casa (Alex & Cinzia)', subtitle: 'Upload foto da smartphone con ritaglio circolare', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'presence', targetSelector: '[data-sys-card="avatars"]', icon: 'fa-users', keywords: 'avatar foto alex cinzia cerchio upload presenza' },
-  { id: 'sys-iliadbox', title: 'Presenza Casa Iliadbox LAN', subtitle: 'Router Wi-Fi, MAC Alex & Cinzia e grace period', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'presence', targetSelector: '[data-sys-card="iliadbox"]', icon: 'fa-wifi', keywords: 'iliadbox router wifi mac presence presenza alex cinzia' },
-  { id: 'sys-ai-gateway', title: 'AI Gateway & Guardrail', subtitle: 'Gemini LLM, quote sicurezza e audit azioni AI', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'comms', targetSelector: '[data-sys-card="ai-gateway"]', icon: 'fa-shield-halved', keywords: 'ai gateway guardrail gemini modello limiti sicurezza' },
-  { id: 'sys-telegram', title: 'Telegram Bot & Pairing Chat', subtitle: '@casa_alex_smart_bot e link abbinamento', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'comms', targetSelector: '[data-sys-card="telegram"]', icon: 'fa-paper-plane', keywords: 'telegram bot pairing chat alex cinzia codice' },
-  { id: 'sys-gmail', title: 'Hub Posta Multi-Account Gmail', subtitle: 'Sync mail Alex & Cinzia per consegne e bollette extra', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'comms', targetSelector: '[data-sys-card="gmail"]', icon: 'fa-envelope', keywords: 'gmail posta mail oauth consegne pacchi bollette extra' },
-  { id: 'sys-pantum', title: 'Stampante Pantum P2500W (IPP LAN)', subtitle: 'Stato toner nero, IP LAN e discovery', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="pantum"]', icon: 'fa-print', keywords: 'stampante pantum toner ipp lan discovery p2500w' },
-  { id: 'sys-thinq', title: 'LG ThinQ Connect', subtitle: 'Lavastoviglie D0211 e Asciugatrice Wendy', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="thinq"]', icon: 'fa-kitchen-set', keywords: 'lg thinq lavastoviglie asciugatrice wendy elettrodomestici pat' },
-  { id: 'sys-dyson', title: 'Purificatore Dyson HP11 (MQTT)', subtitle: 'OTP MyDyson, configurazione Wi-Fi locale e MQTT :1883', tab: 'system', tabLabel: 'Sistema & DB', systemCategory: 'devices', targetSelector: '[data-sys-card="dyson"]', icon: 'fa-fan', keywords: 'dyson hp11 purificatore mqtt otp mydyson ssid wifi' },
-  { id: 'sys-logs', title: 'Log & Diagnostica', subtitle: 'Live tail SSE, filtro modulo, TiDB 2gg e archivi giornalieri', tab: 'logs', tabLabel: 'Log & Diagnostica', icon: 'fa-terminal', keywords: 'log audit eventi registro archivio scarica svuota live sse diagnostica' }
+export const ADMIN_TABS = [
+  'modules',
+  'climate',
+  'lights',
+  'media_home',
+  'security',
+  'floorplan',
+  'energy',
+  'ev',
+  'apps',
+  'system',
+  'logs'
 ];
 
+export const ADMIN_SECTIONS = [
+  { id: 'regia', label: '🎛️ REGIA' },
+  { id: 'casa', label: '🏠 CASA & DISPOSITIVI' },
+  { id: 'energia_ev', label: '⚡ ENERGIA & EV' },
+  { id: 'apps_sistema', label: '📱 APPS & SISTEMA' }
+];
+
+export const ADMIN_SEARCH_INDEX = ADMIN_SEARCH_CATALOG;
+
+if (typeof window !== 'undefined') {
+  window.ADMIN_SEARCH_INDEX = ADMIN_SEARCH_CATALOG;
+}
+
 export function filterAdminSearchIndex(query) {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return [];
-  return ADMIN_SEARCH_INDEX.filter((item) => {
-    const hay = `${item.title} ${item.subtitle} ${item.tabLabel} ${item.keywords}`.toLowerCase();
-    return q.split(/\s+/).every((tok) => hay.includes(tok));
-  }).slice(0, 8);
+  return filterAdminSearchCatalog(query);
 }
 
 let legacyManagerRef = null;
 
+function normalizeLegacyTab(tabId) {
+  if (tabId === 'plugs') return 'energy';
+  return tabId;
+}
+
 function getInitialAdminTab() {
   if (typeof localStorage === 'undefined') return 'modules';
-  const saved = localStorage.getItem('admin_active_tab');
+  const saved = normalizeLegacyTab(localStorage.getItem('admin_active_tab'));
   return ADMIN_TABS.includes(saved) ? saved : 'modules';
 }
 
@@ -68,15 +71,30 @@ export const useAdminStore = defineStore('admin', {
       || true
     ),
 
+    isModuleEnabled: (state) => (moduleId) => {
+      if (!moduleId || moduleId === 'core_system') return true;
+      const states = state.homeSnapshot?.modules?.states;
+      if (states && typeof states === 'object') {
+        return states[moduleId] !== false;
+      }
+      if (typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function') {
+        return window.isModuleEnabled(moduleId);
+      }
+      return true;
+    },
+
     services(state) {
       const ev = state.homeSnapshot?.evClimate || {};
       const tidb = this.tidbConnected;
       const modList = Array.isArray(state.homeSnapshot?.modules?.modules) ? state.homeSnapshot.modules.modules : [];
       const modOnCount = modList.filter((m) => m.enabled).length;
       const modTotalCount = modList.length || 20;
-      return [
+
+      const allTabs = [
         {
           id: 'modules',
+          section: 'regia',
+          core: true,
           name: 'Moduli & Funzionalità',
           icon: 'fa-sliders',
           color: 'cyan',
@@ -85,55 +103,89 @@ export const useAdminStore = defineStore('admin', {
         },
         {
           id: 'climate',
-          name: 'Clima & Caldaia',
-          icon: 'fa-fire',
+          section: 'casa',
+          requiredModules: ['bosch_climate', 'haier_ac', 'dyson'],
+          name: 'Clima & Aria',
+          icon: 'fa-temperature-half',
           color: 'amber',
           badge: ev.bosch?.connected ? 'Online' : (ev.bosch?.connectedMode === 'auth_error' ? 'Login' : 'Standby'),
           badgeType: ev.bosch?.connected ? 'success' : (ev.bosch?.connectedMode === 'auth_error' ? 'warning' : 'slate')
         },
         {
           id: 'lights',
-          name: 'Luci & Hue',
+          section: 'casa',
+          requiredModules: ['hue_lights', 'twinkly'],
+          name: 'Luci & Scenari',
           icon: 'fa-lightbulb',
           color: 'amber',
-          badge: state.homeSnapshot?.hue?.bridgeIp || '192.168.1.18',
+          badge: state.homeSnapshot?.hue?.bridgeIp || 'Hue LAN',
           badgeType: 'success'
         },
         {
-          id: 'plugs',
-          name: 'Prese & Carichi',
-          icon: 'fa-plug',
+          id: 'media_home',
+          section: 'casa',
+          requiredModules: ['cinema_media', 'lg_thinq', 'pantum_printer'],
+          name: 'TV, Media & Casa',
+          icon: 'fa-tv',
+          color: 'indigo',
+          badge: state.homeSnapshot?.smartthings?.connected ? 'TV OK' : 'Media',
+          badgeType: state.homeSnapshot?.smartthings?.connected ? 'success' : 'slate'
+        },
+        {
+          id: 'security',
+          section: 'casa',
+          requiredModules: ['security_cameras', 'baby_monitor', 'nest_speakers', 'iliadbox_presence'],
+          name: 'Sicurezza & Presenza',
+          icon: 'fa-shield-halved',
+          color: 'purple',
+          badge: `${state.homeSnapshot?.security?.cameras?.length || state.homeSnapshot?.cameras?.length || 2} Cam`,
+          badgeType: 'success'
+        },
+        {
+          id: 'floorplan',
+          section: 'casa',
+          core: true,
+          name: 'Editor Piantina',
+          icon: 'fa-map-pin',
+          color: 'indigo',
+          badge: `${state.homeSnapshot?.spatial?.pins?.length || 52} Pin`,
+          badgeType: 'indigo'
+        },
+        {
+          id: 'energy',
+          section: 'energia_ev',
+          requiredModules: ['meross_plugs', 'dolomiti_bills'],
+          name: 'Energia',
+          icon: 'fa-bolt-lightning',
           color: 'sky',
           badge: `${state.homeSnapshot?.energySummary?.plugs?.length || 7} Prese`,
           badgeType: 'info'
         },
         {
           id: 'ev',
+          section: 'energia_ev',
+          requiredModules: ['volvo_ev', 'abb_wallbox'],
           name: 'Mobilità EV',
-          icon: 'fa-car',
+          icon: 'fa-car-side',
           color: 'emerald',
           badge: ev.volvo?.connected ? 'Volvo OK' : 'Offline',
           badgeType: ev.volvo?.connected ? 'success' : 'slate'
         },
         {
-          id: 'security',
-          name: 'Sicurezza & Cam',
-          icon: 'fa-video',
-          color: 'purple',
-          badge: `${state.homeSnapshot?.cameras?.length || 2} Cam Live`,
-          badgeType: 'success'
-        },
-        {
-          id: 'floorplan',
-          name: 'Editor Piantina',
-          icon: 'fa-map-pin',
-          color: 'indigo',
-          badge: `${state.homeSnapshot?.spatial?.pins?.length || 41} Pin`,
-          badgeType: 'indigo'
+          id: 'apps',
+          section: 'apps_sistema',
+          core: true,
+          name: 'Apps',
+          icon: 'fa-cubes',
+          color: 'sky',
+          badge: 'Mail & Bot',
+          badgeType: 'info'
         },
         {
           id: 'system',
-          name: 'Sistema & DB',
+          section: 'apps_sistema',
+          core: true,
+          name: 'Sistema, AI & DB',
           icon: 'fa-server',
           color: 'cyan',
           badge: tidb ? 'TiDB OK' : 'Local',
@@ -141,6 +193,8 @@ export const useAdminStore = defineStore('admin', {
         },
         {
           id: 'logs',
+          section: 'apps_sistema',
+          core: true,
           name: 'Log & Diagnostica',
           icon: 'fa-terminal',
           color: 'purple',
@@ -150,6 +204,22 @@ export const useAdminStore = defineStore('admin', {
           badgeType: (state.homeSnapshot?.logSummary?.errorCount || 0) > 0 ? 'rose' : 'success'
         }
       ];
+
+      return allTabs.filter((t) => {
+        if (t.core) return true;
+        if (!Array.isArray(t.requiredModules) || t.requiredModules.length === 0) return true;
+        return t.requiredModules.some((mId) => this.isModuleEnabled(mId));
+      });
+    },
+
+    serviceSections() {
+      const visible = this.services;
+      return ADMIN_SECTIONS
+        .map((sec) => ({
+          ...sec,
+          items: visible.filter((s) => s.section === sec.id)
+        }))
+        .filter((sec) => sec.items.length > 0);
     },
 
     healthSummary(state) {
@@ -188,6 +258,10 @@ export const useAdminStore = defineStore('admin', {
     syncFromHomeData() {
       if (typeof window !== 'undefined' && window.homeData) {
         this.homeSnapshot = { ...window.homeData };
+      }
+      if (this.activeTab && !this.services.some((s) => s.id === this.activeTab)) {
+        this.activeTab = 'modules';
+        if (typeof localStorage !== 'undefined') localStorage.setItem('admin_active_tab', 'modules');
       }
       this.lastRefreshAt = new Date().toLocaleTimeString('it-IT');
     },
@@ -262,6 +336,8 @@ export const useAdminStore = defineStore('admin', {
         legacyManagerRef.loadClimateOptimizerPanel?.();
       } else if (tabId === 'security') {
         legacyManagerRef.loadNotificationsPanel?.();
+        legacyManagerRef.loadPowerWatchdogPanel?.();
+        legacyManagerRef.renderIliadboxPanel?.();
       } else if (tabId === 'floorplan') {
         if (typeof window !== 'undefined') {
           window.dragEditor?.renderUnplacedTray?.();
@@ -270,9 +346,12 @@ export const useAdminStore = defineStore('admin', {
         if (!legacyManagerRef.driveStatus && !legacyManagerRef.driveLoading) {
           legacyManagerRef.loadDriveTripsStatus?.();
         }
+      } else if (tabId === 'apps') {
+        legacyManagerRef.loadGmailHubPanel?.();
+        legacyManagerRef.loadCalendarAlexCard?.();
       } else if (tabId === 'system') {
-        legacyManagerRef.applySystemFilters?.();
-        legacyManagerRef.loadBackbonePanels?.();
+        legacyManagerRef.loadEnvironmentPanel?.();
+        legacyManagerRef.renderAiGatewayPanel?.();
       }
     },
 
@@ -282,15 +361,16 @@ export const useAdminStore = defineStore('admin', {
     },
 
     selectTab(tabId) {
-      if (this.isMobileView && this.activeTab === tabId) {
+      const normalized = normalizeLegacyTab(tabId);
+      if (this.isMobileView && this.activeTab === normalized) {
         this.activeTab = null;
         this.paneHtml = '';
         this.lastRenderedTab = null;
         return;
       }
-      this.activeTab = tabId;
+      this.activeTab = normalized;
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('admin_active_tab', tabId);
+        localStorage.setItem('admin_active_tab', normalized);
       }
       this.renderActivePane({ force: true });
     },
@@ -315,39 +395,67 @@ export const useAdminStore = defineStore('admin', {
       this.globalSearchSelectedIndex = (this.globalSearchSelectedIndex + delta + len) % len;
     },
 
+    _scrollAndHighlightSelector(selector, ringClasses = ['ring-2', 'ring-cyan-400', 'shadow-lg', 'shadow-cyan-500/20']) {
+      if (!selector || typeof document === 'undefined') return;
+      const started = Date.now();
+      const attempt = () => {
+        const target = document.querySelector(selector);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.add(...ringClasses);
+          setTimeout(() => {
+            target.classList.remove(...ringClasses);
+          }, 2000);
+          return;
+        }
+        if (Date.now() - started < 800) {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => setTimeout(attempt, 60));
+          } else {
+            setTimeout(attempt, 60);
+          }
+        }
+      };
+      setTimeout(attempt, 60);
+    },
+
+    jumpToAdminCard(tabId, cardId) {
+      this.selectTab(tabId);
+      if (cardId) {
+        this._scrollAndHighlightSelector(`[data-admin-card="${cardId}"]`);
+      }
+    },
+
     jumpToAdminOption(entryId) {
-      const entry = (entryId && ADMIN_SEARCH_INDEX.find((e) => e.id === entryId))
+      const entry = (entryId && ADMIN_SEARCH_CATALOG.find((e) => e.id === entryId))
         || this.globalSearchMatches[this.globalSearchSelectedIndex];
       if (!entry) return;
 
       this.globalSearchQuery = '';
       this.globalSearchSelectedIndex = 0;
+
+      const enabled = this.isModuleEnabled(entry.moduleId);
+      if (!enabled && entry.moduleId) {
+        this.activeTab = 'modules';
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('admin_active_tab', 'modules');
+        }
+        this.renderActivePane({ force: true });
+        this._scrollAndHighlightSelector(
+          `[data-module-card="${entry.moduleId}"]`,
+          ['ring-2', 'ring-amber-400', 'shadow-lg', 'shadow-amber-500/20']
+        );
+        return;
+      }
+
       this.activeTab = entry.tab;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('admin_active_tab', entry.tab);
       }
 
-      if (entry.tab === 'system' && entry.systemCategory) {
-        this.systemCategory = entry.systemCategory;
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('admin_sys_category', entry.systemCategory);
-        }
-        this.systemSearchQuery = '';
-      }
-
       this.renderActivePane({ force: true });
-
-      if (entry.targetSelector && typeof document !== 'undefined') {
-        setTimeout(() => {
-          const target = document.querySelector(entry.targetSelector);
-          if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            target.classList.add('ring-2', 'ring-cyan-400');
-            setTimeout(() => {
-              target.classList.remove('ring-2', 'ring-cyan-400');
-            }, 1800);
-          }
-        }, 90);
+      if (entry.targetSelector) {
+        this._scrollAndHighlightSelector(entry.targetSelector);
       }
     },
 

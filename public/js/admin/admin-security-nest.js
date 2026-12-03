@@ -1,5 +1,6 @@
 Object.assign(window.AdminManager.prototype, {
   renderSecurityPane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
     const sec = data?.security || {};
     const mode = sec.mode || 'home';
     const isAway = mode === 'away' || mode === 'Fuori Casa';
@@ -16,10 +17,10 @@ Object.assign(window.AdminManager.prototype, {
             </div>
             <div>
               <div class="flex items-center gap-2">
-                <h3 class="text-base font-bold text-white tracking-tight">Sicurezza Domestica &amp; Telecamere Tapo</h3>
+                <h3 class="text-base font-bold text-white tracking-tight">Sicurezza, Presenza &amp; Telecamere</h3>
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">go2rtc WebRTC (:1984)</span>
               </div>
-              <p class="text-xs text-slate-400">Streaming ultra-bassa latenza, controllo motorizzato ONVIF PTZ, privacy hardware e snapshot HD</p>
+              <p class="text-xs text-slate-400">Telecamere Tapo, Baby Monitor, AI Sentinella, Google Nest TTS, Presenza Iliadbox &amp; Watchdog Blackout</p>
             </div>
           </div>
 
@@ -35,7 +36,7 @@ Object.assign(window.AdminManager.prototype, {
         </div>
 
         <!-- Griglia Telecamere Salone, Letto & Baby Monitor -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div data-admin-card="security-cameras" class="grid grid-cols-1 md:grid-cols-3 gap-4 rounded-2xl transition-all">
           
           <!-- Telecamera Salone -->
           <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3.5 shadow-sm">
@@ -122,7 +123,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
 
           <!-- Baby Monitor GHB BABY6T (Culla Francesco) -->
-          <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3.5 shadow-sm">
+          <div data-admin-card="baby-monitor" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3.5 shadow-sm transition-all">
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2.5">
                 <div class="w-8 h-8 rounded-lg bg-pink-500/20 text-pink-400 flex items-center justify-center">
@@ -274,23 +275,35 @@ Object.assign(window.AdminManager.prototype, {
         </div>
 
         <!-- 5. GOOGLE NEST & SMART HOME FULFILLMENT (#14) -->
-        <div class="p-4 rounded-xl bg-slate-900/80 border border-indigo-500/30 space-y-4">
-          <div class="flex items-center justify-between flex-wrap gap-3">
-            <div class="flex items-center gap-2.5">
-              <i class="fa-solid fa-volume-high text-indigo-400 text-lg"></i>
-              <div>
-                <h4 class="text-sm font-bold text-white">🔊 Google Nest &amp; Smart Home Fulfillment (#14)</h4>
-                <p class="text-[11px] text-slate-400">Webhook Google Home, IP statici speaker Nest, Jingle Pre-Roll e Follow-Me</p>
+        ${modOn('nest_speakers') ? `
+          <div data-admin-card="nest-cast" class="p-4 rounded-xl bg-slate-900/80 border border-indigo-500/30 space-y-4 transition-all">
+            <div class="flex items-center justify-between flex-wrap gap-3">
+              <div class="flex items-center gap-2.5">
+                <i class="fa-solid fa-volume-high text-indigo-400 text-lg"></i>
+                <div>
+                  <h4 class="text-sm font-bold text-white">🔊 Google Nest &amp; Smart Home Fulfillment (#14)</h4>
+                  <p class="text-[11px] text-slate-400">Webhook Google Home, IP statici speaker Nest, Jingle Pre-Roll e Follow-Me</p>
+                </div>
               </div>
+              <button onclick="window.adminManager.testNestSpeak()" class="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 text-xs font-semibold transition-all">
+                <i class="fa-solid fa-play mr-1"></i>🔊 Testa Jingle + Voce Gemini
+              </button>
             </div>
-            <button onclick="window.adminManager.testNestSpeak()" class="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 text-xs font-semibold transition-all">
-              <i class="fa-solid fa-play mr-1"></i>🔊 Testa Jingle + Voce Gemini
-            </button>
+            <div id="admin-nest-fulfillment-container" class="text-xs text-slate-400">
+              Caricamento configurazione Google Nest...
+            </div>
           </div>
-          <div id="admin-nest-fulfillment-container" class="text-xs text-slate-400">
-            Caricamento configurazione Google Nest...
+        ` : ''}
+
+        <!-- 6. PRESENZA ILIADBOX LAN & WATCHDOG BLACKOUT (#115 / #244) -->
+        ${modOn('iliadbox_presence') ? `
+          <div id="admin-iliadbox-panel" data-admin-card="iliadbox-presence" class="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all">
+            <div class="text-xs text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5 text-cyan-400"></i> Caricamento presenza Iliadbox LAN...</div>
           </div>
-        </div>
+          <div id="admin-power-watchdog-panel" data-admin-card="power-watchdog" class="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all">
+            <div class="text-xs text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5 text-amber-400"></i> Caricamento Watchdog Blackout &amp; Email SMTP...</div>
+          </div>
+        ` : ''}
 
       </div>
     `;
@@ -348,7 +361,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
         </div>
 
-        <div class="mt-4 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+        <div data-admin-card="ai-sentinel" class="mt-4 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3 transition-all">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <div>
               <span class="font-bold text-slate-200"><i class="fa-solid fa-paw text-amber-400 mr-1.5"></i>Sentinella Fuori Casa &amp; Filtro Pet (Lucifero &amp; Camilla)</span>

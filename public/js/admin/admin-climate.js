@@ -1,7 +1,9 @@
 Object.assign(window.AdminManager.prototype, {
   renderClimatePane(data, ev) {
-    return `
-      <div id="panel-bosch-admin" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
+    const haierUnits = Array.isArray(data?.haierAc?.units) ? data.haierAc.units : [];
+    const boschMarkup = modOn('bosch_climate') ? `
+      <div id="panel-bosch-admin" data-admin-card="bosch-climate" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
         
         <!-- Header Sezione & Stato Connessione -->
         <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
@@ -31,7 +33,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
 
           <!-- Toolbar Azioni Rapide Bosch -->
-          <div class="flex items-center gap-2 flex-wrap">
+          <div data-admin-card="bosch-oauth" class="flex items-center gap-2 flex-wrap rounded-xl p-1">
             <button onclick="window.adminManager.openBoschManualAuthModal()"
                     class="px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-lg shadow-amber-600/20 border border-amber-500 transition-all flex items-center gap-2 active:scale-95"
                     title="Apri la schermata di login Bosch SingleKey ID">
@@ -131,7 +133,7 @@ Object.assign(window.AdminManager.prototype, {
         })()}
 
         <!-- 0b. Profilo Clima Smart "Cinzia & Francesco" -->
-        <div class="p-5 rounded-2xl bg-gradient-to-br from-indigo-950/40 via-slate-900 to-amber-950/30 border border-indigo-500/30 space-y-4">
+        <div data-admin-card="bosch-profile" class="p-5 rounded-2xl bg-gradient-to-br from-indigo-950/40 via-slate-900 to-amber-950/30 border border-indigo-500/30 space-y-4">
           <div class="flex items-center justify-between flex-wrap gap-3 border-b border-indigo-500/20 pb-3">
             <div class="flex items-center gap-3">
               <div class="w-11 h-11 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 flex items-center justify-center text-xl shadow-lg">
@@ -296,12 +298,48 @@ Object.assign(window.AdminManager.prototype, {
         </div>
 
         <!-- Ottimizzatore Termico Adattivo (In Itinere) -->
-        <div id="admin-climate-optimizer-panel" class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
+        <div id="admin-climate-optimizer-panel" data-admin-card="climate-optimizer" class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
           <div class="text-xs text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1.5 text-amber-400"></i> Caricamento Ottimizzatore Termico Adattivo...</div>
         </div>
 
       </div>
-    `;
+    ` : '';
+
+    const haierMarkup = modOn('haier_ac') ? `
+      <div data-admin-card="haier-ac" class="glass-card rounded-2xl p-5 border border-cyan-500/25 space-y-4 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-2.5">
+            <i class="fa-solid fa-snowflake text-cyan-400 text-lg"></i>
+            <div>
+              <h4 class="text-sm font-bold text-white">Condizionatori Haier SmartAir2 (TCP LAN :56800)</h4>
+              <p class="text-[11px] text-slate-400">Split Salone &amp; Cameretta con staffetta termica ibrida</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+            ${haierUnits.filter(u => u.online).length}/${haierUnits.length || 2} Online
+          </span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          ${(haierUnits.length ? haierUnits : [{ id: 'salone', room: 'Salone', online: false }, { id: 'cameretta', room: 'Cameretta', online: false }]).map(u => `
+            <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <div class="font-bold text-white">${u.room || u.id}</div>
+                <div class="text-[11px] text-slate-400">${u.online ? (u.isOn ? `ON · ${u.mode || 'auto'} ${u.targetTemperature ?? '--'}°C` : 'Standby') : 'Offline'}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${u.online ? (u.isOn ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-300') : 'bg-rose-500/15 text-rose-400'}">
+                ${u.online ? (u.isOn ? 'ATTIVO' : 'PRONTO') : 'OFFLINE'}
+              </span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    const dysonMarkup = (modOn('dyson') && typeof this.renderDysonCard === 'function')
+      ? this.renderDysonCard(data)
+      : '';
+
+    return `<div class="space-y-5">${boschMarkup}${haierMarkup}${dysonMarkup}</div>`;
   },
 
   /**

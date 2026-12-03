@@ -335,6 +335,9 @@ Per abilitare lo sviluppo di nuove viste reattive senza riscritture traumatiche 
 - **Endpoint HTTP (`src/routes/admin-system.routes.js`)**:
   - `GET /api/system/modules`: restituisce `{ states, groups, modules }`.
   - `POST /api/system/modules/:id/toggle`: aggiorna stato su TiDB, applica lifecycle a caldo, registra audit log e pubblica `modules:changed` su EventBus/SSE.
+- **Regola Ferrea di Modularità & Guardrail Automatici (`#244` Fase 2)**:
+  - `AGENTS.md` (§5) e `DEVELOPMENT.md` (§8, §10) impongono che ogni nuovo dispositivo, Pin, servizio di stato, tool AI o card Admin (`data-admin-card`) sia censito in `src/module-registry.js` e in `frontend/src/constants/adminSearchCatalog.js`.
+  - `scripts/test-guardrails.js` esegue automaticamente in CI/test la verifica bloccante di **100% Pin Coverage** (52/52), **100% ServiceStatus Coverage** (zero servizi orfani) e **100% Admin Card & Search Catalog Coverage** (allineamento tra `data-admin-card`, `ADMIN_SEARCH_CATALOG` e `MODULES_CATALOG`).
 
 
 

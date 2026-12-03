@@ -315,6 +315,12 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 - **Catalogo Dichiarativo a 20 Moduli (`src/module-registry.js`)**: mappa integralmente i 52 Pin della planimetria, i servizi di `src/service-status.js` e i 18 tool AI in 8 gruppi (`core`, `climate`, `lights`, `media_home`, `energy`, `ev`, `security`, `apps`). Il modulo `core_system` è protetto (`toggleable: false`).
 - **Hot-Toggle Non Distruttivo**: la disattivazione (`OFF`) salva solo il flag booleano in `system-modules-state` (`kv_store` TiDB) preservando credenziali, token OAuth, IP LAN e coordinate custom della piantina; mette in pausa a caldo polling/timer hardware e filtra in lettura pin, micro-zone, watchdog blackout, stato servizi, prompt/tool AI e voci menu (`Calendario`, `Mobilità EV`, `Energia`).
 - **Cabina di Regia Vue 3 (`AdminModulesPanel.vue`)**: prima scheda di **Amministrazione & Hub** (`Moduli & Funzionalità`) con conteggio `Attivi / In Pausa`, ricerca testuale, filtri rapidi (`Tutti`, `Attivi`, `Disattivati`, `Stagionali & Opzionali`), switch `ON/OFF` in tempo reale e pulsante rapido `Configura →`.
+- **Riorganizzazione Amministrazione in 4 Sezioni & 11 Schede (`#244` Fase 2)**:
+  1. **🎛️ REGIA**: `modules` (*Moduli & Funzionalità*).
+  2. **🏠 CASA & DISPOSITIVI**: `climate` (*Clima & Aria*: Bosch, Profilo Orario, SingleKey, Ottimizzatore, Haier AC, Dyson HP11), `lights` (*Luci & Scenari*: Hue Bridge, Sensore Corridoio, Twinkly Cinema), `media_home` (*TV, Media & Casa*: SmartThings/TV/Soundbar, LG ThinQ, Stampante Pantum), `security` (*Sicurezza & Presenza*: Tapo, Baby Monitor, AI Sentinella, Google Nest TTS, Presenza Iliadbox, Watchdog Blackout/SMTP), `floorplan` (*Editor Piantina*).
+  3. **⚡ ENERGIA & EV**: `energy` (*Energia*: Prese Meross & Sync Bollette Dolomiti), `ev` (*Mobilità EV*: Volvo EX30, Google Maps Key, Wallbox ABB, Google Drive Sync).
+  4. **📱 APPS & SISTEMA**: `apps` (*Apps*: Gmail Multi-Account, Google Calendar, Telegram Bot, Web Push PWA), `system` (*Sistema, AI & DB*: TiDB Cloud, Ambiente Duale Sandbox, AI Gateway Gemini, Avatar Famiglia), `logs` (*Log & Diagnostica*).
+- **Motore di Ricerca Globale Unificato (`frontend/src/constants/adminSearchCatalog.js`)**: ogni card espone `data-admin-card="<id>"` ed è censita nell'indice unico; i risultati mostrano badge ambra `Modulo OFF · Attiva` se il modulo è spento (con jump diretto a `[data-module-card]` in `modules`) oppure salto con scroll ed highlight cyan sulla card target se il modulo è attivo.
 
 
 

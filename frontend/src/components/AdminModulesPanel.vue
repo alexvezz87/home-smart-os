@@ -298,7 +298,7 @@ function getTierMeta(tier) {
             <button
               v-if="mod.enabled && mod.adminTab"
               type="button"
-              @click="store.selectTab(mod.adminTab)"
+              @click="store.jumpToAdminCard ? store.jumpToAdminCard(mod.adminTab, mod.adminCard) : store.selectTab(mod.adminTab)"
               class="px-2.5 py-1 rounded-lg font-semibold bg-slate-800/80 hover:bg-cyan-500/20 text-cyan-300 border border-slate-700 hover:border-cyan-500/40 transition-colors"
             >
               Configura →
