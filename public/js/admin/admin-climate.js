@@ -875,7 +875,13 @@ AdminManager.prototype.loadClimateOptimizerPanel = async function() {
   const el = document.getElementById('admin-climate-optimizer-panel');
   if (!el) return;
   try {
-    const res = await fetch('/api/climate/optimizer/status').then((r) => r.json());
+    const [res, arcRes] = await Promise.all([
+      fetch('/api/climate/optimizer/status').then((r) => r.json()),
+      fetch('/api/admin/thermal/archives').then((r) => r.json()).catch(() => null)
+    ]);
+    if (arcRes && arcRes.success) {
+      this.thermalArchivesData = arcRes;
+    }
     if (res.success && res.data) {
       this.climateOptStatus = res.data;
       this.renderClimateOptimizerPanel();
@@ -1035,11 +1041,76 @@ AdminManager.prototype.renderClimateOptimizerPanel = function() {
             <span>Consenti Cameretta Notte 20–08</span>
           </label>
         </div>
+        <div class="flex items-center gap-3 flex-wrap pt-1 border-t border-slate-800/40">
+          <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input type="checkbox" ${cfg.enableBagnoCinziaEco !== false ? 'checked' : ''} onchange="window.toggleClimateOptimizer({ enableBagnoCinziaEco: this.checked })" />
+            <span>🛁 Bagno Cinzia ECO (stufetta dedicata)</span>
+          </label>
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Tetto ECO °C:</span>
+            <input id="opt-bagno-cinzia-eco-temp" type="number" step="0.5" min="17.5" max="20.5" value="${cfg.bagnoCinziaEcoTempC ?? 18.5}"
+                   class="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-emerald-300 font-mono text-[11px]" />
+            <button onclick="window.toggleClimateOptimizer({ bagnoCinziaEcoTempC: Number(document.getElementById('opt-bagno-cinzia-eco-temp').value || 18.5) })"
+                    class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700">OK</button>
+          </div>
+        </div>
+      </div>
+      `;
+    })()}
+    ${(() => {
+      const arcData = this.thermalArchivesData || {};
+      const arcList = Array.isArray(arcData.archives) ? arcData.archives : [];
+      const retentionDays = arcData.status?.retentionDays ?? 60;
+      const optionsHtml = arcList.length > 0
+        ? arcList.map((a) => `<option value="${this.escapeHtml(a.fileName)}">${this.escapeHtml(a.date)} (${a.sampleCount} camp.)</option>`).join('')
+        : '<option value="">Nessun file archiviato</option>';
+      return `
+      <div class="flex items-center justify-between flex-wrap gap-2 text-xs pt-2 border-t border-slate-800/70">
+        <div class="text-[11px] text-slate-300">
+          <span class="font-semibold text-amber-300">🗄️ Archivio Storico Termico (.json)</span>
+          <span class="text-slate-400 ml-1.5">(${arcList.length} file · retention ${retentionDays} giorni)</span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="thermal-archive-select" class="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-200 font-mono text-[11px]">
+            ${optionsHtml}
+          </select>
+          <button onclick="window.downloadThermalArchive()" ${arcList.length === 0 ? 'disabled' : ''}
+                  class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-[10px] font-bold border border-slate-700">
+            Scarica JSON
+          </button>
+          <button onclick="window.runThermalArchiveNow()"
+                  class="px-2.5 py-0.5 rounded bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 text-[10px] font-bold border border-amber-500/30">
+            Archivia Ora
+          </button>
+        </div>
       </div>
       `;
     })()}
     ${met.lastForecastMotivation ? `<div class="text-[11px] text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg p-2">🤖 ${this.escapeHtml(met.lastForecastMotivation)}</div>` : ''}
   `;
+};
+
+window.downloadThermalArchive = function() {
+  const sel = document.getElementById('thermal-archive-select');
+  const fileName = sel?.value;
+  if (!fileName) return;
+  window.open(`/api/admin/thermal/archives/${encodeURIComponent(fileName)}?download=1`, '_blank');
+};
+
+window.runThermalArchiveNow = async function() {
+  try {
+    const res = await fetch('/api/admin/thermal/archive-now', { method: 'POST' }).then((r) => r.json());
+    if (res.success && window.adminManager) {
+      const arcRes = await fetch('/api/admin/thermal/archives').then((r) => r.json()).catch(() => null);
+      if (arcRes && arcRes.success) window.adminManager.thermalArchivesData = arcRes;
+      window.adminManager.renderClimateOptimizerPanel();
+      if (typeof showToast === 'function') {
+        showToast(`✅ Archiviazione termica completata (${res.archivedCount ?? 0} esportati, ${res.deletedCount ?? 0} rimossi da DB)`, 'success');
+      }
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') showToast('Errore archiviazione termica: ' + err.message, 'error');
+  }
 };
 
 window.toggleClimateOptimizer = async function(patch) {

@@ -376,7 +376,7 @@ test('ClimateOptimizer (#61): tetto max 20.5°C, notte Camera 18°C, Eco Bagno A
 
   // 1. Tetto massimo comfort 20.5°C blocca setpoint residui > 20.5
   const capped = opt.evaluateZoneProposal(
-    { id: 'zn4', name: 'Bagno Cinzia', tempActual: 20.5, tempSetpoint: 22.0 },
+    { id: 'zn2', name: 'Cucina', tempActual: 20.5, tempSetpoint: 22.0 },
     { nowMs: dayMs, weather: { sunny: false } }
   );
   assert.equal(capped.targetSetpoint, 20.5);
@@ -2723,6 +2723,7 @@ test('ClimateOptimizer v2 (#106): Boiler Coalescing, Fascia Mite, Inertia Trim, 
   };
 
   const opt = new ClimateOptimizer({ evClimateHub: fakeHub });
+  opt.config.enableBagnoCinziaEco = false;
   opt.fetchWeatherForecast = async () => ({ sunny: false, outdoorTemp: 10, cloudCover: 80, weatherCode: 3 });
   opt.persistState = async () => {};
 
@@ -10546,4 +10547,170 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
   const devMd = fs.readFileSync(path.join(root, 'DEVELOPMENT.md'), 'utf8');
   assert.ok(agentsMd.includes('Regola Ferrea: Architettura Modulare Obbligatoria'), 'AGENTS.md deve contenere la Regola Ferrea');
   assert.ok(devMd.includes('Conformità Modulare (#244)'), 'DEVELOPMENT.md deve contenere la checklist Conformità Modulare');
+});
+
+test('#263 Bagno Cinzia ECO 18.5°C, Guardrail Carico Dyson HP11 & ThermalArchiver Write->Verify->Delete', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+  const { ThermalArchiver } = require('../src/thermal-archiver');
+
+  // 1. Test Bagno Cinzia ECO
+  const opt = new ClimateOptimizer();
+  opt.config.enableBagnoCinziaEco = true;
+  opt.config.bagnoCinziaEcoTempC = 18.5;
+  opt.config.enableNightShift = false;
+  opt.config.enablePresenceTrim = false;
+  opt.config.enableWindowProtect = false;
+
+  const zoneBagnoCinzia = { id: 'zn4', name: 'Bagno Cinzia', tempActual: 19.2, tempSetpoint: 20.5, valvePosition: 10 };
+  const propEcoOn = opt.evaluateZoneProposal(zoneBagnoCinzia, {
+    nowMs: Date.parse('2026-12-03T12:00:00Z'),
+    allAway: false,
+    skipGentleRamp: true
+  });
+  assert.equal(propEcoOn.targetSetpoint, 18.5, 'Con enableBagnoCinziaEco=true deve proporre 18.5°C');
+  assert.equal(propEcoOn.badge, 'eco_away', 'Badge atteso eco_away');
+
+  // Verifica esclusione da coalesce_boost
+  const pendingCoalesce = [
+    { z: { id: 'zn1', name: 'Salone', valvePosition: 40 }, prop: { currentTemp: 19.0, targetSetpoint: 20.5, currentSetpoint: 20.0, badge: null } },
+    { z: { id: 'zn4', name: 'Bagno Cinzia', valvePosition: 0 }, prop: { currentTemp: 18.6, targetSetpoint: 18.5, currentSetpoint: 18.5, badge: null } }
+  ];
+  opt.applyBoilerCoalescing(pendingCoalesce);
+  assert.notEqual(pendingCoalesce[1].prop.badge, 'coalesce_boost', 'Bagno Cinzia deve essere escluso da coalesce_boost');
+
+  opt.config.enableBagnoCinziaEco = false;
+  const propEcoOff = opt.evaluateZoneProposal(zoneBagnoCinzia, {
+    nowMs: Date.parse('2026-12-03T12:00:00Z'),
+    allAway: false,
+    skipGentleRamp: true
+  });
+  assert.equal(propEcoOff.targetSetpoint, 20.5, 'Con enableBagnoCinziaEco=false deve mantenere 20.5°C');
+
+  // 2. Test Guardrail Carico Dyson HP11
+  let mockMerossW = 500;
+  let mockDysonStatus = { isOn: true, heatMode: true };
+  const haierControlCalls = [];
+  const mockHaier = {
+    getStatus: () => ({
+      units: [{ id: 'cameretta', room: 'Cameretta', online: true, isOn: false, mode: 'heat', temperature: 19.0, targetTemperature: 20.0 }]
+    }),
+    controlUnit: async (unitId, cmd) => {
+      haierControlCalls.push({ unitId, cmd });
+      return { ok: true };
+    }
+  };
+  const optDyson = new ClimateOptimizer({
+    merossEnergy: { getStatus: () => ({ totalPowerW: mockMerossW }) },
+    dysonPurifier: { getStatus: () => mockDysonStatus },
+    haierAc: mockHaier,
+    evClimateHub: {
+      getUnifiedStatus: () => ({
+        bosch: {
+          outdoorTemp: 10.0,
+          flameStatus: 0,
+          zones: [{ id: 'zn3', name: 'Cameretta', tempActual: 19.0, tempSetpoint: 20.5, valvePosition: 0 }]
+        },
+        loadBalance: { maxBreakerWatts: 6000, wallboxWatts: 0 }
+      })
+    }
+  });
+  optDyson.config.enableHybridAc = true;
+  optDyson.config.maxHouseLoadForAutoAcW = 2000;
+  optDyson.config.shedHouseLoadAcW = 2600;
+  optDyson.config.dysonHeatEstimatedW = 1600;
+  optDyson.config.enableBagnoCinziaEco = true;
+  optDyson.fetchWeatherForecast = async () => ({ sunny: false, outdoorTemp: 10.0 });
+  optDyson._isAllAway = () => false;
+  optDyson._isOnlyCinziaHome = () => false;
+
+  const loads = optDyson.getElectricalLoads();
+  assert.equal(loads.dysonHeatW, 1600, 'dysonHeatW deve essere 1600 quando Dyson è ON in heatMode');
+  assert.equal(loads.dysonHeatActive, true, 'dysonHeatActive deve essere true');
+  assert.equal(loads.indoorLoadW, 2100, 'indoorLoadW deve sommare meross (500) + dyson (1600) = 2100W');
+
+  await optDyson.evaluateNow({ reason: 'manual', dryRun: false, nowMs: Date.parse('2026-12-03T12:00:00Z') });
+  assert.equal(haierControlCalls.length, 0, 'Con Dyson HP11 in heatMode (2100W >= 2000W), Haier Cameretta NON deve avviarsi');
+
+  // Salita oltre 2600W -> checkHybridLoadSafety spegne unità gestite
+  mockMerossW = 1100; // 1100 + 1600 = 2700W > 2600W
+  optDyson.hybridManagedUnits.set('salone', { unitId: 'salone', room: 'Salone', startedAt: Date.now(), source: 'optimizer', targetBoschC: 20.0 });
+  const shedRes = await optDyson.checkHybridLoadSafety({ nowMs: Date.now() });
+  assert.equal(shedRes.shed, true, 'Con indoorLoadW=2700W > 2600W deve scattare lo stacco salva-quadro');
+  assert.ok(shedRes.units.includes('salone'), 'Deve spegnere l unità gestita salone');
+
+  // 3. Test ThermalArchiver
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'thermal-arc-test-'));
+  try {
+    const sample1Ts = Date.parse('2026-09-01T08:00:00Z');
+    const sample2Ts = Date.parse('2026-09-01T10:00:00Z');
+    const sample3Ts = Date.parse('2026-09-01T12:00:00Z');
+    const makeRow = (ts, tOut, tIn) => ({
+      ts,
+      snapshot: {
+        ts,
+        outdoorTemp: tOut,
+        haierAc: { salone: { isOn: tIn < 20 } },
+        zones: { zn1: { name: 'Salone', tActual: tIn, valvePos: 30 } }
+      }
+    });
+
+    let rowsToReturn = [makeRow(sample2Ts, 14, 19.5), makeRow(sample1Ts, 12, 19.0)];
+    let deletedBatches = [];
+    const mockDb = {
+      getThermalSamplesBefore: async () => rowsToReturn,
+      deleteThermalSamplesByTs: async (tsList) => {
+        deletedBatches.push([...tsList]);
+        return tsList.length;
+      },
+      set: async () => true
+    };
+
+    const fixedNow = Date.parse('2026-12-03T12:00:00Z');
+    const archiver = new ThermalArchiver({
+      db: mockDb,
+      archiveDir: tmpDir,
+      retentionDays: 60,
+      nowFn: () => fixedNow
+    });
+
+    const res1 = await archiver.archiveAndPrune();
+    assert.equal(res1.archivedCount, 2);
+    assert.equal(res1.deletedCount, 2);
+    const expectedPath = path.join(tmpDir, '2026-09', 'thermal-2026-09-01.json');
+    assert.ok(fs.existsSync(expectedPath), 'File JSON giornaliero deve esistere');
+    const parsed1 = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
+    assert.equal(parsed1.samples.length, 2);
+    assert.equal(parsed1.samples[0].ts, sample1Ts, 'Campioni devono essere ordinati crescente per ts');
+    assert.equal(parsed1.dailySummary.sampleCount, 2);
+    assert.equal(parsed1.dailySummary.haierOnSamples, 2);
+    assert.equal(parsed1.dailySummary.zones.zn1.valveOpenSamples, 2);
+
+    // Secondo run con campione sovrapposto + nuovo campione -> merge idempotente
+    rowsToReturn = [makeRow(sample2Ts, 14, 19.5), makeRow(sample3Ts, 16, 20.5)];
+    const res2 = await archiver.archiveAndPrune();
+    assert.equal(res2.archivedCount, 2);
+    const parsed2 = JSON.parse(fs.readFileSync(expectedPath, 'utf8'));
+    assert.equal(parsed2.samples.length, 3, 'Merge idempotente: nessun duplicato per ts');
+
+    // Path-traversal check
+    assert.throws(() => archiver.readArchive('../etc/passwd'), /Nome archivio termico non valido/);
+
+    // Errore scrittura su disco -> deleteThermalSamplesByTs NON deve essere chiamato
+    const deletedCountBeforeFail = deletedBatches.length;
+    const blockingFile = path.join(tmpDir, 'blocked-dir');
+    fs.writeFileSync(blockingFile, 'not-a-dir', 'utf8');
+    const failArchiver = new ThermalArchiver({
+      db: mockDb,
+      archiveDir: blockingFile,
+      retentionDays: 60,
+      nowFn: () => fixedNow
+    });
+    await assert.rejects(() => failArchiver.archiveAndPrune());
+    assert.equal(deletedBatches.length, deletedCountBeforeFail, 'Se scrittura fallisce, deleteThermalSamplesByTs NON deve essere chiamato');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
