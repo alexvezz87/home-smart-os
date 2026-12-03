@@ -5160,8 +5160,10 @@ test('TEST 65: Comfort Freddo/Caldo parametrico 4 stanze, Interruttori Google Ho
         return {
           success: true,
           action: 'comfort_boost_multi',
-          temperature: 21.5,
-          reply: 'Ho regolato i termosifoni di Salone e Cucina a 21,5 gradi per 60 minuti.'
+          temperature: payload?.intent === 'hot' ? 19.0 : 21.5,
+          reply: payload?.intent === 'hot'
+            ? 'Ho abbassato i termosifoni di Salone e Cucina a 19 gradi per 60 minuti.'
+            : 'Ho regolato i termosifoni di Salone e Cucina a 21,5 gradi per 60 minuti.'
         };
       }
     },
@@ -5227,7 +5229,7 @@ test('TEST 65: Comfort Freddo/Caldo parametrico 4 stanze, Interruttori Google Ho
   });
   assert.equal(speakCalls.length, 1);
 
-  // EXECUTE OnOff con fascia silenziosa notturna -> NON parla
+  // EXECUTE OnOff con fascia silenziosa benvenuto (dopo le 20:00) -> comando vocale diretto DEVE parlare comunque (#262)
   optCfg.comfortVoiceAnnounce = true;
   withinActiveHours = false;
   await mgr.handleFulfillment({
@@ -5242,7 +5244,7 @@ test('TEST 65: Comfort Freddo/Caldo parametrico 4 stanze, Interruttori Google Ho
       }
     }]
   });
-  assert.equal(speakCalls.length, 1);
+  assert.equal(speakCalls.length, 2, 'Comando vocale diretto comfort deve rispondere su Nest anche dopo le 20:00 (#262)');
 });
 
 
