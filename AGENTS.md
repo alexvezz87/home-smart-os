@@ -59,3 +59,10 @@ Il progetto adotta il pattern di orchestrazione a due livelli:
    - **Wiki Aggiornata**: Pagine modificate in `wiki/`
    - **Note per il Cervello**: Eventuali osservazioni o passi successivi
    ```
+
+---
+
+## 📌 5. Regola Ferrea: Architettura Modulare Obbligatoria (`#244`)
+
+- **Per il Cervello**: ogni nuova feature, integrazione o dispositivo deve definire fin dal file `tasks/task-*.md` l'appartenenza a un modulo in `src/module-registry.js` (esistente o nuovo), il gruppo, gli eventuali Pin, `serviceStatusIds`, `aiTools`, la card `data-admin-card` e la voce in `frontend/src/constants/adminSearchCatalog.js`.
+- **Per il Braccio**: è **severamente vietato** aggiungere Pin su `src/spatial-engine.js`, servizi su `src/service-status.js`, tool AI su `src/ai-orchestrator.js` o card di configurazione in `public/js/admin/*.js` senza averli censiti in `src/module-registry.js` e in `frontend/src/constants/adminSearchCatalog.js`. Ogni modulo disattivabile deve supportare la pausa pulita a caldo (`pause()`/`stopPolling()`/`stop()`) senza cancellare le configurazioni su TiDB.

@@ -95,7 +95,15 @@ async function refreshDashboardNow() {
                   <div class="text-[10px] text-slate-400 truncate">{{ item.subtitle }}</div>
                 </div>
               </div>
-              <span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-cyan-300 shrink-0">{{ item.tabLabel }}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span
+                  v-if="item.moduleId && !store.isModuleEnabled(item.moduleId)"
+                  class="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                >
+                  Modulo OFF · Attiva
+                </span>
+                <span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-cyan-300">{{ item.tabLabel }}</span>
+              </div>
             </button>
           </div>
         </div>
@@ -150,69 +158,81 @@ async function refreshDashboardNow() {
 
     <!-- 3. Layout Responsive (Sidebar Sticky Desktop / Accordion Mobile) -->
     <div :class="store.isMobileView ? 'space-y-3' : 'flex items-start gap-5'">
-      <!-- Desktop Sidebar -->
-      <aside v-if="!store.isMobileView" class="w-64 lg:w-72 shrink-0 sticky top-4 glass-card rounded-2xl p-2.5 border border-slate-800 space-y-1">
-        <button
-          v-for="s in store.services"
-          :key="s.id"
-          type="button"
-          @click="store.selectTab(s.id)"
-          class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all text-left"
-          :class="store.activeTab === s.id
-            ? 'bg-cyan-500/15 text-white border border-cyan-400/40'
-            : 'text-slate-300 hover:text-white hover:bg-slate-900/70 border border-transparent'"
-        >
-          <span class="flex items-center gap-2.5 min-w-0">
-            <i class="fa-solid w-4 text-center shrink-0" :class="[s.icon, `text-${s.color}-400`]"></i>
-            <span class="truncate">{{ s.name }}</span>
-          </span>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0" :class="getBadgeClass(s, store.activeTab === s.id)">
-            {{ s.badge }}
-          </span>
-        </button>
+      <!-- Desktop Sidebar (4 Sezioni) -->
+      <aside v-if="!store.isMobileView" class="w-64 lg:w-72 shrink-0 sticky top-4 glass-card rounded-2xl p-2.5 border border-slate-800 space-y-3">
+        <div v-for="sec in store.serviceSections" :key="sec.id" class="space-y-1">
+          <div class="px-2.5 pt-1 pb-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            {{ sec.label }}
+          </div>
+          <button
+            v-for="s in sec.items"
+            :key="s.id"
+            type="button"
+            @click="store.selectTab(s.id)"
+            class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all text-left"
+            :class="store.activeTab === s.id
+              ? 'bg-cyan-500/15 text-white border border-cyan-400/40'
+              : 'text-slate-300 hover:text-white hover:bg-slate-900/70 border border-transparent'"
+          >
+            <span class="flex items-center gap-2.5 min-w-0">
+              <i class="fa-solid w-4 text-center shrink-0" :class="[s.icon, `text-${s.color}-400`]"></i>
+              <span class="truncate">{{ s.name }}</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0" :class="getBadgeClass(s, store.activeTab === s.id)">
+              {{ s.badge }}
+            </span>
+          </button>
+        </div>
       </aside>
 
       <!-- Desktop Pane -->
       <div v-if="!store.isMobileView" class="flex-1 min-w-0">
         <AdminModulesPanel v-if="store.activeTab === 'modules'" />
-        <AdminLogsPanel v-else-if="store.activeTab === 'logs'" />
+        <div v-else-if="store.activeTab === 'logs'" data-admin-card="sys-logs" class="rounded-2xl">
+          <AdminLogsPanel />
+        </div>
         <div v-else id="admin-service-pane" class="space-y-6 overflow-x-hidden" v-html="store.paneHtml"></div>
       </div>
 
       <!-- Mobile Accordion -->
-      <div v-else class="space-y-3 w-full">
-        <div v-for="s in store.services" :key="s.id" class="space-y-2">
-          <button
-            type="button"
-            @click="store.selectTab(s.id)"
-            class="w-full glass-card rounded-2xl px-4 py-3 border border-slate-800 flex items-center justify-between text-xs font-bold text-white"
-          >
-            <span class="flex items-center gap-2.5">
-              <i class="fa-solid" :class="[s.icon, `text-${s.color}-400`]"></i>
-              <span>{{ s.name }}</span>
-            </span>
-            <span class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold" :class="getBadgeClass(s, store.activeTab === s.id)">
-                {{ s.badge }}
+      <div v-else class="space-y-4 w-full">
+        <div v-for="sec in store.serviceSections" :key="sec.id" class="space-y-2">
+          <div class="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            {{ sec.label }}
+          </div>
+          <div v-for="s in sec.items" :key="s.id" class="space-y-2">
+            <button
+              type="button"
+              @click="store.selectTab(s.id)"
+              class="w-full glass-card rounded-2xl px-4 py-3 border border-slate-800 flex items-center justify-between text-xs font-bold text-white"
+            >
+              <span class="flex items-center gap-2.5">
+                <i class="fa-solid" :class="[s.icon, `text-${s.color}-400`]"></i>
+                <span>{{ s.name }}</span>
               </span>
-              <i class="fa-solid text-slate-400" :class="store.activeTab === s.id ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
-            </span>
-          </button>
+              <span class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold" :class="getBadgeClass(s, store.activeTab === s.id)">
+                  {{ s.badge }}
+                </span>
+                <i class="fa-solid text-slate-400" :class="store.activeTab === s.id ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+              </span>
+            </button>
 
-          <template v-if="store.activeTab === s.id">
-            <div v-if="s.id === 'modules'" class="border-t border-slate-800/80 pt-3 min-w-0">
-              <AdminModulesPanel />
-            </div>
-            <div v-else-if="s.id === 'logs'" class="border-t border-slate-800/80 pt-3 min-w-0">
-              <AdminLogsPanel />
-            </div>
-            <div
-              v-else
-              id="admin-service-pane"
-              class="border-t border-slate-800/80 p-3 space-y-5 min-w-0 overflow-x-hidden"
-              v-html="store.paneHtml"
-            ></div>
-          </template>
+            <template v-if="store.activeTab === s.id">
+              <div v-if="s.id === 'modules'" class="border-t border-slate-800/80 pt-3 min-w-0">
+                <AdminModulesPanel />
+              </div>
+              <div v-else-if="s.id === 'logs'" data-admin-card="sys-logs" class="border-t border-slate-800/80 pt-3 min-w-0 rounded-2xl">
+                <AdminLogsPanel />
+              </div>
+              <div
+                v-else
+                id="admin-service-pane"
+                class="border-t border-slate-800/80 p-3 space-y-5 min-w-0 overflow-x-hidden"
+                v-html="store.paneHtml"
+              ></div>
+            </template>
+          </div>
         </div>
       </div>
     </div>

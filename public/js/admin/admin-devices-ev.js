@@ -1,10 +1,11 @@
 Object.assign(window.AdminManager.prototype, {
   renderLightsPane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
     const lightPins = (data.spatial?.pins || []).filter(p => p.category === 'light' || p.category === 'chandelier');
     const onCount = lightPins.filter(p => p.isOn).length;
 
-    return `
-      <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
+    const hueMarkup = modOn('hue_lights') ? `
+      <div data-admin-card="hue-bridge" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6 transition-all">
         
         <!-- Header Sezione & Stato Hue -->
         <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
@@ -87,7 +88,7 @@ Object.assign(window.AdminManager.prototype, {
           const enabledVal = sPin.enabled !== false;
           const nightTrailVal = sPin.nightTrailEnabled !== false;
           return `
-            <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
+            <div data-admin-card="hue-sensor" class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3 transition-all">
               <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
                 <div class="flex items-center gap-2">
                   <i class="fa-solid fa-rss ${sPin.motion ? 'text-emerald-400 animate-pulse' : 'text-cyan-400'}"></i>
@@ -126,7 +127,61 @@ Object.assign(window.AdminManager.prototype, {
         })()}
 
       </div>
+    ` : '';
+
+    const twinklyMarkup = (modOn('twinkly') && typeof this.renderTwinklyCinemaCard === 'function')
+      ? this.renderTwinklyCinemaCard(data)
+      : '';
+
+    return `<div class="space-y-5">${hueMarkup}${twinklyMarkup}</div>`;
+  },
+
+  renderMediaHomePane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
+    const stMarkup = (modOn('cinema_media') && typeof this.renderSmartThingsCard === 'function') ? this.renderSmartThingsCard(data) : '';
+    const thinqMarkup = (modOn('lg_thinq') && typeof this.renderThinqCard === 'function') ? this.renderThinqCard(data) : '';
+    const pantumMarkup = (modOn('pantum_printer') && typeof this.renderPantumCard === 'function') ? this.renderPantumCard(data) : '';
+    return `
+      <div id="admin-media-home-pane" class="space-y-5">
+        <div class="glass-card rounded-2xl p-5 border border-indigo-500/20 flex items-center gap-3">
+          <div class="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 flex items-center justify-center text-xl shrink-0">
+            <i class="fa-solid fa-tv"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-white tracking-tight">TV, Media &amp; Casa</h3>
+            <p class="text-xs text-slate-400">Samsung SmartThings (TV &amp; Soundbar), Elettrodomestici LG ThinQ e Stampante Pantum P2500W</p>
+          </div>
+        </div>
+        ${stMarkup}
+        ${thinqMarkup}
+        ${pantumMarkup}
+      </div>
     `;
+  },
+
+  renderEnergyPane(data) {
+    const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
+    const merossMarkup = modOn('meross_plugs') ? this.renderPlugsPane(data) : '';
+    const dolomitiMarkup = modOn('dolomiti_bills') ? `
+      <div data-admin-card="dolomiti-bills" class="glass-card rounded-2xl p-5 border border-amber-500/25 space-y-3 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
+          <div class="flex items-center gap-2.5">
+            <i class="fa-solid fa-file-invoice-dollar text-amber-400 text-lg"></i>
+            <div>
+              <h4 class="text-sm font-bold text-white">Sync Bollette Dolomiti Energia (Google Drive)</h4>
+              <p class="text-[11px] text-slate-400">Sincronizzazione fatture luce/gas e tariffe energetiche</p>
+            </div>
+          </div>
+          <button onclick="if(window.energyManager){ switchArea('energy'); }" class="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold">
+            Apri Scadenzario &amp; Bollette →
+          </button>
+        </div>
+        <div class="text-xs text-slate-400">
+          Le bollette luce e gas sincronizzate da Google Drive alimentano i grafici costi e lo scadenzario nell'area <strong>Energia</strong>.
+        </div>
+      </div>
+    ` : '';
+    return `<div class="space-y-5">${merossMarkup}${dolomitiMarkup}</div>`;
   },
 
   // =========================================================================
@@ -137,7 +192,7 @@ Object.assign(window.AdminManager.prototype, {
     const totalW = Math.round(data.energySummary?.totalPowerW || 0);
 
     return `
-      <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
+      <div data-admin-card="meross-plugs" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6 transition-all">
         
         <!-- Header Sezione & Stato Meross -->
         <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
@@ -279,7 +334,7 @@ Object.assign(window.AdminManager.prototype, {
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <!-- Card Volvo EX30 -->
-          <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+          <div data-admin-card="volvo-ev" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 transition-all">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
               <div class="flex items-center gap-2.5">
                 <i class="fa-solid fa-car text-emerald-400 text-lg"></i>
@@ -338,7 +393,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
 
           <!-- Card Wallbox ABB Terra AC -->
-          <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+          <div data-admin-card="abb-wallbox" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 transition-all">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
               <div class="flex items-center gap-2.5">
                 <i class="fa-solid fa-charging-station text-sky-400 text-lg"></i>
@@ -394,7 +449,7 @@ Object.assign(window.AdminManager.prototype, {
     const redirectUri = `${window.location.origin}/api/auth/google/callback`;
 
     return `
-      <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+      <div data-admin-card="drive-trips-sync" class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4 transition-all">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div class="flex items-center gap-2.5">
             <i class="fa-brands fa-google-drive text-emerald-400 text-lg"></i>
@@ -441,7 +496,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
         ` : ''}
 
-        <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+        <div data-admin-card="google-maps-ev" class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5 transition-all">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span class="text-xs font-bold text-slate-200"><i class="fa-solid fa-charging-station text-emerald-400 mr-1.5"></i>Wallbox ABB Drive (Report PDF Mensili)</span>
@@ -485,7 +540,7 @@ Object.assign(window.AdminManager.prototype, {
           </div>
         </div>
 
-        <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+        <div data-admin-card="google-maps-ev" class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5 transition-all">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span class="text-xs font-bold text-slate-200"><i class="fa-solid fa-map-location-dot text-amber-400 mr-1.5"></i>Google Maps API (Mappa &amp; Geocoding EV Timeline)</span>
