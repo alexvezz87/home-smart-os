@@ -324,6 +324,18 @@ Per abilitare lo sviluppo di nuove viste reattive senza riscritture traumatiche 
 3. **Build Multi-Stage `Dockerfile`**:
    - Lo stage `node:20-bookworm-slim AS frontend-builder` installa le dipendenze in `frontend/` ed esegue `npm --prefix frontend run build`, copiando `/build/public/vue` nell'immagine finale (`/app/public/vue`).
 
+---
+
+## 15. `ModuleRegistry` Centralizzato & Feature Toggle Backend (`#244` Fase 1)
+
+- **Single Source of Truth (`src/module-registry.js`)**:
+  - Persistenza su TiDB Cloud `kv_store` sotto chiave `system-modules-state` (flag booleani in chiaro, default tutti `true`, `core_system` non disattivabile).
+  - Indici O(1) per lookup istantaneo di Pin (`isPinEnabled`, `getModuleForPin`), servizi (`isServiceStatusEnabled`, incluso `drive_sync` condiviso su `volvo_ev`/`abb_wallbox`/`dolomiti_bills`) e tool AI (`isAiToolEnabled`, inclusi `controlLightsAndPlugs`/`controlSpatialZone` condivisi su `hue_lights`/`meross_plugs`).
+  - Bootstrap condizionato in `server.js` e lifecycle a caldo (`pause()`/`stopPolling()`/`init()`) sui moduli runtime, con propagazione su `src/spatial-engine.js`, `src/service-status.js`, `src/power-watchdog.js`, `src/ai-orchestrator.js` e payload `GET /api/home` (`snapshot.modules`).
+- **Endpoint HTTP (`src/routes/admin-system.routes.js`)**:
+  - `GET /api/system/modules`: restituisce `{ states, groups, modules }`.
+  - `POST /api/system/modules/:id/toggle`: aggiorna stato su TiDB, applica lifecycle a caldo, registra audit log e pubblica `modules:changed` su EventBus/SSE.
+
 
 
 

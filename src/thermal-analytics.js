@@ -82,6 +82,18 @@ class ThermalAnalytics {
     }, 'thermal-analytics');
   }
 
+  stop() {
+    if (this.sampleTimer) clearInterval(this.sampleTimer);
+    this.sampleTimer = null;
+    if (this.analyzeTimer) clearInterval(this.analyzeTimer);
+    this.analyzeTimer = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stop();
+  }
+
   _bindEventBus() {
     if (this.busBound) return;
     this.busBound = true;

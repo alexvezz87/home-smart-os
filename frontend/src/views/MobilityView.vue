@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -17,6 +17,7 @@ import {
 } from 'chart.js';
 import { Bar, Doughnut } from 'vue-chartjs';
 import { useMobilityStore } from '../stores/mobilityStore';
+import { useAdminStore } from '../stores/adminStore';
 import EvDailyTimeline from '../components/EvDailyTimeline.vue';
 
 ChartJS.register(
@@ -35,17 +36,36 @@ ChartJS.register(
 );
 
 const store = useMobilityStore();
+const adminStore = useAdminStore();
 
 const IT_MONTHS = [
   'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
   'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'
 ];
 
-const tabs = [
-  { id: 'live', label: 'Stato & Diagnostica', icon: 'fa-stethoscope', color: 'text-sky-400' },
-  { id: 'trips', label: 'Storico Viaggi', icon: 'fa-route', color: 'text-emerald-400' },
-  { id: 'wallbox', label: 'Storico Wallbox', icon: 'fa-charging-station', color: 'text-amber-400' }
-];
+const isModOn = (id) => {
+  const st = adminStore.homeSnapshot?.modules?.states;
+  if (st && Object.prototype.hasOwnProperty.call(st, id)) return st[id] !== false;
+  return (typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function') ? window.isModuleEnabled(id) : true;
+};
+
+const tabs = computed(() => {
+  const list = [];
+  if (isModOn('volvo_ev')) {
+    list.push({ id: 'live', label: 'Stato & Diagnostica', icon: 'fa-stethoscope', color: 'text-sky-400' });
+    list.push({ id: 'trips', label: 'Storico Viaggi', icon: 'fa-route', color: 'text-emerald-400' });
+  }
+  if (isModOn('abb_wallbox')) {
+    list.push({ id: 'wallbox', label: 'Storico Wallbox', icon: 'fa-charging-station', color: 'text-amber-400' });
+  }
+  return list;
+});
+
+watch(tabs, (nextTabs) => {
+  if (nextTabs.length > 0 && !nextTabs.some((t) => t.id === store.activeTab)) {
+    store.activeTab = nextTabs[0].id;
+  }
+}, { immediate: true });
 
 const isLocked = computed(() => store.activeEffect === 'lock' || store.volvo.carLocked === true);
 const isUnlocked = computed(() => store.activeEffect === 'unlock' || store.volvo.carLocked === false);

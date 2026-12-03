@@ -7,6 +7,25 @@
 
 window.currentArea = 'home';
 window.homeData = null;
+window.isModuleEnabled = (id) => window.homeData?.modules?.states?.[id] !== false;
+
+window.applyModuleVisibilityToNav = function applyModuleVisibilityToNav() {
+  if (!window.homeData?.modules?.states) return;
+  const vis = {
+    calendar: window.isModuleEnabled('calendar_hub'),
+    mobility: window.isModuleEnabled('volvo_ev') || window.isModuleEnabled('abb_wallbox'),
+    energy: window.isModuleEnabled('meross_plugs') || window.isModuleEnabled('dolomiti_bills') || window.isModuleEnabled('bosch_climate')
+  };
+  for (const [area, allowed] of Object.entries(vis)) {
+    document.querySelectorAll(`[data-area="${area}"]`).forEach((el) => {
+      el.classList.toggle('hidden', !allowed);
+    });
+  }
+  if (Object.prototype.hasOwnProperty.call(vis, window.currentArea) && !vis[window.currentArea]) {
+    if (typeof switchArea === 'function') switchArea('home');
+  }
+  window.homeVueBridge?.syncAdminSnapshot?.();
+};
 let currentPinBuffer = '';
 const HOME_SNAPSHOT_CACHE_KEY = 'home_smart_os_snapshot_v1';
 const HOME_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
@@ -22,6 +41,7 @@ function hydrateDashboardFromCache() {
       ...cached.data,
       avatars: window._homeAvatarsCache || { alex: null, cinzia: null }
     };
+    window.applyModuleVisibilityToNav();
     updateHeaderMetrics(window.homeData);
     if (window.currentArea === 'home' && window.floorplan) {
       window.floorplan.render();
@@ -324,6 +344,7 @@ async function loadDashboard() {
     const data = json.data || json;
     data.avatars = data.avatars || window._homeAvatarsCache || window.homeData?.avatars || { alex: null, cinzia: null };
     window.homeData = data;
+    window.applyModuleVisibilityToNav();
     saveDashboardCache(data);
     loadHomeAvatarsOnce();
 

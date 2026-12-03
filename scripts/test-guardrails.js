@@ -10348,3 +10348,99 @@ test('#227 Diario Giornaliero Volvo EX30 (EV Timeline): timeline, soste, geocodi
   assert.equal(gHit.coords.provider, 'google');
   assert.equal(gHit.coords.lat, 45.47);
 });
+
+test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spatial e Cabina di Regia Vue', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const moduleRegistry = require('../src/module-registry');
+  const { MODULES_CATALOG, MODULE_GROUPS } = moduleRegistry;
+  const spatialEngine = require('../src/spatial-engine');
+  const twinklyLocal = require('../src/twinkly-local');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+  const { AIOrchestrator } = require('../src/ai-orchestrator');
+
+  const memDbStore = {};
+  const mockDb = {
+    get: async (k) => (memDbStore[k] !== undefined ? memDbStore[k] : null),
+    set: async (k, v) => { memDbStore[k] = v; }
+  };
+
+  await moduleRegistry.init({ db: mockDb, services: { twinklyLocal } });
+
+  // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
+  assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
+  assert.equal(MODULES_CATALOG.length, 20, 'Devono esistere 20 moduli nel catalogo');
+  const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
+  assert.equal(allDefaultPins.length, 52, 'spatialEngine.defaultPins deve contenere 52 pin');
+  for (const p of allDefaultPins) {
+    const mod = moduleRegistry.getModuleForPin(p.pin);
+    assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
+  }
+
+  // 2. core_system non disattivabile
+  await assert.rejects(
+    () => moduleRegistry.setModuleEnabled('core_system', false, { actor: 'test' }),
+    /Core Sistema/i,
+    'core_system non deve essere disattivabile'
+  );
+  assert.equal(moduleRegistry.isEnabled('core_system'), true);
+
+  // 3. Toggle twinkly -> OFF: Pin #51 sparisce in lettura, coordinate intatte, onCinemaEnter skipped
+  const prevTwinklyIp = twinklyLocal._ipOverride;
+  const prevTwinklySeasonal = twinklyLocal.state.seasonalEnabled;
+  twinklyLocal._ipOverride = '192.0.2.51';
+  twinklyLocal.state.seasonalEnabled = true;
+  const beforeTwinkly = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(beforeTwinkly.pins.some((p) => Number(p.pin) === 51), 'Pin #51 deve essere presente con twinkly ON');
+
+  await moduleRegistry.setModuleEnabled('twinkly', false, { actor: 'test' });
+  const afterTwinklyOff = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(!afterTwinklyOff.pins.some((p) => Number(p.pin) === 51), 'Pin #51 deve sparire con twinkly OFF');
+  assert.ok(spatialEngine.pins.some((p) => Number(p.pin) === 51), 'Le coordinate salvate in spatialEngine.pins devono restare intatte');
+  const cinemaSkip = await twinklyLocal.onCinemaEnter();
+  assert.equal(cinemaSkip.skipped, true, 'twinklyLocal.onCinemaEnter deve restituire skipped: true quando modulo OFF');
+
+  // 4. Toggle haier_ac -> OFF: service-status + AIOrchestrator (prompt, liveContext, executeAction)
+  const mockHaier = {
+    getStatus: () => ({
+      units: [{ id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 21, statusLabel: 'ON' }]
+    })
+  };
+  const orch = new AIOrchestrator({
+    moduleRegistry,
+    haierAc: mockHaier,
+    evClimateHub: { getUnifiedStatus: () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} }) },
+    hueLocal: { lights: [], motionSensor: {}, getVoiceCatalog: () => ({ rooms: [], scenes: [], lights: [], effects: [] }) },
+    securitySystem: { getStatus: () => ({ mode: 'disarmed' }) }
+  });
+
+  const snapWithHaier = evaluateServicesSnapshot({ moduleRegistry, haierAc: mockHaier });
+  assert.ok(snapWithHaier.some((s) => s.id === 'haier_ac'), 'service-status deve includere haier_ac quando ON');
+  assert.ok(orch._buildSystemPrompt().includes('controlHaierAc'), 'Prompt AI deve includere controlHaierAc quando ON');
+  assert.ok(orch._buildLiveHomeContext().includes('HaierAC:'), 'LiveContext AI deve includere HaierAC quando ON');
+
+  await moduleRegistry.setModuleEnabled('haier_ac', false, { actor: 'test' });
+  const snapWithoutHaier = evaluateServicesSnapshot({ moduleRegistry, haierAc: mockHaier });
+  assert.ok(!snapWithoutHaier.some((s) => s.id === 'haier_ac'), 'service-status deve escludere haier_ac quando OFF');
+  assert.ok(!orch._buildSystemPrompt().includes('controlHaierAc'), 'Prompt AI deve escludere controlHaierAc quando OFF');
+  assert.ok(!orch._buildLiveHomeContext().includes('HaierAC:'), 'LiveContext AI deve escludere HaierAC quando OFF');
+  const blockedExec = await orch.executeAction({ tool: 'controlHaierAc', args: { unit: 'salone', power: true } });
+  assert.equal(blockedExec.blockedByModule, true, 'executeAction deve bloccare tool di modulo OFF');
+
+  // 5. Riattivazione ON ripristina Pin #51 e servizi
+  await moduleRegistry.setModuleEnabled('twinkly', true, { actor: 'test' });
+  await moduleRegistry.setModuleEnabled('haier_ac', true, { actor: 'test' });
+  const restoredTwinkly = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(restoredTwinkly.pins.some((p) => Number(p.pin) === 51), 'Pin #51 deve tornare visibile alla riattivazione');
+  const restoredSnap = evaluateServicesSnapshot({ moduleRegistry, haierAc: mockHaier });
+  assert.ok(restoredSnap.some((s) => s.id === 'haier_ac'), 'service-status deve ripristinare haier_ac alla riattivazione');
+  twinklyLocal._ipOverride = prevTwinklyIp;
+  twinklyLocal.state.seasonalEnabled = prevTwinklySeasonal;
+
+  // 6. Verifica bundle Vue frontend
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('/api/system/modules'), 'Bundle home-vue.js deve contenere /api/system/modules');
+  assert.ok(bundleJs.includes('data-module-card'), 'Bundle home-vue.js deve contenere data-module-card');
+});

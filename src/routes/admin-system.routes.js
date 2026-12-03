@@ -28,7 +28,8 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'samsung_tv:state_changed',
       'smartthings:tv_state_changed',
       'smartthings:soundbar_state_changed',
-      'twinkly:state_changed'
+      'twinkly:state_changed',
+      'modules:changed'
     ]);
 
     const onEvent = (evt) => {
@@ -444,6 +445,33 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       res.json({ success: true, message: 'Cronologia svuotata' });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  // 3. Cabina di Regia Moduli (ModuleRegistry Feature Toggles)
+  app.get('/api/system/modules', (req, res) => {
+    try {
+      const registry = services.moduleRegistry || require('../module-registry');
+      res.json({ success: true, data: registry.getPublicSnapshot() });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/system/modules/:id/toggle', async (req, res) => {
+    try {
+      const registry = services.moduleRegistry || require('../module-registry');
+      const { enabled } = req.body || {};
+      if (typeof enabled !== 'boolean') {
+        return res.status(400).json({ success: false, error: 'Campo "enabled" (boolean) obbligatorio.' });
+      }
+      const snapshot = await registry.setModuleEnabled(req.params.id, enabled, {
+        actor: req.user?.email || req.user?.type || 'Admin'
+      });
+      res.json({ success: true, data: snapshot });
+    } catch (error) {
+      const status = error.statusCode || 400;
+      res.status(status).json({ success: false, error: error.message });
     }
   });
 };

@@ -309,6 +309,13 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 - **Inclusione opzionale nel Cinema (`#240`)**: dal pannello **Amministrazione → Sistema & DB** (card *Albero di Natale & Modalità Cinema*) si può includere o escludere l'albero dalla Modalità Cinema (`twinkly_cinema_included`, default incluso) e scegliere la policy (`Dimming 15%`, `Bianco Caldo 15%`, `Spegni`, `Ignora`). Se escluso, il sistema non lo considera affatto.
 - **Controllo Vocale Google Smart Home (`src/google-smarthome.js`)**: espone `twinkly-christmas-tree` (*"Albero di Natale"*, `LIGHT` con `OnOff` e `Brightness`) quando visibile.
 
+---
+
+## 🎛️ 24. Cabina di Regia Moduli & Feature Toggle ON/OFF (`#244` Fase 1)
+- **Catalogo Dichiarativo a 20 Moduli (`src/module-registry.js`)**: mappa integralmente i 52 Pin della planimetria, i servizi di `src/service-status.js` e i 18 tool AI in 8 gruppi (`core`, `climate`, `lights`, `media_home`, `energy`, `ev`, `security`, `apps`). Il modulo `core_system` è protetto (`toggleable: false`).
+- **Hot-Toggle Non Distruttivo**: la disattivazione (`OFF`) salva solo il flag booleano in `system-modules-state` (`kv_store` TiDB) preservando credenziali, token OAuth, IP LAN e coordinate custom della piantina; mette in pausa a caldo polling/timer hardware e filtra in lettura pin, micro-zone, watchdog blackout, stato servizi, prompt/tool AI e voci menu (`Calendario`, `Mobilità EV`, `Energia`).
+- **Cabina di Regia Vue 3 (`AdminModulesPanel.vue`)**: prima scheda di **Amministrazione & Hub** (`Moduli & Funzionalità`) con conteggio `Attivi / In Pausa`, ricerca testuale, filtri rapidi (`Tutti`, `Attivi`, `Disattivati`, `Stagionali & Opzionali`), switch `ON/OFF` in tempo reale e pulsante rapido `Configura →`.
+
 
 
 

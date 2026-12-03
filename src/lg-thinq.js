@@ -162,6 +162,16 @@ class LgThinQClient {
     }, ms);
   }
 
+  stopPolling() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stopPolling();
+  }
+
   request(method, apiPath, body = null) {
     return new Promise((resolve, reject) => {
       if (!this.config.pat) {

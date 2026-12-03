@@ -359,6 +359,16 @@ class MerossEnergyService {
     }, 10000);
   }
 
+  stopPolling() {
+    if (this.pollInterval) clearInterval(this.pollInterval);
+    this.pollInterval = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stopPolling();
+  }
+
   /**
    * Calcola l'analisi completa di Intelligenza Energetica (Vampire Power, Guardia 3kW, Fascia F1/F2/F3, Elettrodomestici)
    */

@@ -151,6 +151,16 @@ class DolomitiBillsSync {
     }
   }
 
+  stop() {
+    if (this._scheduler) clearInterval(this._scheduler);
+    this._scheduler = null;
+  }
+
+  pause() {
+    this._modulePaused = true;
+    this.stop();
+  }
+
   async setFolders({ luceFolder, gasFolder }) {
     if (luceFolder !== undefined) this.config.luceFolderId = extractFolderId(luceFolder);
     if (gasFolder !== undefined) this.config.gasFolderId = extractFolderId(gasFolder);
