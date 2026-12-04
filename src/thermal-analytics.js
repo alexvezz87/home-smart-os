@@ -11,6 +11,13 @@ const DEFAULT_RETENTION_DAYS = 60;
 const OVERRIDES_DB_KEY = 'thermal-manual-overrides';
 const REPORT_DB_KEY = 'thermal-analytics-report';
 
+function sanitizeIndoorTemp(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0 || num > 50) return null;
+  return num;
+}
+
 class ThermalAnalytics {
   constructor(options = {}) {
     this.evClimateHub = options.evClimateHub || null;
@@ -150,7 +157,7 @@ class ThermalAnalytics {
       const optState = optStates[zId] || {};
       zones[zId] = {
         name: z.name || zId,
-        tActual: typeof z.tempActual === 'number' ? Number(z.tempActual) : null,
+        tActual: sanitizeIndoorTemp(z.tempActual),
         tSet: typeof z.tempSetpoint === 'number' ? Number(z.tempSetpoint) : null,
         valvePos: typeof z.valvePosition === 'number'
           ? Number(z.valvePosition)
@@ -262,7 +269,7 @@ class ThermalAnalytics {
       points.push({
         ts: s.ts,
         name: z.name || zoneId,
-        tActual: z.tActual,
+        tActual: sanitizeIndoorTemp(z.tActual),
         tSet: z.tSet,
         valvePos: typeof z.valvePos === 'number' ? z.valvePos : 0,
         outdoorTemp: s.outdoorTemp,
@@ -602,7 +609,7 @@ Restituisci JSON valido: { "summary": "sintesi breve in italiano (max 2 frasi)",
       const acPt = this._extractZoneAcPoint(s, zoneId, z, unitId);
       points.push({
         ts: s.ts,
-        tActual: z.tActual,
+        tActual: sanitizeIndoorTemp(z.tActual),
         tSet: z.tSet,
         valvePos: z.valvePos ?? 0,
         outdoorTemp: s.outdoorTemp,

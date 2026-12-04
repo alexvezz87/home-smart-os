@@ -10805,3 +10805,39 @@ test('#265 Prese Cameretta (Spina Dyson #53 & Presa Condizionatore Cameretta #54
   assert.equal(fallbackLoads.dysonHeatW, 1600);
   assert.equal(fallbackLoads.indoorLoadW, 1900, 'Senza Spina Dyson in Meross, fallback 300 + 1600 = 1900W');
 });
+
+test('#267 Sanitizzazione letture sentinella Bosch 1000°C in ThermalAnalytics (recordSample, metriche e serie)', async () => {
+  const { ThermalAnalytics } = require('../src/thermal-analytics');
+  const t0 = Date.now() - 30 * 60 * 1000;
+  const t1 = Date.now() - 15 * 60 * 1000;
+  const t2 = Date.now();
+
+  const ta = new ThermalAnalytics({
+    evClimateHub: {
+      getUnifiedStatus: () => ({
+        bosch: {
+          zones: [
+            { id: 'zn5', name: 'Cabina armadio', tempActual: 1000, tempSetpoint: 17, valvePosition: 0 },
+            { id: 'zn6', name: 'Bagno Alex', tempActual: 19.4, tempSetpoint: 18.5, valvePosition: 0 }
+          ]
+        }
+      })
+    }
+  });
+
+  const snap = await ta.recordSample({ nowMs: t2, persist: false });
+  assert.equal(snap.zones.zn5.tActual, null, 'recordSample deve scartare 1000°C -> null');
+  assert.equal(snap.zones.zn6.tActual, 19.4, 'recordSample deve mantenere letture valide');
+
+  // Simula anche un campione storico già presente con tActual: 1000
+  ta.samples = [
+    { ts: t0, outdoorTemp: 4, zones: { zn6: { name: 'Bagno Alex', tActual: 19.2, tSet: 18.5, valvePos: 0 } } },
+    { ts: t1, outdoorTemp: 4, zones: { zn6: { name: 'Bagno Alex', tActual: 1000, tSet: 18.5, valvePos: 0 } } },
+    { ts: t2, outdoorTemp: 4, zones: { zn6: { name: 'Bagno Alex', tActual: 19.4, tSet: 18.5, valvePos: 0 } } }
+  ];
+
+  const series = ta.getZoneSeries('zn6', { days: 7, nowMs: t2 + 1000 });
+  assert.equal(series.points[1].tActual, null, 'getZoneSeries deve sanitizzare 1000°C storico -> null');
+  assert.equal(series.stats.maxTemp, 19.4, 'maxTemp non deve essere corrotto da 1000°C');
+  assert.equal(series.stats.avgTemp, 19.3, 'avgTemp deve calcolarsi solo sui campioni validi');
+});
