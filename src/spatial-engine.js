@@ -221,7 +221,7 @@ class SpatialEngine {
         googleName: 'Purificatore',
         x: 69.2,
         y: 31.4,
-        nearbyPins: [12, 14]
+        nearbyPins: [12, 14, 53]
       },
 
       // === CORRIDOIO CENTRALE & SUD ===
@@ -677,7 +677,7 @@ class SpatialEngine {
         vendor: 'Haier SmartAir2',
         x: 64.0,
         y: 26.5,
-        nearbyPins: [36, 10, 11, 12]
+        nearbyPins: [36, 10, 11, 12, 54]
       },
       {
         pin: 47,
@@ -753,6 +753,32 @@ class SpatialEngine {
         x: 50.4,
         y: 69.0,
         nearbyPins: [22, 23, 24, 25, 49, 50]
+      },
+      {
+        pin: 53,
+        name: 'Spina Dyson',
+        room: 'Cameretta',
+        microZone: 'studio_focus',
+        category: 'plug',
+        vendor: 'Meross Smart Plug',
+        merossName: 'Spina Dyson',
+        linkedDevicePin: 13,
+        x: 71.8,
+        y: 34.0,
+        nearbyPins: [13, 12, 14, 36]
+      },
+      {
+        pin: 54,
+        name: 'Presa Condizionatore Cameretta',
+        room: 'Cameretta',
+        microZone: 'studio_focus',
+        category: 'plug',
+        vendor: 'Meross Smart Plug',
+        merossName: 'Presa Condizionatore Cameretta',
+        linkedDevicePin: 46,
+        x: 67.2,
+        y: 26.5,
+        nearbyPins: [46, 36, 10, 11, 12]
       }
     ];
 
@@ -1238,6 +1264,26 @@ class SpatialEngine {
     const cameras = homeSnapshot.security?.cameras || [];
     const tvPlug = plugs.find(pl => String(pl.name || '').toLowerCase().includes('televisione'));
     const isTvPlugOff = Boolean(tvPlug && tvPlug.isOn === false);
+    const dysonPlug = plugs.find(pl => String(pl.name || '').toLowerCase().includes('dyson'));
+    const camerettaAcPlug = plugs.find(pl => {
+      const n = String(pl.name || '').toLowerCase();
+      return n.includes('condizionatore') && n.includes('cameretta');
+    });
+    const applyLinkedPlugState = (clone, plug, plugPin, plugName) => {
+      clone.linkedPlugPin = plugPin;
+      clone.linkedPlugName = plugName;
+      if (!plug) return;
+      clone.powerW = Number(plug.powerW) || 0;
+      clone.voltageV = plug.voltageV ?? 230;
+      clone.currentA = plug.currentA ?? 0;
+      clone.linkedPlugOn = Boolean(plug.isOn);
+      if (plug.isOn === false) {
+        clone.poweredOffByPlug = true;
+        clone.isOn = false;
+        clone.online = false;
+        clone.statusLabel = 'Presa spenta';
+      }
+    };
 
     const enrichedPins = this.pins
       .filter(p => moduleRegistry.isPinEnabled(p.pin) && !this.isRedundantOrOutsidePin(p) && (!p.twinklyId || twinklyLocal.isVisible()))
@@ -1459,6 +1505,9 @@ class SpatialEngine {
         clone.ip = unit?.ip || null;
         clone.lastSeen = unit?.lastSeen || null;
         clone.statusLabel = unit ? unit.statusLabel : 'Non configurato';
+        if (p.pin === 46) {
+          applyLinkedPlugState(clone, camerettaAcPlug, 54, 'Presa Condizionatore Cameretta');
+        }
       } else if (p.pin === 13 && p.vendor === 'Dyson HP11') {
         const dyson = homeSnapshot.dyson || {};
         const dMatch = devices.find(d =>
@@ -1488,6 +1537,7 @@ class SpatialEngine {
         clone.statusLabel = dyson.mqttConnected
           ? (clone.isOn ? (clone.autoMode ? 'Auto' : (clone.nightMode ? 'Notte' : `Vel. ${clone.speed || 'ON'}`)) : 'Standby')
           : (clone.isOn ? 'Attivo (Cloud)' : 'Standby');
+        applyLinkedPlugState(clone, dysonPlug, 53, 'Spina Dyson');
       } else if (p.category === 'sensor') {
         const dMatch = devices.find(d => d.category === 'sensor');
         const hueS = hueLocal.motionSensor || {};

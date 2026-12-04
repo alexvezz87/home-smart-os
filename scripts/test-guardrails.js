@@ -10376,7 +10376,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
   assert.equal(MODULES_CATALOG.length, 20, 'Devono esistere 20 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 52, 'spatialEngine.defaultPins deve contenere 52 pin');
+  assert.equal(allDefaultPins.length, 54, 'spatialEngine.defaultPins deve contenere 54 pin');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
@@ -10464,7 +10464,7 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
 
   // 1. 100% Pin Coverage
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 52, 'Devono esistere 52 pin di default');
+  assert.equal(allDefaultPins.length, 54, 'Devono esistere 54 pin di default');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
@@ -10713,4 +10713,95 @@ test('#263 Bagno Cinzia ECO 18.5°C, Guardrail Carico Dyson HP11 & ThermalArchiv
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('#265 Prese Cameretta (Spina Dyson #53 & Presa Condizionatore Cameretta #54), Associazione Dispositivi & Anti-Doppio Conteggio', async () => {
+  const spatialEngine = require('../src/spatial-engine');
+  const moduleRegistry = require('../src/module-registry');
+  const merossEnergy = require('../src/meross-energy');
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+
+  // 1. Verifica censimento Pin #53 e #54 in spatial-engine e module-registry (#244)
+  const pin53 = spatialEngine.pins.find((p) => p.pin === 53);
+  const pin54 = spatialEngine.pins.find((p) => p.pin === 54);
+  assert.ok(pin53, 'Pin #53 (Spina Dyson) deve esistere in spatial-engine');
+  assert.ok(pin54, 'Pin #54 (Presa Condizionatore Cameretta) deve esistere in spatial-engine');
+  assert.equal(pin53.room, 'Cameretta');
+  assert.equal(pin53.linkedDevicePin, 13);
+  assert.equal(pin54.room, 'Cameretta');
+  assert.equal(pin54.linkedDevicePin, 46);
+
+  const merossMod = moduleRegistry.MODULES_CATALOG.find((m) => m.id === 'meross_plugs');
+  assert.ok(merossMod && Array.isArray(merossMod.pins), 'Modulo meross_plugs deve esistere');
+  assert.ok(merossMod.pins.includes(53), 'meross_plugs.pins deve includere Pin #53');
+  assert.ok(merossMod.pins.includes(54), 'meross_plugs.pins deve includere Pin #54');
+
+  // 2. Verifica getPlugRoomName in meross-energy.js
+  assert.equal(merossEnergy.getPlugRoomName('Spina Dyson'), 'Cameretta');
+  assert.equal(merossEnergy.getPlugRoomName('Presa Condizionatore Cameretta'), 'Cameretta');
+
+  // 3. Propagazione powerW e poweredOffByPlug su Pin #13 e Pin #46 (senza falsi positivi a boot)
+  const emptyPlugsState = spatialEngine.getEnrichedMapState({
+    devices: [],
+    energySummary: { plugs: [] },
+    dyson: { configured: true, mqttConnected: true, isOn: true },
+    haierAc: { units: [{ id: 'cameretta', room: 'Cameretta', online: true, isOn: true, temperature: 21 }] }
+  });
+  const dysonBoot = emptyPlugsState.pins.find((p) => p.pin === 13);
+  const acBoot = emptyPlugsState.pins.find((p) => p.pin === 46);
+  assert.equal(dysonBoot.linkedPlugPin, 53);
+  assert.equal(acBoot.linkedPlugPin, 54);
+  assert.ok(!dysonBoot.poweredOffByPlug, 'Senza dati live presa, Dyson NON deve essere marcato poweredOffByPlug');
+  assert.ok(!acBoot.poweredOffByPlug, 'Senza dati live presa, Condizionatore Cameretta NON deve essere marcato poweredOffByPlug');
+
+  // Con prese presenti: Spina Dyson ON (1550W), Presa Condizionatore Cameretta OFF (0W)
+  const livePlugsState = spatialEngine.getEnrichedMapState({
+    devices: [],
+    energySummary: {
+      plugs: [
+        { name: 'Spina Dyson', isOn: true, powerW: 1550, voltageV: 230, currentA: 6.7 },
+        { name: 'Presa Condizionatore Cameretta', isOn: false, powerW: 0, voltageV: 230, currentA: 0 }
+      ]
+    },
+    dyson: { configured: true, mqttConnected: true, isOn: true },
+    haierAc: { units: [{ id: 'cameretta', room: 'Cameretta', online: true, isOn: true, temperature: 21 }] }
+  });
+  const dysonLive = livePlugsState.pins.find((p) => p.pin === 13);
+  const acLive = livePlugsState.pins.find((p) => p.pin === 46);
+  assert.equal(dysonLive.powerW, 1550, 'Pin #13 deve ereditare powerW da Spina Dyson');
+  assert.equal(dysonLive.linkedPlugOn, true);
+  assert.ok(!dysonLive.poweredOffByPlug);
+
+  assert.equal(acLive.powerW, 0);
+  assert.equal(acLive.linkedPlugOn, false);
+  assert.equal(acLive.poweredOffByPlug, true, 'Pin #46 deve essere marcato poweredOffByPlug quando presa #54 è OFF');
+  assert.equal(acLive.isOn, false);
+  assert.equal(acLive.online, false);
+  assert.equal(acLive.statusLabel, 'Presa spenta');
+
+  // 4. Anti-doppio conteggio in ClimateOptimizer.getElectricalLoads()
+  let mockMerossStatus = {
+    totalWatts: 1850, // 300W altre prese + 1550W Spina Dyson già inclusa
+    plugs: [
+      { name: 'Spina Dyson', isOn: true, powerW: 1550 }
+    ]
+  };
+  const opt = new ClimateOptimizer({
+    merossEnergy: { getStatus: () => mockMerossStatus },
+    dysonPurifier: { getStatus: () => ({ isOn: true, heatMode: true }) }
+  });
+  opt.config.dysonHeatEstimatedW = 1600;
+
+  const measuredLoads = opt.getElectricalLoads();
+  assert.equal(measuredLoads.merossPlugsW, 1850, 'Deve leggere totalWatts da meross.getStatus()');
+  assert.equal(measuredLoads.dysonMeasuredFromPlug, true);
+  assert.equal(measuredLoads.dysonHeatW, 1550, 'dysonHeatW deve usare la misura reale della Spina Dyson');
+  assert.equal(measuredLoads.indoorLoadW, 1850, 'indoorLoadW NON deve sommare altri 1600W se Spina Dyson è già in Meross');
+
+  // Fallback se Spina Dyson assente
+  mockMerossStatus = { totalWatts: 300, plugs: [] };
+  const fallbackLoads = opt.getElectricalLoads();
+  assert.equal(fallbackLoads.dysonMeasuredFromPlug, false);
+  assert.equal(fallbackLoads.dysonHeatW, 1600);
+  assert.equal(fallbackLoads.indoorLoadW, 1900, 'Senza Spina Dyson in Meross, fallback 300 + 1600 = 1900W');
 });

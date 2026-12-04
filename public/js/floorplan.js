@@ -1328,7 +1328,10 @@ class FloorplanEngine {
     const roomPins = pins.filter(p => p.room === roomId);
     const activeLights = roomPins.filter(p => (p.category === 'light' || p.category === 'chandelier') && p.isOn).length;
     const totalLights = roomPins.filter(p => p.category === 'light' || p.category === 'chandelier').length;
-    const roomWatts = roomPins.reduce((acc, p) => acc + (Number(p.powerW) || 0), 0);
+    const roomWatts = roomPins.reduce((acc, p) => {
+      if (p.linkedPlugPin && roomPins.some(rp => rp.pin === p.linkedPlugPin)) return acc;
+      return acc + (Number(p.powerW) || 0);
+    }, 0);
     const valveTemps = roomPins
       .filter(p => p.category === 'valve' && typeof p.temperature === 'number' && !Number.isNaN(p.temperature))
       .map(p => p.temperature);

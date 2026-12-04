@@ -408,7 +408,8 @@ class ClimateOptimizer {
       ? this.evClimateHub.getUnifiedStatus()
       : null;
     const meross = this._resolveDep('merossEnergy', './meross-energy');
-    const merossRaw = meross?.getStatus?.()?.totalPowerW ?? unified?.loadBalance?.houseWatts ?? 0;
+    const merossStatus = meross?.getStatus?.();
+    const merossRaw = merossStatus?.totalWatts ?? merossStatus?.totalPowerW ?? unified?.loadBalance?.houseWatts ?? 0;
     const merossPlugsW = Number.isFinite(Number(merossRaw)) ? Math.max(0, Number(merossRaw)) : 0;
 
     let shellyMeasuredAcW = 0;
@@ -420,8 +421,17 @@ class ClimateOptimizer {
     }
 
     const dysonSt = this._resolveDep('dysonPurifier', './dyson-purifier')?.getStatus?.();
-    const dysonHeatActive = Boolean(dysonSt?.isOn && dysonSt?.heatMode);
-    const dysonHeatRaw = dysonHeatActive ? Number(this.config.dysonHeatEstimatedW ?? 1600) : 0;
+    const dysonPlug = Array.isArray(merossStatus?.plugs)
+      ? merossStatus.plugs.find((p) => String(p?.name || '').toLowerCase().includes('dyson'))
+      : null;
+    const dysonMeasuredFromPlug = Boolean(dysonPlug);
+    const dysonPlugPowerW = dysonMeasuredFromPlug && Number.isFinite(Number(dysonPlug.powerW))
+      ? Math.max(0, Math.round(Number(dysonPlug.powerW)))
+      : 0;
+    const dysonHeatActive = Boolean(dysonSt?.isOn && dysonSt?.heatMode) || (dysonMeasuredFromPlug && dysonPlugPowerW >= 300);
+    const dysonHeatRaw = dysonMeasuredFromPlug
+      ? (dysonHeatActive ? dysonPlugPowerW : 0)
+      : (dysonHeatActive ? Number(this.config.dysonHeatEstimatedW ?? 1600) : 0);
     const dysonHeatW = Number.isFinite(dysonHeatRaw) ? Math.max(0, dysonHeatRaw) : 0;
 
     const wallboxRaw = unified?.loadBalance?.wallboxWatts
@@ -431,13 +441,15 @@ class ClimateOptimizer {
     const maxBreakerRaw = unified?.loadBalance?.maxBreakerWatts ?? 6000;
     const maxBreakerWatts = Number.isFinite(Number(maxBreakerRaw)) ? Number(maxBreakerRaw) : 6000;
 
-    const indoorLoadW = Math.round(merossPlugsW + shellyMeasuredAcW + dysonHeatW);
+    const dysonExtraEstimatedW = dysonMeasuredFromPlug ? 0 : dysonHeatW;
+    const indoorLoadW = Math.round(merossPlugsW + shellyMeasuredAcW + dysonExtraEstimatedW);
     const mainMeterTotalW = Math.round(indoorLoadW + wallboxWatts);
     return {
       merossPlugsW,
       shellyMeasuredAcW,
       dysonHeatW,
       dysonHeatActive: dysonHeatW > 0,
+      dysonMeasuredFromPlug,
       wallboxWatts,
       maxBreakerWatts,
       indoorLoadW,
