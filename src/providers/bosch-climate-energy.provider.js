@@ -448,7 +448,12 @@ module.exports = {
         const dhwTempRes = b['/dhwCircuits/dhw1/actualTemp'];
         const dhwSetRes = b['/dhwCircuits/dhw1/setTemperature'] || b['/dhwCircuits/dhw1/temperatureLevel'];
 
-        const z1TempVal = zn1Temp?.value !== undefined ? Number(zn1Temp.value) : null;
+        const sanitizeBoschTemp = (val) => {
+          if (val === null || val === undefined || val === '') return null;
+          const num = Number(val);
+          return Number.isFinite(num) && num > -10 && num < 50 ? num : null;
+        };
+        const z1TempVal = sanitizeBoschTemp(zn1Temp?.value);
         const z1SetVal = zn1Set?.value !== undefined ? Number(zn1Set.value) : null;
 
         const rawZn1Name = decodeBoschString(zn1Name?.value);
@@ -515,7 +520,7 @@ module.exports = {
                 id: zId,
                 zoneNum: z.id,
                 name: zName || `Zona ${z.id}`,
-                tempActual: typeof z.temp === 'number' ? z.temp : null,
+                tempActual: typeof z.temp === 'number' && Number.isFinite(z.temp) && z.temp > -10 && z.temp < 50 ? z.temp : null,
                 tempSetpoint: zSetpoint,
                 mode: zMode,
                 status: z.status || 'idle',
@@ -633,7 +638,9 @@ module.exports = {
         || await this._boschSafeGet('/dhwCircuits/dhw1/temperatureLevel');
 
       const zonesList = [];
-      const z1TempVal = zn1Temp?.value !== undefined ? Number(zn1Temp.value) : null;
+      const z1TempVal = zn1Temp?.value !== undefined && Number(zn1Temp.value) > -10 && Number(zn1Temp.value) < 50
+        ? Number(zn1Temp.value)
+        : null;
       const z1SetVal = zn1Set?.value !== undefined ? Number(zn1Set.value) : null;
       zonesList.push({
         id: 'zn1',
@@ -647,7 +654,7 @@ module.exports = {
 
       for (const zId of ['zn2', 'zn3', 'zn4']) {
         const zt = await this._boschSafeGet(`/zones/${zId}/temperatureActual`);
-        if (zt && zt.value !== undefined && Number(zt.value) > -20) {
+        if (zt && zt.value !== undefined && Number(zt.value) > -20 && Number(zt.value) < 50) {
           const zs = await this._boschSafeGet(`/zones/${zId}/temperatureHeatingSetpoint`);
           const zn = await this._boschSafeGet(`/zones/${zId}/name`);
           const zm = await this._boschSafeGet(`/zones/${zId}/userMode`);
