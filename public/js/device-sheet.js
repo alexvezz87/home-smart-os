@@ -645,16 +645,46 @@ class DeviceSheetManager {
     `;
   }
 
+  renderLinkedPlugBadge(p) {
+    if (!p?.linkedPlugPin) return '';
+    const plugName = p.linkedPlugName || `Presa #${p.linkedPlugPin}`;
+    const hasPower = p.powerW !== undefined && p.powerW !== null;
+    const powerLabel = hasPower ? `${Math.round(Number(p.powerW) || 0)} W` : null;
+    const openPlugOnClick = `const tp = window.floorplan?.pins?.find(x => Number(x.pin) === ${Number(p.linkedPlugPin)}); if (tp && window.deviceSheet) window.deviceSheet.open(tp);`;
+
+    return `
+      ${p.poweredOffByPlug ? `
+        <div class="mb-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold flex items-center justify-between gap-2">
+          <span>🔌 ${plugName} spenta (#${p.linkedPlugPin}) — nessuna alimentazione</span>
+          <button type="button" onclick="${openPlugOnClick}" class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 text-[11px] font-bold shrink-0">Apri presa</button>
+        </div>
+      ` : ''}
+      ${hasPower ? `
+        <div class="mb-3 px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2 text-slate-300">
+            <i class="fa-solid fa-plug-circle-bolt text-amber-400"></i>
+            <span>${plugName} (#${p.linkedPlugPin})</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-full font-mono font-bold ${Number(p.powerW) > 5 ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-400 border border-slate-700'}">${powerLabel}</span>
+            <button type="button" onclick="${openPlugOnClick}" class="text-[11px] text-sky-400 hover:text-sky-300 font-semibold">Presa →</button>
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
   /**
    * Controlli Purificatore Dyson HP11 (MQTT Locale)
    */
   renderDysonControls(p) {
     const connected = Boolean(p.mqttConnected);
     const hasGoogleHome = Boolean(p.deviceId);
-    const canPower = connected || hasGoogleHome;
+    const canPower = (connected || hasGoogleHome) && !p.poweredOffByPlug;
     const isOn = Boolean(p.isOn);
 
     return `
+      ${this.renderLinkedPlugBadge(p)}
       <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
         <div class="flex items-center justify-between">
           <div>
@@ -2253,6 +2283,7 @@ DeviceSheetManager.prototype.renderHaierAcControls = function (p) {
 
   return `
     <div class="space-y-4">
+      ${this.renderLinkedPlugBadge(p)}
       <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
         <div>
           <div class="text-[10px] uppercase tracking-wider text-slate-400">Ambiente · TCP :56800</div>
