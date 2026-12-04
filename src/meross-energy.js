@@ -605,7 +605,7 @@ class MerossEnergyService {
     const n = (deviceName || '').toLowerCase();
     if (n.includes('lavatrice') || n.includes('asciugatrice')) return 'Bagno Alex';
     if (n.includes('cucina') || n.includes('lavastoviglie')) return 'Cucina';
-    if (n.includes('computer')) return 'Cameretta';
+    if (n.includes('computer') || n.includes('dyson') || n.includes('cameretta')) return 'Cameretta';
     if (n.includes('monitor')) return 'Camera da letto';
     return 'Salone';
   }
