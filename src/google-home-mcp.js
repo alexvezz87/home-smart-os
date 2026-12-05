@@ -473,6 +473,10 @@ class GoogleHomeMcpClient {
     }
     if (!dev) {
       const stateBool = Boolean(targetState);
+      if (stateBool === false && merossEnergy.isAlwaysOnProtectedPlug(deviceId)) {
+        eventLogger.log('security', `🔒 Tentativo di spegnimento Google Home/MCP bloccato su "${deviceId}" (presa Always-ON)`);
+        throw new Error(`Protezione alimenti attiva: impossibile spegnere "${deviceId}" (presa sempre ON).`);
+      }
       try {
         const mRes = await merossEnergy.togglePlugByName(deviceId, stateBool);
         if (mRes && mRes.success) {
@@ -491,6 +495,10 @@ class GoogleHomeMcpClient {
     }
 
     const stateBool = Boolean(targetState);
+    if (stateBool === false && (merossEnergy.isAlwaysOnProtectedPlug(dev.displayName) || merossEnergy.isAlwaysOnProtectedPlug(deviceId))) {
+      eventLogger.log('security', `🔒 Tentativo di spegnimento Google Home/MCP bloccato su "${dev.displayName || deviceId}" (presa Always-ON)`);
+      throw new Error(`Protezione alimenti attiva: impossibile spegnere "${dev.displayName || deviceId}" (presa sempre ON).`);
+    }
     const isPlug = dev.type.includes('Plugin') || dev.type.includes('Outlet') || dev.resourceInfo?.deviceInfo?.vendorName === 'Meross';
     const isLight = dev.type.includes('Light') || dev.supportedTraits?.includes('Brightness') || (dev.resourceInfo?.deviceInfo?.vendorName || '').includes('Signify');
 
@@ -547,6 +555,10 @@ class GoogleHomeMcpClient {
     }
     if (!dev) {
       const stateBool = Boolean(targetState);
+      if (stateBool === false && merossEnergy.isAlwaysOnProtectedPlug(deviceId)) {
+        eventLogger.log('security', `🔒 Tentativo di spegnimento Google Home/MCP bloccato su "${deviceId}" (presa Always-ON)`);
+        throw new Error(`Protezione alimenti attiva: impossibile spegnere "${deviceId}" (presa sempre ON).`);
+      }
       try {
         const mRes = await merossEnergy.togglePlugByName(deviceId, stateBool);
         if (mRes && mRes.success) {
@@ -680,7 +692,14 @@ class GoogleHomeMcpClient {
     const room = this.resolveRoomByName(snapshot, roomName);
 
     const stateBool = Boolean(targetState);
-    const devices = room.devices.filter(d => d.category === 'light' || d.category === 'plug');
+    const devices = room.devices.filter(d => {
+      if (d.category !== 'light' && d.category !== 'plug') return false;
+      if (stateBool === false && d.category === 'plug' && (merossEnergy.isAlwaysOnProtectedPlug(d.name) || merossEnergy.isAlwaysOnProtectedPlug(d.id))) {
+        eventLogger.log('security', `🔒 Spegnimento stanza "${roomName}": esclusa presa Always-ON "${d.name || d.id}"`);
+        return false;
+      }
+      return true;
+    });
     let anyLocalHandled = false;
 
     for (const d of devices) {

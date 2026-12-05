@@ -1263,20 +1263,25 @@ class DeviceSheetManager {
     const voltageV = p.voltageV || 230;
 
     const isKitchenPlug = p.pin === 32 || (p.merossName && p.merossName.toLowerCase().includes('cucina'));
+    const isAlwaysOn = Boolean(p.alwaysOn || p.powerCutProtected);
     const appliancesSummary = p.appliancesSummary || (isKitchenPlug ? 'Angolo snack & colazione (tostapane, bollitore, microonde, friggitrice ad aria)' : null);
     const appliancesList = p.appliancesList || (isKitchenPlug ? ['Tostapane', 'Bollitore elettrico', 'Forno a microonde', 'Friggitrice ad aria'] : []);
 
+    const actionHtml = isAlwaysOn
+      ? (p.isOn !== false
+          ? `<span class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold text-right">🔒 Sempre ON · Solo Misura<br><span class="text-[10px] font-normal text-emerald-200/80">(Protezione Alimenti)</span></span>`
+          : `<button onclick="togglePlugPin(${p.pin}, true)" class="px-4 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md active:scale-95 bg-emerald-600 hover:bg-emerald-500 text-white">Riaccendi Subito (ON)</button>`)
+      : `<button onclick="togglePlugPin(${p.pin}, ${!p.isOn})" class="px-4 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md active:scale-95 ${p.isOn ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}">${p.isOn ? 'Spegni' : 'Accendi'}</button>`;
+
     return `
       <!-- Interruttore & Potenza -->
-      <div class="p-4 rounded-2xl bg-gradient-to-br from-amber-950/40 to-slate-900 border border-amber-500/30 flex items-center justify-between">
+      <div class="p-4 rounded-2xl bg-gradient-to-br from-amber-950/40 to-slate-900 border border-amber-500/30 flex items-center justify-between gap-2">
         <div>
           <div class="text-[11px] uppercase tracking-wider text-amber-400 font-bold">Consumo Istantaneo</div>
           <div class="text-3xl font-black text-white my-0.5 font-mono">${powerW} W</div>
           <div class="text-xs text-slate-400"><i class="fa-solid fa-bolt mr-1"></i> ${voltageV} V</div>
         </div>
-        <button onclick="togglePlugPin(${p.pin}, ${!p.isOn})" class="px-4 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md active:scale-95 ${p.isOn ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}">
-          ${p.isOn ? 'Spegni' : 'Accendi'}
-        </button>
+        ${actionHtml}
       </div>
 
       ${appliancesSummary ? `
@@ -1761,6 +1766,12 @@ async function toggleChandelierBulbUi(pinNum, chandelierId, bulbName, targetStat
 async function togglePlugPin(pinNum, turnOn) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find(item => item.pin === Number(pinNum));
+  if ((p?.alwaysOn || p?.powerCutProtected) && !Boolean(turnOn)) {
+    if (typeof showToast === 'function') {
+      showToast(`🔒 Protezione alimenti attiva: impossibile spegnere ${p?.name || `Pin #${pinNum}`} (Sempre ON)`, 'warning');
+    }
+    return;
+  }
   const targetName = p?.deviceId || p?.merossName || p?.name || `Pin #${pinNum}`;
   try {
     if (p) p.isOn = Boolean(turnOn);

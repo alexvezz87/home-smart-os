@@ -35,11 +35,16 @@ function deviceVisual(p) {
   }
   if (p.category === 'plug') {
     const w = Math.round(Number(p.powerW) || 0);
+    const isAlwaysOn = Boolean(p.alwaysOn || p.powerCutProtected);
     return {
       icon: 'fa-plug',
       iconCls: active ? 'bg-sky-500/20 text-sky-300 border-sky-400/40' : 'bg-slate-800 text-slate-400 border-slate-700/70',
-      badge: w > 0 ? `${w}W` : (p.isOn ? 'ON' : 'OFF'),
-      badgeCls: active ? 'text-sky-300 bg-sky-500/15 border-sky-500/30' : 'text-slate-400 bg-slate-800/80 border-slate-700/60'
+      badge: isAlwaysOn
+        ? (p.isOn === false ? '🔒 OFF!' : (w > 0 ? `🔒 ${w}W` : '🔒 Sempre ON'))
+        : (w > 0 ? `${w}W` : (p.isOn ? 'ON' : 'OFF')),
+      badgeCls: isAlwaysOn && p.isOn !== false
+        ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
+        : (active ? 'text-sky-300 bg-sky-500/15 border-sky-500/30' : 'text-slate-400 bg-slate-800/80 border-slate-700/60')
     };
   }
   if (p.category === 'camera') {

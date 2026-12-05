@@ -344,22 +344,16 @@ class EnergyManager {
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           ${plugs.map(p => {
             const isKitchen = Boolean(p.name && p.name.toLowerCase().includes('cucina'));
+            const isAlwaysOn = Boolean(p.alwaysOn || p.powerCutProtected);
             const plugId = p.uuid || p.id || p.name || '';
             const isOn = typeof p.isOn === 'boolean' ? p.isOn : Number(p.powerW || 0) > 0;
             const escId = this._escAttr(plugId);
             const escName = this._escAttr(p.name || plugId);
-            return `
-              <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/40 bg-amber-950/10' : isOn ? 'border-emerald-500/30' : 'border-slate-800'} hover:border-sky-500/40 transition-colors cursor-pointer space-y-2 flex flex-col justify-between"
-                   data-plug-id="${escId}"
-                   data-plug-name="${escName}"
-                   onclick="window.energyManager.openPlugDetail(this.dataset.plugName, this.dataset.plugId, ${isOn}, ${isKitchen})">
-                <div>
-                  <div class="flex items-center justify-between gap-2 mb-1.5">
-                    <span class="font-bold text-white text-xs truncate flex items-center gap-1.5">
-                      <i class="fa-solid fa-plug text-sky-400 text-[10px]"></i>
-                      <span class="truncate">${this._escapeHtml(p.name)}</span>
-                    </span>
-                    <button type="button"
+            const controlHtml = isAlwaysOn
+              ? (isOn
+                  ? `<span class="px-2 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold shrink-0" title="Presa protetta Always-ON (non spegnibile)">🔒 Sempre ON</span>`
+                  : `<button type="button" data-plug-id="${escId}" data-plug-name="${escName}" onclick="event.stopPropagation(); window.energyManager.togglePlug(this.dataset.plugId, this.dataset.plugName, true, event, this)" class="px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold shrink-0">Riaccendi ON</button>`)
+              : `<button type="button"
                             role="switch"
                             aria-checked="${isOn}"
                             aria-label="${isOn ? 'Spegni' : 'Accendi'} ${escName}"
@@ -371,7 +365,19 @@ class EnergyManager {
                       <span class="absolute left-1.5 text-[9px] font-black tracking-tight text-white ${isOn ? 'opacity-100' : 'opacity-0'}">ON</span>
                       <span class="absolute right-1.5 text-[9px] font-black tracking-tight text-slate-300 ${isOn ? 'opacity-0' : 'opacity-100'}">OFF</span>
                       <span class="inline-block w-4 h-4 rounded-full bg-white shadow-md transform transition-transform duration-200 ${isOn ? 'translate-x-7' : 'translate-x-1'}"></span>
-                    </button>
+                    </button>`;
+            return `
+              <div class="p-3.5 rounded-xl bg-slate-900/70 border ${isKitchen ? 'border-amber-500/40 bg-amber-950/10' : isOn ? 'border-emerald-500/30' : 'border-slate-800'} hover:border-sky-500/40 transition-colors cursor-pointer space-y-2 flex flex-col justify-between"
+                   data-plug-id="${escId}"
+                   data-plug-name="${escName}"
+                   onclick="window.energyManager.openPlugDetail(this.dataset.plugName, this.dataset.plugId, ${isOn}, ${isKitchen})">
+                <div>
+                  <div class="flex items-center justify-between gap-2 mb-1.5">
+                    <span class="font-bold text-white text-xs truncate flex items-center gap-1.5">
+                      <i class="fa-solid fa-plug text-sky-400 text-[10px]"></i>
+                      <span class="truncate">${this._escapeHtml(p.name)}</span>
+                    </span>
+                    ${controlHtml}
                   </div>
                   <div class="flex items-baseline justify-between">
                     <span class="text-xl font-black text-amber-300 font-mono">${p.powerW || 0} W</span>
@@ -1363,6 +1369,12 @@ class EnergyManager {
     if (!id) return false;
 
     const nextState = Boolean(targetState);
+    if (!nextState && /frigo|freezer/i.test(plugName)) {
+      if (typeof window.showToast === 'function') {
+        window.showToast(`🔒 Protezione alimenti attiva: impossibile spegnere ${plugName} (Sempre ON)`, 'warning');
+      }
+      return false;
+    }
     const prevHtml = btnEl ? btnEl.innerHTML : null;
     if (btnEl) {
       btnEl.disabled = true;

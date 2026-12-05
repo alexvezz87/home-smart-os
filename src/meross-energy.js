@@ -17,6 +17,7 @@ class MerossEnergyService {
     this.relayStateByName = new Map(); // normalized name -> boolean (stato relè da togglex)
     this.rollingHistory = new Map(); // normalized name -> Array of { time, timestamp, powerW, voltageV }
     this.consumptionCache = new Map(); // deviceId -> { timestamp, data }
+    this.lastAutoRestoreAt = new Map(); // deviceId/name -> timestamp ms (cooldown anti-loop Always-ON)
     this.pollInterval = null;
 
     // Tariffe Biorarie / Triorarie (ARERA / Mercato Libero medio)
@@ -198,6 +199,9 @@ class MerossEnergyService {
             this.relayStateByName.set(normKey, relayOn);
             const existing = this.metricsByName.get(normKey);
             if (existing) existing.isOn = relayOn;
+            if (relayOn === false && this.isAlwaysOnProtectedPlug(name)) {
+              this.enforceAlwaysOnPlug(deviceId, device, name, relayOn);
+            }
           }
         }
       });
@@ -380,7 +384,8 @@ class MerossEnergyService {
 
     for (const m of this.metricsByName.values()) {
       totalWatts += m.powerW || 0;
-      const isVampire = m.powerW > 0.4 && m.powerW <= 18;
+      const isProtected = this.isAlwaysOnProtectedPlug(m.name);
+      const isVampire = isProtected ? false : (m.powerW > 0.4 && m.powerW <= 18);
       if (isVampire) {
         standbyWatts += m.powerW;
       }
@@ -395,6 +400,8 @@ class MerossEnergyService {
         voltageV: m.voltageV,
         currentA: m.currentA,
         isOn: typeof m.isOn === 'boolean' ? m.isOn : (m.powerW > 0.1),
+        alwaysOn: isProtected,
+        powerCutProtected: isProtected,
         isStandbyVampire: isVampire,
         hourlyCostEur: +((m.powerW / 1000) * tariff.priceKwh).toFixed(4),
         annualProjectionEur: annualStandbyEur,
@@ -601,10 +608,68 @@ class MerossEnergyService {
     }
   }
 
+  isAlwaysOnProtectedPlug(deviceName) {
+    const n = String(deviceName || '').trim().toLowerCase();
+    if (!n) return false;
+    return n.includes('frigo') || n.includes('freezer');
+  }
+
+  enforceAlwaysOnPlug(deviceId, device, name, relayOn) {
+    if (!this.isAlwaysOnProtectedPlug(name) || relayOn !== false) {
+      return false;
+    }
+    const key = String(deviceId || name || '').trim().toLowerCase();
+    const now = Date.now();
+    const lastAt = this.lastAutoRestoreAt.get(key) || 0;
+    if (now - lastAt < 30000) {
+      return false;
+    }
+    this.lastAutoRestoreAt.set(key, now);
+
+    const normKey = String(name || '').trim().toLowerCase();
+    this.relayStateByName.set(normKey, true);
+    const existing = this.metricsByName.get(normKey);
+    if (existing) {
+      existing.isOn = true;
+      existing.updatedAt = now;
+    }
+
+    if (device && typeof device.controlToggleX === 'function') {
+      try {
+        device.controlToggleX(0, true, (err) => {
+          if (err) {
+            console.warn(`🔒 [Meross Always-ON] Errore auto-ripristino "${name}":`, err?.message || err);
+          }
+        });
+      } catch (err) {
+        console.warn(`🔒 [Meross Always-ON] Eccezione auto-ripristino "${name}":`, err?.message || err);
+      }
+    }
+
+    eventLogger.log('security', `🔒 Auto-ripristino presa Always-ON "${name}" (trovata OFF, riattivata subito per protezione alimenti)`);
+
+    try {
+      const notifier = require('./notifier');
+      if (notifier && typeof notifier.send === 'function') {
+        notifier.send({
+          category: 'security',
+          level: 'critical',
+          force: true,
+          title: `🔒 Auto-ripristino ${name}`,
+          message: `La presa protetta "${name}" è risultata spenta (OFF) ed è stata riattivata automaticamente per proteggere gli alimenti.`,
+          dedupKey: `meross-always-on:${key}`,
+          targetUrl: '/#energy'
+        }).catch(() => {});
+      }
+    } catch (_) {}
+
+    return true;
+  }
+
   getPlugRoomName(deviceName) {
     const n = (deviceName || '').toLowerCase();
     if (n.includes('lavatrice') || n.includes('asciugatrice')) return 'Bagno Alex';
-    if (n.includes('cucina') || n.includes('lavastoviglie')) return 'Cucina';
+    if (n.includes('cucina') || n.includes('lavastoviglie') || n.includes('frigo') || n.includes('freezer')) return 'Cucina';
     if (n.includes('computer') || n.includes('dyson') || n.includes('cameretta')) return 'Cameretta';
     if (n.includes('monitor')) return 'Camera da letto';
     return 'Salone';
@@ -658,7 +723,8 @@ class MerossEnergyService {
           lowestDay = byKwh[byKwh.length - 1];
         }
 
-        const isVampire = live.powerW > 0.4 && live.powerW <= 18;
+        const isProtected = this.isAlwaysOnProtectedPlug(name);
+        const isVampire = isProtected ? false : (live.powerW > 0.4 && live.powerW <= 18);
         const annualProjectionEur = +(((live.powerW * 24 * 365) / 1000) * priceKwh).toFixed(2);
 
         return {
@@ -668,6 +734,8 @@ class MerossEnergyService {
           model: item.def?.deviceType || 'Smart Plug',
           hardware: item.def?.hdwareVersion,
           firmware: item.def?.fmwareVersion,
+          alwaysOn: isProtected,
+          powerCutProtected: isProtected,
           live: {
             powerW: live.powerW,
             voltageV: live.voltageV,
@@ -914,6 +982,12 @@ class MerossEnergyService {
       const devName = (item.def?.devName || '').trim().toLowerCase();
       return candidates.some((term) => devName.includes(term) || term.includes(devName));
     }))[0];
+
+    const resolvedName = (partialMatch?.def?.devName || rawTrimmed).trim();
+    if (Boolean(targetState) === false && this.isAlwaysOnProtectedPlug(resolvedName || rawTrimmed)) {
+      eventLogger.log('security', `🔒 Tentativo di spegnimento bloccato su presa Always-ON "${resolvedName || rawTrimmed}"`);
+      throw new Error(`Protezione alimenti attiva: impossibile spegnere "${resolvedName || rawTrimmed}" (presa sempre ON).`);
+    }
 
     if (partialMatch?.device && typeof partialMatch.device.controlToggleX === 'function') {
       const devName = (partialMatch.def?.devName || '').trim().toLowerCase();

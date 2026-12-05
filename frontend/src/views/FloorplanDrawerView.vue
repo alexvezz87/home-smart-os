@@ -348,6 +348,23 @@ function toggleSamsungTvPower(pin) {
               Teatro
             </button>
 
+            <span
+              v-else-if="(p.alwaysOn || p.powerCutProtected) && p.isOn !== false"
+              class="px-2 py-1 rounded-lg text-[10px] font-bold border shrink-0 bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+              title="Presa protetta Always-ON (non spegnibile)"
+            >
+              🔒 Sempre ON
+            </span>
+
+            <button
+              v-else-if="p.alwaysOn || p.powerCutProtected"
+              type="button"
+              @click="store.quickTogglePin(p.pin, $event)"
+              class="px-2 py-1 rounded-lg text-[10px] font-bold border shrink-0 transition-all bg-emerald-600/90 hover:bg-emerald-500 text-white border-emerald-400/50"
+            >
+              Riaccendi ON
+            </button>
+
             <button
               v-else-if="p.category === 'light' || p.category === 'chandelier' || p.category === 'plug'"
               type="button"

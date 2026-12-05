@@ -10376,7 +10376,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
   assert.equal(MODULES_CATALOG.length, 20, 'Devono esistere 20 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 54, 'spatialEngine.defaultPins deve contenere 54 pin');
+  assert.equal(allDefaultPins.length, 56, 'spatialEngine.defaultPins deve contenere 56 pin');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
@@ -10464,7 +10464,7 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
 
   // 1. 100% Pin Coverage
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 54, 'Devono esistere 54 pin di default');
+  assert.equal(allDefaultPins.length, 56, 'Devono esistere 56 pin di default');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
@@ -10840,4 +10840,139 @@ test('#267 Sanitizzazione letture sentinella Bosch 1000°C in ThermalAnalytics (
   assert.equal(series.points[1].tActual, null, 'getZoneSeries deve sanitizzare 1000°C storico -> null');
   assert.equal(series.stats.maxTemp, 19.4, 'maxTemp non deve essere corrotto da 1000°C');
   assert.equal(series.stats.avgTemp, 19.3, 'avgTemp deve calcolarsi solo sui campioni validi');
+});
+
+test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livello, auto-ripristino e modulo #244', async () => {
+  const spatialEngine = require('../src/spatial-engine');
+  const moduleRegistry = require('../src/module-registry');
+  const merossEnergy = require('../src/meross-energy');
+  const mcp = require('../src/google-home-mcp');
+  const { AIOrchestrator } = require('../src/ai-orchestrator');
+
+  // 1. Pin #55 e #56 in spatial-engine e censiti in module-registry (#244)
+  const pin55 = spatialEngine.pins.find((p) => p.pin === 55);
+  const pin56 = spatialEngine.pins.find((p) => p.pin === 56);
+  assert.ok(pin55, 'Pin #55 (Spina Frigo) deve esistere in spatial-engine');
+  assert.ok(pin56, 'Pin #56 (Spina Freezer) deve esistere in spatial-engine');
+  assert.equal(pin55.room, 'Cucina');
+  assert.equal(pin56.room, 'Cucina');
+  assert.equal(pin55.alwaysOn, true);
+  assert.equal(pin56.alwaysOn, true);
+  assert.equal(pin55.powerCutProtected, true);
+  assert.equal(pin56.powerCutProtected, true);
+
+  const merossMod = moduleRegistry.MODULES_CATALOG.find((m) => m.id === 'meross_plugs');
+  assert.ok(merossMod && merossMod.pins.includes(55), 'meross_plugs.pins deve includere Pin #55');
+  assert.ok(merossMod && merossMod.pins.includes(56), 'meross_plugs.pins deve includere Pin #56');
+
+  // 2. Room mapping & isAlwaysOnProtectedPlug
+  assert.equal(merossEnergy.getPlugRoomName('Spina Frigo'), 'Cucina');
+  assert.equal(merossEnergy.getPlugRoomName('Spina Freezer'), 'Cucina');
+  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Frigo'), true);
+  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Freezer'), true);
+  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Presa cucina'), false);
+  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Dyson'), false);
+
+  // 3. Blocco spegnimento hard in togglePlugByName + consenso su targetState=true
+  const prevDevicesMap = merossEnergy.devicesMap;
+  const prevMetrics = new Map(merossEnergy.metricsByName);
+  const prevRelay = new Map(merossEnergy.relayStateByName);
+  const prevAutoRestore = new Map(merossEnergy.lastAutoRestoreAt);
+  const prevQuery = merossEnergy.queryDeviceElectricity;
+
+  const toggleCalls = [];
+  const makeFakePlug = (uuid, devName) => ({
+    def: { uuid, devName, onlineStatus: 1 },
+    device: {
+      controlToggleX: (ch, state, cb) => {
+        toggleCalls.push({ uuid, devName, ch, state });
+        if (cb) cb(null, { ok: true });
+      }
+    }
+  });
+
+  try {
+    merossEnergy.queryDeviceElectricity = () => {};
+    merossEnergy.devicesMap = new Map([
+      ['uuid-frigo', makeFakePlug('uuid-frigo', 'Spina Frigo')],
+      ['uuid-freezer', makeFakePlug('uuid-freezer', 'Spina Freezer')]
+    ]);
+
+    await assert.rejects(
+      () => merossEnergy.togglePlugByName('Spina Frigo', false),
+      /Protezione alimenti attiva/,
+      'togglePlugByName(Spina Frigo, false) deve rifiutare lo spegnimento'
+    );
+    await assert.rejects(
+      () => merossEnergy.togglePlugByName('Spina Freezer', false),
+      /Protezione alimenti attiva/,
+      'togglePlugByName(Spina Freezer, false) deve rifiutare lo spegnimento'
+    );
+    assert.equal(toggleCalls.length, 0, 'Nessuna chiamata controlToggleX(0, false) deve partire per prese Always-ON');
+
+    // Accensione (targetState = true) resta consentita
+    const onRes = await merossEnergy.togglePlugByName('Spina Frigo', true);
+    assert.equal(onRes.success, true);
+    assert.equal(toggleCalls.length, 1);
+    assert.equal(toggleCalls[0].state, true);
+
+    // 4. Auto-ripristino Self-Healing (enforceAlwaysOnPlug) e cooldown anti-loop
+    toggleCalls.length = 0;
+    merossEnergy.lastAutoRestoreAt.clear();
+    const restored1 = merossEnergy.enforceAlwaysOnPlug('uuid-freezer', merossEnergy.devicesMap.get('uuid-freezer').device, 'Spina Freezer', false);
+    assert.equal(restored1, true, 'enforceAlwaysOnPlug deve riaccendere quando relayOn === false');
+    assert.equal(toggleCalls.length, 1);
+    assert.equal(toggleCalls[0].state, true);
+    assert.equal(merossEnergy.relayStateByName.get('spina freezer'), true);
+
+    const restored2 = merossEnergy.enforceAlwaysOnPlug('uuid-freezer', merossEnergy.devicesMap.get('uuid-freezer').device, 'Spina Freezer', false);
+    assert.equal(restored2, false, 'enforceAlwaysOnPlug deve rispettare il cooldown 30s anti-loop');
+    assert.equal(toggleCalls.length, 1);
+
+    // 5. getIntelligenceSummary: alwaysOn=true, powerCutProtected=true, isStandbyVampire=false (anche con 8W)
+    merossEnergy.metricsByName.clear();
+    merossEnergy.metricsByName.set('spina frigo', {
+      name: 'Spina Frigo',
+      uuid: 'uuid-frigo',
+      powerW: 8.5,
+      voltageV: 230,
+      currentA: 0.05,
+      isOn: true,
+      updatedAt: Date.now()
+    });
+    merossEnergy.metricsByName.set('presa cucina', {
+      name: 'Presa cucina',
+      uuid: 'uuid-cucina',
+      powerW: 8.5,
+      voltageV: 230,
+      currentA: 0.05,
+      isOn: true,
+      updatedAt: Date.now()
+    });
+    const summary = merossEnergy.getIntelligenceSummary([]);
+    const frigoPlug = summary.plugs.find((p) => p.name === 'Spina Frigo');
+    const cucinaPlug = summary.plugs.find((p) => p.name === 'Presa cucina');
+    assert.equal(frigoPlug.alwaysOn, true);
+    assert.equal(frigoPlug.powerCutProtected, true);
+    assert.equal(frigoPlug.isStandbyVampire, false, 'Spina Frigo non deve mai essere marcata standby vampire');
+    assert.equal(cucinaPlug.alwaysOn, false);
+    assert.equal(cucinaPlug.isStandbyVampire, true);
+
+    // 6. Protezione su Google Home MCP & AI Orchestrator
+    await assert.rejects(
+      () => mcp.toggleDevice('Spina Frigo', false),
+      /Protezione alimenti attiva/,
+      'Google Home MCP toggleDevice deve bloccare lo spegnimento di Spina Frigo'
+    );
+
+    const ai = new AIOrchestrator({ merossEnergy });
+    const aiRes = await ai.executeAction({ tool: 'controlMerossPlug', args: { name: 'Spina Freezer', on: false } });
+    assert.equal(aiRes.blocked, true, 'AI Orchestrator deve bloccare controlMerossPlug OFF su Spina Freezer');
+  } finally {
+    merossEnergy.devicesMap = prevDevicesMap;
+    merossEnergy.metricsByName = prevMetrics;
+    merossEnergy.relayStateByName = prevRelay;
+    merossEnergy.lastAutoRestoreAt = prevAutoRestore;
+    merossEnergy.queryDeviceElectricity = prevQuery;
+  }
 });
