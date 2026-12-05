@@ -764,7 +764,25 @@ function activePlugLive(plug) {
                           {{ activePlugLive(p) ? 'Accesa' : 'Spenta' }}
                         </span>
                       </div>
+                      <span
+                        v-if="(p.alwaysOn || p.powerCutProtected) && activePlugLive(p)"
+                        class="px-2 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold shrink-0"
+                        title="Presa protetta Always-ON (non spegnibile)"
+                      >
+                        🔒 Sempre ON
+                      </span>
                       <button
+                        v-else-if="p.alwaysOn || p.powerCutProtected"
+                        type="button"
+                        :disabled="store.busyActionKey === `plug:${p.uuid || p.id || p.name}`"
+                        @click.stop="store.togglePlug(p, true)"
+                        @keydown.stop
+                        class="px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold shrink-0 disabled:opacity-60"
+                      >
+                        Riaccendi ON
+                      </button>
+                      <button
+                        v-else
                         type="button"
                         role="switch"
                         :aria-checked="activePlugLive(p)"

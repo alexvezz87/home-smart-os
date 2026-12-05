@@ -507,6 +507,12 @@ export const useEnergyStore = defineStore('energy', {
 
       const currentOn = isPlugOn(plug);
       const targetState = typeof forcedState === 'boolean' ? forcedState : !currentOn;
+      if ((plug?.alwaysOn || plug?.powerCutProtected) && targetState === false) {
+        const msg = `🔒 Protezione alimenti attiva: impossibile spegnere ${plugName} (Sempre ON)`;
+        this.setFeedback('error', msg);
+        if (typeof window !== 'undefined') window.showToast?.(msg, 'warning');
+        return false;
+      }
       const actionKey = `plug:${identifier}`;
       if (this.busyActionKey === actionKey) return false;
 

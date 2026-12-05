@@ -5,6 +5,7 @@ const geminiVision = require('./gemini-vision');
 const securitySystem = require('./security-system');
 const hueLocal = require('./hue-local');
 const eventLogger = require('./event-logger');
+const eventBus = require('./event-bus');
 const githubAssistant = require('./github-assistant');
 
 function unwrapJsonResult(res) {
@@ -519,8 +520,21 @@ class AIOrchestrator {
 
     if (tool === 'controlMerossPlug') {
       const meross = this._dep('merossEnergy', './meross-energy');
-      const res = await meross.togglePlugByName(args.name, Boolean(args.on));
-      return { tool, name: args.name, on: Boolean(args.on), result: res };
+      const targetOn = Boolean(args.on);
+      if (targetOn === false && typeof meross.isAlwaysOnProtectedPlug === 'function' && meross.isAlwaysOnProtectedPlug(args.name)) {
+        const reason = `Protezione alimenti attiva: impossibile spegnere "${args.name}" (presa sempre ON).`;
+        eventLogger.log('security', `🔒 AI Guardrail: ${reason}`);
+        eventBus.publish('ai:guardrail_blocked', {
+          action: 'meross:plug_off',
+          reason,
+          proposedValue: { name: args.name, on: false },
+          clampedOrBlocked: 'blocked',
+          source: 'ai-orchestrator'
+        });
+        return { tool, blocked: true, name: args.name, on: false, reason };
+      }
+      const res = await meross.togglePlugByName(args.name, targetOn);
+      return { tool, name: args.name, on: targetOn, result: res };
     }
 
     if (tool === 'triggerComfortBoost') {

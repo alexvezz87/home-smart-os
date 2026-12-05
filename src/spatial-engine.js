@@ -779,6 +779,34 @@ class SpatialEngine {
         x: 67.2,
         y: 26.5,
         nearbyPins: [46, 36, 10, 11, 12]
+      },
+      {
+        pin: 55,
+        name: 'Spina Frigo',
+        room: 'Cucina',
+        microZone: 'cucina_operativa',
+        category: 'plug',
+        vendor: 'Meross Smart Plug',
+        merossName: 'Spina Frigo',
+        alwaysOn: true,
+        powerCutProtected: true,
+        x: 64.5,
+        y: 66.5,
+        nearbyPins: [56, 32, 31, 48, 29]
+      },
+      {
+        pin: 56,
+        name: 'Spina Freezer',
+        room: 'Cucina',
+        microZone: 'cucina_operativa',
+        category: 'plug',
+        vendor: 'Meross Smart Plug',
+        merossName: 'Spina Freezer',
+        alwaysOn: true,
+        powerCutProtected: true,
+        x: 64.5,
+        y: 71.5,
+        nearbyPins: [55, 32, 31, 48, 29]
       }
     ];
 
@@ -1371,6 +1399,8 @@ class SpatialEngine {
           : (dMatch ? Boolean(dMatch.isOn) : (clone.powerW > 0.5));
         clone.deviceId = dMatch?.id || (mPlug ? mPlug.uuid : p.name);
         clone.merossId = mPlug ? mPlug.name : (p.merossName || p.name);
+        clone.alwaysOn = Boolean(p.alwaysOn || mPlug?.alwaysOn);
+        clone.powerCutProtected = Boolean(p.powerCutProtected || mPlug?.powerCutProtected);
       } else if (p.category === 'camera') {
         const cam = cameras.find(c => c.id === p.cameraId) || {};
         clone.privacyMode = Boolean(cam.privacyMode);
