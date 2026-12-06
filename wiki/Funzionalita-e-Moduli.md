@@ -325,6 +325,15 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
   4. **📱 APPS & SISTEMA**: `apps` (*Apps*: Gmail Multi-Account, Google Calendar, Telegram Bot, Web Push PWA), `system` (*Sistema, AI & DB*: TiDB Cloud, Ambiente Duale Sandbox, AI Gateway Gemini, Avatar Famiglia), `logs` (*Log & Diagnostica*).
 - **Motore di Ricerca Globale Unificato (`frontend/src/constants/adminSearchCatalog.js`)**: ogni card espone `data-admin-card="<id>"` ed è censita nell'indice unico; i risultati mostrano badge ambra `Modulo OFF · Attiva` se il modulo è spento (con jump diretto a `[data-module-card]` in `modules`) oppure salto con scroll ed highlight cyan sulla card target se il modulo è attivo.
 
+---
+
+## ⚡ 25. Storico Consumi Elettrici, Picchi & Quiete e Controllo Incrociato Bolletta/Wallbox (`#243`)
+- **Motore Multi-Sorgente (`src/electricity-history.js`)**: integra campioni live Meross (`120s` cap), Wallbox ABB (`180s` cap, isolata con `includeInHouseSum: false` per evitare doppio conteggio) e supporta nativamente `totalCounterWh` per futuri contatori hardware Shelly Gen3 (`#195`), con flush incrementale su TiDB ogni 5 minuti e su `SIGINT`/`SIGTERM`.
+- **Calendario Festività ARERA & Simulatore F3**: calcolo esatto delle festività italiane inclusa *Pasquetta* (Meeus/Jones/Butcher) per assegnare la fascia `F3` tutto il giorno; simulatore risparmio "Sposta in F3" limitato ai soli carichi differibili (*Lavatrice*, *Asciugatrice*, *Lavastoviglie*).
+- **Profilo Orario "Picchi & Quiete" (00–23) & Baseload**: scomposizione del baseload notturno (`01:00–05:00`) tra **Essenziale Always-ON** (*Spina Frigo* `#55` + *Spina Freezer* `#56`) e **Standby Comprimibile**.
+- **Controllo Incrociato Bolletta Dolomiti − Wallbox ABB**: nelle viste `Mese`, `Anno` e `Anni` di `Elettricità & Storico` (`EnergyView.vue`), calcola `Consumo Casa Reale = Bolletta Dolomiti − Wallbox ABB` (con split 50% sulle bollette bimestrali) e mostra la copertura dei sensori vs quota non monitorata.
+- **Archivio JSON 60gg (`src/electricity-archiver.js`)**: retention calda 60 giorni su TiDB, esportazione automatica *Write → Verify → Delete* in `data/electricity-archive/` con `daily-index.json` e lettura trasparente oltre i 60 giorni.
+
 
 
 

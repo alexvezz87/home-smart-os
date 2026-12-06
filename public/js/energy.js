@@ -67,8 +67,14 @@ class EnergyManager {
     const gasCostToday = todayRecord ? todayRecord.costEur : +(gasM3Today * gasTariff).toFixed(2);
 
     const currentPowerW = mg.currentW || 380;
-    const estElecKwh = +((currentPowerW * 14 / 1000) + 2.5).toFixed(1);
-    const elecCostToday = +(estElecKwh * (tariff.priceKwh || bands.F2 || 0.24)).toFixed(2);
+    const tm = this._energyAiCache?.todayMeasured || window.homeData?.energySummary?.todayMeasured;
+    const hasMeasuredElec = Boolean(tm && tm.hasMeasuredData);
+    const estElecKwh = hasMeasuredElec
+      ? +(Number(tm.todayKwh) || 0).toFixed(2)
+      : +((currentPowerW * 14 / 1000) + 2.5).toFixed(1);
+    const elecCostToday = hasMeasuredElec
+      ? +(Number(tm.todayCostEur) || 0).toFixed(2)
+      : +(estElecKwh * (tariff.priceKwh || bands.F2 || 0.24)).toFixed(2);
     const totalCostToday = +(gasCostToday + elecCostToday).toFixed(2);
     const gasPct = Math.min(100, Math.max(0, Math.round((gasCostToday / (totalCostToday || 1)) * 100)));
     const elecPct = 100 - gasPct;
@@ -471,9 +477,27 @@ class EnergyManager {
     `;
   }
 
+  _renderElectricityPane() {
+    return `
+      <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-chart-column text-cyan-400"></i>
+            <span>Elettricità &amp; Storico</span>
+          </h3>
+          <span class="text-xs text-slate-400">Endpoint: <code>/api/energy/electricity/history</code></span>
+        </div>
+        <p class="text-xs text-slate-400">
+          La vista interattiva completa (Giorno/Settimana/Mese/Anno/Anni, Picchi &amp; Quiete, Baseload Frigo/Freezer, Simulatore F3 e Cross-Check Bolletta Dolomiti) è disponibile nella UI Vue primaria.
+        </p>
+      </div>
+    `;
+  }
+
   _renderActiveEnergyTab(tabId, mg, tariff, barColor, plugs) {
     switch (tabId) {
       case 'overview': return this._renderOverviewPane(mg, tariff, barColor);
+      case 'electricity': return this._renderElectricityPane();
       case 'gas': return this._renderGasPane();
       case 'ev': return this._renderEvPane(tariff);
       case 'plugs': return this._renderPlugsPane(plugs);
@@ -511,6 +535,7 @@ class EnergyManager {
 
     const sections = [
       { id: 'overview', name: 'Panoramica & 3 kW', icon: 'fa-bolt-lightning', badge: `${mg.currentW || 0} W`, badgeClass: mg.status === 'CRITICAL' ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-amber-500/15 text-amber-400 border border-amber-500/30' },
+      { id: 'electricity', name: 'Elettricità & Storico', icon: 'fa-chart-column', badge: 'Storico', badgeClass: 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' },
       { id: 'gas', name: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', badge: 'Metano', badgeClass: 'bg-rose-500/15 text-rose-400 border border-rose-500/30' },
       { id: 'ev', name: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', badge: '-72%', badgeClass: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' },
       { id: 'plugs', name: 'Prese Smart Meross', icon: 'fa-plug', badge: `${plugs.length} Prese`, badgeClass: 'bg-sky-500/15 text-sky-400 border border-sky-500/30' },

@@ -85,10 +85,24 @@ class MerossEnergyService {
    * Calcola la fascia oraria corrente (F1, F2, F3) e il relativo costo €/kWh
    */
   getCurrentTariffBand(date = new Date()) {
+    const eff = this.getEffectiveTariffs();
+    try {
+      const electricityHistory = require('./electricity-history');
+      if (electricityHistory && typeof electricityHistory.getTariffBandForRomeDate === 'function') {
+        const b = electricityHistory.getTariffBandForRomeDate(date);
+        return {
+          band: b.band,
+          label: b.label,
+          priceKwh: eff[b.band] ?? eff.baseRate,
+          color: b.color,
+          source: eff.source,
+          isHoliday: Boolean(b.isHoliday)
+        };
+      }
+    } catch (_) {}
+
     const day = date.getDay(); // 0 = Dom, 1..5 = Lun..Ven, 6 = Sab
     const hour = date.getHours();
-    const eff = this.getEffectiveTariffs();
-
     if (day === 0 || hour >= 23 || hour < 7) {
       return { band: 'F3', label: 'Fascia F3 (Notte/Festivi - Economica)', priceKwh: eff.F3, color: 'emerald', source: eff.source };
     }
@@ -253,6 +267,23 @@ class MerossEnergyService {
 
         // Controlla se la somma totale supera la soglia di guardia contatore (3 kW)
         this.checkMeterGuard();
+
+        // Registra campione nello storico elettrico persistente (lazy require per evitare circular dependency)
+        try {
+          const electricityHistory = require('./electricity-history');
+          if (electricityHistory && typeof electricityHistory.recordSample === 'function') {
+            electricityHistory.recordSample({
+              source: 'meross',
+              deviceId,
+              deviceName: name,
+              room: this.getPlugRoomName(name),
+              powerW,
+              isAlwaysOn: this.isAlwaysOnProtectedPlug(name),
+              includeInHouseSum: true,
+              ts: nowMs
+            });
+          }
+        } catch (_) {}
       }
     });
   }
@@ -482,7 +513,15 @@ class MerossEnergyService {
         ...this.washerState,
         recentCycles: this.completedCycles.slice(0, 10)
       },
-      smartAppliances
+      smartAppliances,
+      todayMeasured: (() => {
+        try {
+          const eh = require('./electricity-history');
+          return eh && typeof eh.getTodaySummaryCached === 'function' ? eh.getTodaySummaryCached() : null;
+        } catch (_) {
+          return null;
+        }
+      })()
     };
   }
 

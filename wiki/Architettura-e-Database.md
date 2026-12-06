@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 | `energy_history_store` | `appliance-cycles` | `appliance-cycles.json` | 🔓 No | Cicli lavatrice rilevati da presa smart Meross |
 | `activity_logs` | *(record cronologici)* | `activity-log.json` | 🔓 No | Eventi di sistema, cambi stato, comandi vocali e audit |
 | `room_temp_history` | *(serie temporale 15m)* | *(solo TiDB)* | 🔓 No | Snapshot termici per le 10 zone Bosch, sensore Corridoio Hue, caldaia e telemetria `haierAc` (`online`, `isOn`, `mode`, `currentTemp`, `targetTemp`, `powerW`, `energyWh` da `acPowerProvider` Shelly 1PM Gen3, escluso `outdoorTemperature` `U-AC`; retention 60g) |
+| `electricity_hourly_stats` | *(PK: `source, device_id, hour_key`)* | *(archive JSON >60gg)* | 🔓 No | Serie orarie consumi elettrici (`meross`, `wallbox`, `shelly`) con `kwh`, `avg_w`, `peak_w`, `min_w`, `tariff_band` ARERA, `cost_eur`, `is_always_on`, `include_in_house_sum` (`#243`) |
+| `electricity_daily_stats` | *(PK: `source, device_id, date_key`)* | *(archive JSON >60gg)* | 🔓 No | Rollup giornalieri per dispositivo con ripartizione `kwh_f1`/`kwh_f2`/`kwh_f3` e `reconciled_source` (`samples` / `consumptionx` / `wallbox_sync`) (`#243`) |
 | `kv_store` | `climate-optimization-metrics` | *(solo TiDB)* | 🔓 No | Configurazione `ClimateOptimizer` (inclusi parametri ibridi `enableHybridAc`, `hybridSwitchoverTempC`, `maxHouseLoadForAutoAcW`, `shedHouseLoadAcW`, `allowCamerettaNightAc`, `acStratificationOffsetC`, `acMinRunMinutes`, `acMinOffMinutes`), `baselineByZone` e metriche risparmio gas (`#182`) |
 | `kv_store` | `thermal-manual-overrides` | *(solo TiDB)* | 🔓 No | Storico override manuali utente per apprendimento comfort (`#60`) |
 | `kv_store` | `thermal-analytics-report` | *(solo TiDB)* | 🔓 No | Ultimo report di analisi inerzia termica e raccomandazioni (`#60`) |
@@ -215,6 +217,9 @@ Per isolare completamente lo sviluppo locale (`staging`) dalla produzione H24 su
 3. **Archiviazione Giornaliera JSON `room_temp_history` (`src/thermal-archiver.js`, `src/thermal-analytics.js`, `src/db.js`, `#263`)**:
    - `ThermalArchiver` sostituisce la cancellazione secca di `pruneThermalSamples(60)` con il flusso *Write → Verify → Delete* sul volume persistente `./data/thermal-archive/YYYY-MM/thermal-YYYY-MM-DD.json` (`THERMAL_ARCHIVE_DIR`, `THERMAL_DB_RETENTION_DAYS=60`), includendo `dailySummary` e `samples` deduplicati per `ts` con merge idempotente.
    - Gli helper `getThermalSamplesBefore(cutoffTs, limit)` e `deleteThermalSamplesByTs(tsList)` su `DbManager` garantiscono che nessun record venga rimosso da TiDB `room_temp_history` prima della verifica su disco; esposti gli endpoint Admin `/api/admin/thermal/archives`, `/api/admin/thermal/archives/:fileName` e `POST /api/admin/thermal/archive-now` con protezione anti path-traversal.
+4. **Archiviazione Giornaliera JSON Consumi Elettrici (`src/electricity-archiver.js`, `src/electricity-history.js`, `src/db.js`, `#243`)**:
+   - `ElectricityArchiver` mantiene calda su TiDB una finestra di `ELECTRICITY_DB_RETENTION_DAYS=60` giorni su `electricity_hourly_stats` ed `electricity_daily_stats`, esportando i giorni precedenti con flusso *Write → Verify → Delete* in `./data/electricity-archive/YYYY-MM/electricity-YYYY-MM-DD.json` + indice cumulativo leggero `daily-index.json`.
+   - `ElectricityHistoryService.getAnalytics()` effettua merge trasparente tra TiDB e Archivio JSON per query oltre i 60 giorni; esposti gli endpoint Admin `/api/admin/electricity/archives`, `/api/admin/electricity/archives/:fileName` e `POST /api/admin/electricity/archive-now`.
 
 ---
 

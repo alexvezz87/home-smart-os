@@ -289,6 +289,42 @@ Object.assign(window.AdminManager.prototype, {
           </div>
         </div>
 
+        <!-- Archivio Storico Elettrico (.json · Retention 60gg) -->
+        <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h4 class="text-xs font-bold text-cyan-300">🗄️ Archivio Storico Elettrico (.json · Retention 60gg)</h4>
+              <p class="text-[11px] text-slate-400">Esportazione automatica oltre 60gg da TiDB su JSON locale con verifica integrità.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="elec-archive-count-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
+                Archivi: --
+              </span>
+              <button type="button"
+                      onclick="window.adminManager?.runElectricityArchiveNow()"
+                      class="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[11px] font-semibold transition">
+                <i class="fa-solid fa-box-archive mr-1"></i>Archivia Ora
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <select id="elec-archive-select" class="flex-1 min-w-[200px] bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="">Caricamento archivi...</option>
+            </select>
+            <button type="button"
+                    onclick="window.adminManager?.downloadSelectedElectricityArchive()"
+                    class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition">
+              <i class="fa-solid fa-download mr-1"></i>Scarica .json
+            </button>
+            <button type="button"
+                    onclick="window.adminManager?.loadElectricityArchives()"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700 text-xs transition"
+                    title="Aggiorna elenco archivi">
+              <i class="fa-solid fa-rotate"></i>
+            </button>
+          </div>
+        </div>
+
       </div>
     `;
   },
@@ -827,6 +863,55 @@ Object.assign(window.AdminManager.prototype, {
     } finally {
       if (btn) btn.innerHTML = '<i class="fa-solid fa-link"></i><span>Associa Bridge (Link Button)</span>';
     }
+  },
+
+  async loadElectricityArchives() {
+    const badge = document.getElementById('elec-archive-count-badge');
+    const sel = document.getElementById('elec-archive-select');
+    try {
+      const res = await fetch('/api/admin/electricity/archives');
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Errore archivi elettrici');
+      const archives = Array.isArray(json.archives) ? json.archives : [];
+      if (badge) badge.textContent = `Archivi: ${archives.length}`;
+      if (sel) {
+        if (archives.length === 0) {
+          sel.innerHTML = '<option value="">Nessun archivio JSON oltre 60gg presente</option>';
+        } else {
+          sel.innerHTML = archives.map((a) => {
+            const kwh = a.dailySummary?.totalHouseKwh ?? '--';
+            return `<option value="${a.fileName}">${a.date} · ${kwh} kWh (${Math.round((a.sizeBytes || 0) / 1024)} KB)</option>`;
+          }).join('');
+        }
+      }
+    } catch (err) {
+      if (badge) badge.textContent = 'Archivi: N/D';
+      if (typeof showToast === 'function') showToast(err.message, 'error');
+    }
+  },
+
+  async runElectricityArchiveNow() {
+    try {
+      const res = await fetch('/api/admin/electricity/archive-now', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Errore archiviazione');
+      if (typeof showToast === 'function') {
+        showToast(`Archiviazione completata: ${json.archivedDays || 0} giorni esportati`, 'success');
+      }
+      await this.loadElectricityArchives();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Archivio Elettrico: ${err.message}`, 'error');
+    }
+  },
+
+  downloadSelectedElectricityArchive() {
+    const sel = document.getElementById('elec-archive-select');
+    const fileName = sel?.value;
+    if (!fileName) {
+      if (typeof showToast === 'function') showToast('Seleziona prima un file archivio .json', 'warning');
+      return;
+    }
+    window.open(`/api/admin/electricity/archives/${encodeURIComponent(fileName)}?download=1`, '_blank');
   }
 
 });

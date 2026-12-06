@@ -225,6 +225,8 @@ async function bootstrap() {
   services.sandboxManager = require('./src/sandbox-manager');
   services.eventLogger = require('./src/event-logger');
   services.merossEnergy = require('./src/meross-energy');
+  services.electricityArchiver = require('./src/electricity-archiver');
+  services.electricityHistory = require('./src/electricity-history');
   services.securitySystem = require('./src/security-system');
   services.hueLocal = require('./src/hue-local');
   services.spatialEngine = require('./src/spatial-engine');
@@ -348,6 +350,13 @@ async function bootstrap() {
   bgInit(modOn('bosch_climate'), () => services.thermalAnalytics.init({
     evClimateHub: services.evClimateHub, climateOptimizer: services.climateOptimizer, haierAc: services.haierAc
   }), 'ThermalAnalytics');
+  bgInit(modOn('meross_plugs') || modOn('abb_wallbox'), () => services.electricityHistory.init({
+    db,
+    archiver: services.electricityArchiver,
+    merossEnergy: services.merossEnergy,
+    dolomitiBillsSync: services.dolomitiBillsSync,
+    wallboxSync: services.wallboxSync
+  }), 'ElectricityHistory');
 
   // Avvia il server TCP solo a bootstrap completato con successo
   tcpServer.listen(PORT, () => {
@@ -362,3 +371,23 @@ bootstrap().catch((err) => {
   console.error('❌ [Fatal Bootstrap Error]:', err.message);
   process.exit(1);
 });
+
+let _shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (_shuttingDown) return;
+  _shuttingDown = true;
+  console.log(`\n🛑 [Shutdown] Ricevuto ${signal}, flush dati pendenti e chiusura DB...`);
+  try {
+    if (services.electricityHistory && typeof services.electricityHistory.flushPending === 'function') {
+      await services.electricityHistory.flushPending();
+    }
+  } catch (err) {
+    console.warn('[Shutdown] Errore flushPending:', err.message);
+  }
+  try {
+    if (typeof db.close === 'function') await db.close();
+  } catch (_) {}
+  process.exit(0);
+}
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

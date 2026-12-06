@@ -242,6 +242,22 @@ module.exports = {
         this._lastLoggedWallboxSig = wbSig;
         eventLogger.log('abb_wallbox', `✅ Sincronizzata Wallbox ABB Terra AC (${devNum}) da Cloud ChargerSync`);
       }
+
+      // Registra campione live nello storico elettrico (isolato da somma casa per evitare doppio conteggio)
+      try {
+        const electricityHistory = require('../electricity-history');
+        if (electricityHistory && typeof electricityHistory.recordSample === 'function') {
+          electricityHistory.recordSample({
+            source: 'wallbox',
+            deviceId: String(devId || 'abb-wallbox'),
+            deviceName: 'Wallbox ABB Terra AC',
+            room: 'Garage',
+            powerW: livePowerW,
+            isAlwaysOn: false,
+            includeInHouseSum: false
+          });
+        }
+      } catch (_) {}
     } catch (e) {
       this.wallboxState.connected = false;
       this.wallboxState.connectedMode = 'auth_error';
