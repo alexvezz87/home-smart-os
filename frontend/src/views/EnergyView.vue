@@ -41,7 +41,7 @@ const isModOn = (id) => {
 
 const tabs = computed(() => {
   const list = [
-    { id: 'overview', label: 'Panoramica & 3 kW', icon: 'fa-gauge-high', color: 'text-amber-400' }
+    { id: 'overview', label: 'Panoramica Consumi', icon: 'fa-gauge-high', color: 'text-amber-400' }
   ];
   if (isModOn('meross_plugs') || isModOn('abb_wallbox')) {
     list.push({ id: 'electricity', label: 'Elettricità & Storico', icon: 'fa-chart-column', color: 'text-cyan-400' });
@@ -89,6 +89,101 @@ const evF3Rate = computed(() => (
 ));
 
 const evCost100Km = computed(() => (17 * evF3Rate.value).toFixed(2));
+
+const ov = computed(() => store.unifiedOverview || null);
+const ovWbActive = computed(() => store.overviewIncludeWallbox && isModOn('abb_wallbox'));
+const ovGasCost = computed(() => (
+  isModOn('bosch_climate')
+    ? (Number(ov.value?.gas?.costEur ?? store.overviewStats.gasCostToday) || 0)
+    : 0
+));
+const ovElecCost = computed(() => (
+  isModOn('meross_plugs')
+    ? (Number(ov.value?.electricityHouse?.costEur ?? store.overviewStats.elecCostToday) || 0)
+    : 0
+));
+const ovWbCost = computed(() => (
+  ovWbActive.value ? (Number(ov.value?.wallbox?.costEur) || 0) : 0
+));
+const ovTotalCost = computed(() => +(ovGasCost.value + ovElecCost.value + ovWbCost.value).toFixed(2));
+const ovMixPcts = computed(() => {
+  const tot = ovTotalCost.value;
+  if (tot <= 0) return { gas: 0, elec: 0, wb: 0 };
+  const gas = isModOn('bosch_climate') ? Math.round((ovGasCost.value / tot) * 100) : 0;
+  const wb = ovWbActive.value ? Math.round((ovWbCost.value / tot) * 100) : 0;
+  const elec = isModOn('meross_plugs') ? Math.max(0, 100 - gas - wb) : 0;
+  return { gas, elec, wb };
+});
+const ovPeakTodayW = computed(() => (
+  Number(store.energyAi?.todayMeasured?.peakW ?? ov.value?.electricityHouse?.peakW ?? 0)
+));
+
+const ovChartData = computed(() => {
+  const ch = ov.value?.chart || { labels: [], gasEur: [], elecEur: [], wallboxEur: [] };
+  const datasets = [];
+  if (isModOn('bosch_climate')) {
+    datasets.push({
+      label: 'Gas (€)',
+      data: ch.gasEur || [],
+      backgroundColor: 'rgba(244, 63, 94, 0.8)',
+      borderRadius: 4,
+      stack: 'euro'
+    });
+  }
+  if (isModOn('meross_plugs')) {
+    datasets.push({
+      label: 'Luce Casa (€)',
+      data: ch.elecEur || [],
+      backgroundColor: 'rgba(34, 211, 238, 0.8)',
+      borderRadius: 4,
+      stack: 'euro'
+    });
+  }
+  if (ovWbActive.value) {
+    datasets.push({
+      label: 'Wallbox EV (€)',
+      data: ch.wallboxEur || [],
+      backgroundColor: 'rgba(16, 185, 129, 0.85)',
+      borderRadius: 4,
+      stack: 'euro'
+    });
+  }
+  return {
+    labels: ch.labels || [],
+    datasets
+  };
+});
+
+const ovChartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  interaction: { mode: 'index', intersect: false },
+  plugins: {
+    legend: { labels: { color: '#cbd5e1', font: { size: 11 } } },
+    tooltip: {
+      callbacks: {
+        label: (ctx) => `${ctx.dataset.label}: ${Number(ctx.parsed.y || 0).toFixed(2)} €`
+      }
+    }
+  },
+  scales: {
+    x: {
+      stacked: true,
+      ticks: { color: '#94a3b8', font: { size: 10 }, maxTicksLimit: 16 },
+      grid: { color: 'rgba(51, 65, 85, 0.25)' }
+    },
+    y: {
+      stacked: true,
+      beginAtZero: true,
+      ticks: {
+        color: '#94a3b8',
+        font: { size: 10 },
+        callback: (v) => `${v}€`
+      },
+      grid: { color: 'rgba(51, 65, 85, 0.35)' }
+    }
+  }
+};
 
 const boschChartData = computed(() => {
   const c = store.boschChartComputed;
@@ -594,51 +689,182 @@ function activePlugLive(plug) {
 
           <!-- Contenuto Sezione Attiva -->
           <div v-if="store.activeTab === tab.id" class="space-y-5">
-            <!-- 1. OVERVIEW -->
+            <!-- 1. OVERVIEW (PANORAMICA CONSUMI UNIFICATA #275) -->
             <template v-if="tab.id === 'overview'">
+              <!-- FASCIA 1 (HERO): Bilancio Energetico Unificato -->
               <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
-                <div class="flex items-center justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
-                  <div>
-                    <h3 class="text-base font-bold text-white">Sintesi Energetica Casa Unificata</h3>
-                    <p class="text-xs text-slate-400">
-                      Gas ({{ store.overviewStats.gasTariff.toFixed(3) }} €/Smc) + Luce ({{ Number(store.tariff.priceKwh).toFixed(3) }} €/kWh)
-                    </p>
+                <div class="flex items-start justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
+                  <div class="space-y-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h3 class="text-base font-bold text-white">Bilancio Energetico Unificato</h3>
+                      <span
+                        v-if="store.overviewLoading"
+                        class="text-[11px] text-cyan-400 animate-pulse"
+                      >
+                        <i class="fa-solid fa-circle-notch fa-spin mr-1"></i>Aggiornamento...
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <div class="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-0.5">
+                        <button
+                          v-for="p in [
+                            { id: 'today', label: 'Oggi' },
+                            { id: 'month', label: 'Mese' },
+                            { id: 'year', label: 'Anno' }
+                          ]"
+                          :key="p.id"
+                          type="button"
+                          @click="store.setOverviewPeriod(p.id)"
+                          :class="store.overviewPeriod === p.id
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            : 'text-slate-400 border-transparent hover:text-white'"
+                          class="px-3 py-1 rounded-lg text-xs font-semibold border transition"
+                        >
+                          {{ p.label }}
+                        </button>
+                      </div>
+                      <button
+                        v-if="isModOn('abb_wallbox')"
+                        type="button"
+                        @click="store.toggleOverviewWallbox()"
+                        :class="store.overviewIncludeWallbox
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                        class="px-3 py-1 rounded-lg text-xs font-semibold border transition inline-flex items-center gap-1.5"
+                      >
+                        <i class="fa-solid fa-charging-station"></i>
+                        <span>Includi Wallbox EV</span>
+                      </button>
+                    </div>
                   </div>
+
                   <div class="text-right">
-                    <span class="text-xs text-slate-400 block">Spesa Totale Oggi</span>
-                    <span class="text-2xl font-black text-emerald-400 font-mono">~{{ store.overviewStats.totalCostToday.toFixed(2) }} €</span>
+                    <span class="text-xs text-slate-400 block">
+                      Spesa Totale {{ store.overviewPeriod === 'today' ? 'Oggi' : (store.overviewPeriod === 'month' ? 'Mese' : 'Anno') }}
+                    </span>
+                    <div class="flex items-center justify-end gap-2 mt-0.5">
+                      <span class="text-2xl font-black text-emerald-400 font-mono">{{ ovTotalCost.toFixed(2) }} €</span>
+                      <span
+                        v-if="ov?.totals?.deltaPercent !== null && ov?.totals?.deltaPercent !== undefined"
+                        class="px-2 py-0.5 rounded-full text-[11px] font-bold font-mono border"
+                        :class="ov.totals.deltaPercent <= 0
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'"
+                      >
+                        {{ ov.totals.deltaPercent > 0 ? '+' : '' }}{{ ov.totals.deltaPercent }}%
+                      </span>
+                      <span
+                        v-else
+                        class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-slate-900 text-slate-500 border border-slate-800"
+                      >
+                        —
+                      </span>
+                    </div>
                   </div>
                 </div>
 
+                <div
+                  v-if="store.overviewError"
+                  class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2"
+                >
+                  {{ store.overviewError }}
+                </div>
+
+                <!-- KPI Cliccabili -->
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
-                    <div class="text-[11px] text-slate-400">Gas Metano Oggi</div>
-                    <div class="text-lg font-bold text-rose-400 font-mono">{{ store.overviewStats.gasM3Today.toFixed(2) }} m³</div>
-                    <div class="text-xs text-slate-300 font-mono">~{{ store.overviewStats.gasCostToday.toFixed(2) }} €</div>
-                  </div>
-                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
-                    <div class="text-[11px] text-slate-400">
-                      {{ store.overviewStats.hasMeasuredElec ? 'Elettricità Misurata Oggi' : 'Elettricità Stimata Oggi' }}
+                  <button
+                    v-if="isModOn('bosch_climate')"
+                    type="button"
+                    @click="store.selectTab('gas')"
+                    class="text-left bg-slate-900/80 hover:bg-slate-900 p-3.5 rounded-xl border border-slate-800 hover:border-rose-500/40 transition"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] text-slate-400">Gas Metano</span>
+                      <span
+                        v-if="ov?.gas?.isFallbackDate"
+                        class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-mono"
+                      >
+                        {{ ov.gas.dateLabel }}
+                      </span>
                     </div>
-                    <div class="text-lg font-bold text-cyan-400 font-mono">{{ store.overviewStats.estElecKwh }} kWh</div>
-                    <div class="text-xs text-slate-300 font-mono">{{ store.overviewStats.hasMeasuredElec ? '' : '~' }}{{ store.overviewStats.elecCostToday.toFixed(2) }} €</div>
-                  </div>
-                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
-                    <div class="text-[11px] text-slate-400">Mix Spesa Oggi</div>
-                    <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden flex my-2">
-                      <div class="bg-rose-500 h-full" :style="{ width: store.overviewStats.gasPct + '%' }"></div>
-                      <div class="bg-cyan-400 h-full" :style="{ width: store.overviewStats.elecPct + '%' }"></div>
+                    <div class="text-lg font-bold text-rose-400 font-mono mt-0.5">
+                      {{ Number(ov?.gas?.m3 ?? store.overviewStats.gasM3Today).toFixed(2) }} m³
                     </div>
-                    <div class="text-[11px] text-slate-400 font-mono">Gas {{ store.overviewStats.gasPct }}% · Luce {{ store.overviewStats.elecPct }}%</div>
+                    <div class="text-xs text-slate-300 font-mono">{{ ovGasCost.toFixed(2) }} €</div>
+                  </button>
+
+                  <button
+                    v-if="isModOn('meross_plugs')"
+                    type="button"
+                    @click="store.selectTab('electricity')"
+                    class="text-left bg-slate-900/80 hover:bg-slate-900 p-3.5 rounded-xl border border-slate-800 hover:border-cyan-500/40 transition"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] text-slate-400">Elettricità Casa</span>
+                      <span class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold">
+                        {{ ov?.electricityHouse?.dominantBand || store.tariff.band }}
+                      </span>
+                    </div>
+                    <div class="text-lg font-bold text-cyan-400 font-mono mt-0.5">
+                      {{ Number(ov?.electricityHouse?.kwh ?? store.overviewStats.estElecKwh).toFixed(2) }} kWh
+                    </div>
+                    <div class="text-xs text-slate-300 font-mono">{{ ovElecCost.toFixed(2) }} €</div>
+                  </button>
+
+                  <button
+                    v-if="ovWbActive"
+                    type="button"
+                    @click="store.selectTab('ev')"
+                    class="text-left bg-slate-900/80 hover:bg-slate-900 p-3.5 rounded-xl border border-slate-800 hover:border-emerald-500/40 transition"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] text-slate-400">Ricarica EV</span>
+                      <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono">
+                        {{ ov?.wallbox?.sessionsCount || 0 }} sess.
+                      </span>
+                    </div>
+                    <div class="text-lg font-bold text-emerald-400 font-mono mt-0.5">
+                      {{ Number(ov?.wallbox?.kwh || 0).toFixed(2) }} kWh
+                    </div>
+                    <div class="text-xs text-slate-300 font-mono">{{ ovWbCost.toFixed(2) }} €</div>
+                  </button>
+                </div>
+
+                <!-- Mix Spesa Proporzionale -->
+                <div class="bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
+                  <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
+                    <span>Mix Spesa</span>
+                    <span class="font-mono">
+                      <template v-if="isModOn('bosch_climate')">Gas {{ ovMixPcts.gas }}%</template>
+                      <template v-if="isModOn('bosch_climate') && isModOn('meross_plugs')"> · </template>
+                      <template v-if="isModOn('meross_plugs')">Luce {{ ovMixPcts.elec }}%</template>
+                      <template v-if="ovWbActive"> · EV {{ ovMixPcts.wb }}%</template>
+                    </span>
+                  </div>
+                  <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div v-if="isModOn('bosch_climate')" class="bg-rose-500 h-full transition-all" :style="{ width: ovMixPcts.gas + '%' }"></div>
+                    <div v-if="isModOn('meross_plugs')" class="bg-cyan-400 h-full transition-all" :style="{ width: ovMixPcts.elec + '%' }"></div>
+                    <div v-if="ovWbActive" class="bg-emerald-400 h-full transition-all" :style="{ width: ovMixPcts.wb + '%' }"></div>
+                  </div>
+                </div>
+
+                <!-- Grafico Unificato in Euro -->
+                <div v-if="ovChartData.labels.length > 0 && ovChartData.datasets.length > 0" class="pt-1">
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold text-slate-300">{{ ov?.chart?.subtitle || 'Andamento (€)' }}</span>
+                  </div>
+                  <div class="h-52 sm:h-60">
+                    <Bar :data="ovChartData" :options="ovChartOptions" />
                   </div>
                 </div>
               </div>
 
-              <!-- Meter Guard 3 kW + Tariffa ARERA -->
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <!-- FASCIA 2: Stato Live & Efficienza -->
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <!-- Guardia Contatore 3.0 kW -->
                 <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
                   <div class="flex items-center justify-between">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">Anti-Distacco Contatore 3.0 kW</h4>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">⚡ Guardia Contatore 3.0 kW</h4>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="meterBadgeClass">
                       {{ store.meterGuard.status }}
                     </span>
@@ -650,11 +876,16 @@ function activePlugLive(plug) {
                   <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden">
                     <div class="h-full transition-all" :class="meterBarColor" :style="{ width: Math.min(100, store.meterGuard.loadPercent || 0) + '%' }"></div>
                   </div>
+                  <div class="text-[11px] text-slate-400 flex items-center justify-between">
+                    <span>Picco oggi</span>
+                    <span class="font-mono text-slate-200 font-semibold">{{ ovPeakTodayW }} W</span>
+                  </div>
                 </div>
 
+                <!-- Tariffa Oraria ARERA -->
                 <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-2">
                   <div class="flex items-center justify-between">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">Tariffa Oraria ARERA</h4>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🕒 Tariffa Oraria ARERA</h4>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
                       {{ store.tariff.band }}
                     </span>
@@ -662,20 +893,29 @@ function activePlugLive(plug) {
                   <div class="text-sm font-bold text-white">{{ store.tariff.label }} · {{ Number(store.tariff.priceKwh).toFixed(3) }} €/kWh</div>
                   <p class="text-xs text-emerald-300/90">{{ store.tariff.advice }}</p>
                 </div>
-              </div>
 
-              <!-- Vampire Loads & Smart Appliances -->
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-2.5">
+                <!-- Efficienza & Risparmio -->
+                <div v-if="isModOn('meross_plugs')" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-2.5">
                   <div class="flex items-center justify-between">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧛 Standby "Vampire Loads"</h4>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🌙 Efficienza &amp; Risparmio</h4>
                     <span class="text-xs font-mono text-amber-300">{{ store.vampireAnalysis.standbyWatts || 0 }} W</span>
                   </div>
-                  <p class="text-xs text-slate-400">
-                    Spreco annuo stimato: <strong class="text-white">{{ store.vampireAnalysis.annualWasteKwh || 0 }} kWh</strong>
-                    (<strong class="text-amber-300">~{{ Number(store.vampireAnalysis.annualWasteEur || 0).toFixed(2) }} €/anno</strong>)
-                  </p>
-                  <div v-if="(store.vampireAnalysis.vampireDevices || []).length > 0" class="flex flex-wrap gap-1.5 pt-1">
+                  <div class="grid grid-cols-2 gap-2 text-xs">
+                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800">
+                      <div class="text-[10px] text-slate-400">Baseload notturno</div>
+                      <div class="font-mono font-bold text-cyan-300">{{ ov?.electricityHouse?.baseloadW ?? 0 }} W</div>
+                      <div class="text-[10px] text-slate-400 font-mono">~{{ Number(ov?.electricityHouse?.baseloadAnnualEur || 0).toFixed(0) }} €/anno</div>
+                    </div>
+                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800">
+                      <div class="text-[10px] text-slate-400">Risparmio F3</div>
+                      <div class="font-mono font-bold text-emerald-300">+{{ Number(ov?.electricityHouse?.shiftToF3AnnualSavingsEur || 0).toFixed(2) }} €</div>
+                      <div class="text-[10px] text-slate-400">stima /anno</div>
+                    </div>
+                  </div>
+                  <div class="text-[11px] text-slate-400">
+                    Standby Vampire: <strong class="text-amber-300 font-mono">~{{ Number(store.vampireAnalysis.annualWasteEur || 0).toFixed(2) }} €/anno</strong>
+                  </div>
+                  <div v-if="(store.vampireAnalysis.vampireDevices || []).length > 0" class="flex flex-wrap gap-1.5">
                     <span
                       v-for="(vd, idx) in store.vampireAnalysis.vampireDevices"
                       :key="idx"
@@ -685,9 +925,23 @@ function activePlugLive(plug) {
                     </span>
                   </div>
                 </div>
+              </div>
 
-                <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-2.5">
-                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧺 Elettrodomestici Smart Attivi</h4>
+              <!-- FASCIA 3: Operatività & Copertura -->
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <!-- Elettrodomestici Smart & Top 3 Carichi -->
+                <div v-if="isModOn('meross_plugs')" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧺 Elettrodomestici Smart &amp; Top 3 Carichi</h4>
+                    <button
+                      type="button"
+                      @click="store.selectTab('plugs')"
+                      class="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+                    >
+                      Prese Smart Meross →
+                    </button>
+                  </div>
+
                   <div v-if="store.smartAppliances.length === 0 && !store.washerTracker" class="text-xs text-slate-500">
                     Nessun elettrodomestico attivo in questo momento.
                   </div>
@@ -713,6 +967,84 @@ function activePlugLive(plug) {
                       </span>
                     </div>
                   </div>
+
+                  <div v-if="(ov?.electricityHouse?.topDevices || []).length > 0" class="pt-2 border-t border-slate-800 space-y-1.5">
+                    <div class="text-[11px] text-slate-400 font-semibold">Top 3 prese nel periodo</div>
+                    <div
+                      v-for="dev in ov.electricityHouse.topDevices"
+                      :key="dev.deviceId"
+                      class="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-900/60 border border-slate-800/80"
+                    >
+                      <span class="text-slate-200 truncate">{{ dev.name }}</span>
+                      <span class="font-mono text-cyan-300 shrink-0">{{ Number(dev.kwh || 0).toFixed(2) }} kWh ({{ dev.sharePercent }}%)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Copertura Monitoraggio vs Bolletta / Ripartizione Fasce -->
+                <div v-if="isModOn('meross_plugs')" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                  <template v-if="store.overviewPeriod !== 'today' && ov?.crossCheck?.hasBillsData && isModOn('dolomiti_bills')">
+                    <div class="flex items-center justify-between gap-2">
+                      <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧾 Copertura Monitoraggio vs Bolletta</h4>
+                      <button
+                        type="button"
+                        @click="store.selectTab('electricity')"
+                        class="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+                      >
+                        Dettaglio Elettricità →
+                      </button>
+                    </div>
+                    <div class="text-xs text-slate-300 font-mono">
+                      Bolletta {{ ov.crossCheck.billTotalKwh }} kWh − Wallbox {{ ov.crossCheck.wallboxKwh }} kWh = <strong class="text-white">{{ ov.crossCheck.realHouseKwh }} kWh</strong> Casa Reale
+                    </div>
+                    <div>
+                      <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                        <span>Copertura Monitoraggio</span>
+                        <span class="font-mono text-emerald-300 font-bold">{{ ov.crossCheck.coveragePercent }}%</span>
+                      </div>
+                      <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="bg-emerald-400 h-full transition-all" :style="{ width: Math.min(100, ov.crossCheck.coveragePercent || 0) + '%' }"></div>
+                      </div>
+                      <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono mt-1.5">
+                        <span>Monitorate: {{ ov.crossCheck.monitoredHouseKwh }} kWh</span>
+                        <span>Non monitorate: {{ ov.crossCheck.unmonitoredHouseKwh }} kWh</span>
+                      </div>
+                    </div>
+                  </template>
+
+                  <template v-else>
+                    <div class="flex items-center justify-between gap-2">
+                      <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧾 Ripartizione Fasce F1 / F2 / F3</h4>
+                      <button
+                        type="button"
+                        @click="store.selectTab('electricity')"
+                        class="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+                      >
+                        Elettricità &amp; Storico →
+                      </button>
+                    </div>
+                    <div class="space-y-2">
+                      <div
+                        v-for="band in [
+                          { id: 'F1', label: 'F1 (Punta)', color: 'bg-rose-500', text: 'text-rose-300' },
+                          { id: 'F2', label: 'F2 (Intermedia)', color: 'bg-amber-400', text: 'text-amber-300' },
+                          { id: 'F3', label: 'F3 (Economica)', color: 'bg-emerald-400', text: 'text-emerald-300' }
+                        ]"
+                        :key="band.id"
+                        class="space-y-1"
+                      >
+                        <div class="flex items-center justify-between text-xs">
+                          <span :class="band.text" class="font-semibold">{{ band.label }}</span>
+                          <span class="font-mono text-slate-300">
+                            {{ Number(ov?.tariffBreakdown?.[band.id]?.kwh || 0).toFixed(2) }} kWh ({{ Number(ov?.tariffBreakdown?.[band.id]?.pct || 0) }}%)
+                          </span>
+                        </div>
+                        <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+                          <div class="h-full transition-all" :class="band.color" :style="{ width: Math.min(100, Number(ov?.tariffBreakdown?.[band.id]?.pct || 0)) + '%' }"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
                 </div>
               </div>
             </template>
