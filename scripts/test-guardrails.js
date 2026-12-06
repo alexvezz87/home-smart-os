@@ -11537,3 +11537,50 @@ test('#224 Fase 2 — Furniture Studio 2D (Catalogo Isotropo, CRUD TiDB, Reset &
   const enriched = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
   assert.ok(enriched.furniture && Array.isArray(enriched.furniture.items) && enriched.furniture.items.length >= 30);
 });
+
+test('#224 Fase 3 — Motore 3D Isometrico Sincronizzato (Geometria 1:1, Isolamento Docker Frontend, Switch 3D/2D & Bundle Vite)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Verifica dipendenza three e isolamento Docker di frontend/src/
+  const fePkg = JSON.parse(fs.readFileSync(path.join(root, 'frontend/package.json'), 'utf8'));
+  assert.ok(fePkg.dependencies && fePkg.dependencies.three, 'frontend/package.json deve includere three');
+
+  const walkFiles = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkFiles(full));
+      else if (/\.(js|vue|ts)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkFiles(path.join(root, 'frontend/src'))) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !/from\s+['"](?:\.\.\/)+src\//.test(content) && !/from\s+['"](?:\.\.\/)+public\//.test(content),
+      `Violazione vincolo Docker frontend-builder in ${path.relative(root, file)}: import esterno vietato`
+    );
+  }
+
+  // 2. Import ESM di spatialGeometry.js
+  const geomMod = await import(pathToFileURL(path.join(root, 'frontend/src/constants/spatialGeometry.js')).href);
+  assert.equal(geomMod.ROOMS_3D_DEFS.length, 13, 'Devono esistere tutte le 13 aree in ROOMS_3D_DEFS');
+  const boxRoom = geomMod.ROOMS_3D_DEFS.find((r) => r.id === 'Box Auto');
+  assert.ok(boxRoom && boxRoom.isPertinence === true, 'Box Auto deve avere isPertinence: true');
+  const wOrigin = geomMod.svgToWorld3D(435, 640);
+  assert.deepEqual(wOrigin, { x: 0, z: 0 });
+  const wPin = geomMod.pinPctToWorld3D(43.5, 640 / 13.37);
+  assert.ok(Math.abs(wPin.x) < 0.01 && Math.abs(wPin.z) < 0.01);
+  assert.ok(Array.isArray(geomMod.WALL_SEGMENTS_3D) && geomMod.WALL_SEGMENTS_3D.length >= 35);
+
+  // 3. Presenza #floorplan-3d-root in public/index.html e simboli nel bundle Vite
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="floorplan-3d-root"'), 'public/index.html deve contenere #floorplan-3d-root');
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('fp_view_mode'), 'Bundle home-vue.js deve contenere fp_view_mode');
+  assert.ok(bundleJs.includes('setViewMode'), 'Bundle home-vue.js deve contenere setViewMode');
+  assert.ok(bundleJs.includes('Vista 3D'), 'Bundle home-vue.js deve contenere Floorplan3DView (Vista 3D)');
+});

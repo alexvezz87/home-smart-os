@@ -256,7 +256,11 @@ function switchArea(area) {
 
   // Renderizza modulo di destinazione
   if (area === 'home' && window.floorplan) {
-    window.floorplan.render();
+    if (typeof window.floorplan.setViewMode === 'function') {
+      window.floorplan.setViewMode(window.floorplan.viewMode || '3d');
+    } else {
+      window.floorplan.render();
+    }
   } else if (area === 'calendar' && window.calendarManager) {
     window.calendarManager.renderView();
   } else if (area === 'energy' && window.energyManager) {

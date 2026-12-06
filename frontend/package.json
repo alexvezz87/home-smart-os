@@ -12,6 +12,7 @@
     "home-smart-os": "file:..",
     "leaflet": "^1.9.4",
     "pinia": "^2.2.2",
+    "three": "^0.170.0",
     "vue": "^3.4.38",
     "vue-chartjs": "^5.3.1"
   },
