@@ -374,6 +374,79 @@ class EvClimateHub {
       }
     };
   }
+
+  _publishBoschState(force = false) {
+    try {
+      const b = this.boschState || {};
+      const zones = Array.isArray(b.zones)
+        ? b.zones.map((z) => ({
+            id: z.id,
+            name: z.name,
+            tempActual: z.tempActual ?? null,
+            tempSetpoint: z.tempSetpoint ?? null,
+            valvePosition: z.valve?.position ?? z.valvePosition ?? null
+          }))
+        : [];
+      const payload = {
+        source: 'ev-climate-hub',
+        outdoorTemp: b.outdoorTemp ?? null,
+        flameStatus: Boolean(b.flameActive),
+        zones
+      };
+      const sig = JSON.stringify(payload);
+      if (!force && this._lastEmittedBoschSig === sig) return;
+      this._lastEmittedBoschSig = sig;
+      const eventBus = require('./event-bus');
+      eventBus?.publish?.('bosch:state_changed', payload);
+    } catch (_) {}
+  }
+
+  _publishVolvoState(force = false) {
+    try {
+      const v = this.volvoState || {};
+      const payload = {
+        source: 'ev-climate-hub',
+        connected: Boolean(v.connected),
+        batteryPct: v.batteryChargeLevel ?? null,
+        rangeKm: v.electricRangeKm ?? null,
+        odometerKm: v.odometerKm ?? null,
+        isLocked: typeof v.carLocked === 'boolean' ? v.carLocked : null,
+        isClimateOn: Boolean(v.climatizationActive),
+        isCharging: String(v.chargingStatus || '').toUpperCase().includes('CHARGING'),
+        cableConnected: Boolean(
+          v.chargerConnectionStatus &&
+            !String(v.chargerConnectionStatus).toUpperCase().includes('DISCONNECT')
+        ),
+        chargingStatus: v.chargingStatus || null,
+        isAtHome: v.isAtHome !== undefined ? Boolean(v.isAtHome) : true
+      };
+      const sig = JSON.stringify(payload);
+      if (!force && this._lastEmittedVolvoSig === sig) return;
+      this._lastEmittedVolvoSig = sig;
+      const eventBus = require('./event-bus');
+      eventBus?.publish?.('volvo:state_changed', payload);
+    } catch (_) {}
+  }
+
+  _publishWallboxState(force = false) {
+    try {
+      const w = this.wallboxState || {};
+      const payload = {
+        source: 'ev-climate-hub',
+        connected: Boolean(w.connected),
+        isCharging: Boolean(w.isCharging),
+        cablePlugged: Boolean(w.isConnected || w.isCharging),
+        powerW: Math.round(Number(w.powerW) || 0),
+        maxAmps: Number(w.currentLimitA || w.ratedCurrentA || 16),
+        maxHomeBreakerW: Number(w.maxHomeBreakerW || 6000)
+      };
+      const sig = JSON.stringify(payload);
+      if (!force && this._lastEmittedWallboxSig === sig) return;
+      this._lastEmittedWallboxSig = sig;
+      const eventBus = require('./event-bus');
+      eventBus?.publish?.('wallbox:state_changed', payload);
+    } catch (_) {}
+  }
 }
 
 Object.assign(

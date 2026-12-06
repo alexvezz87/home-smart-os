@@ -233,6 +233,20 @@ const ARCHITECTURAL_ROOMS = [
     interactive: true
   },
   {
+    id: 'Box Auto',
+    shortLabel: 'Box Auto',
+    label: 'BOX AUTO',
+    subLabel: 'Pertinenza Garage · 15.0 m²',
+    icon: 'fa-warehouse',
+    floorType: 'garage',
+    path: 'M 55 500 L 205 500 L 205 755 L 55 755 Z',
+    labelX: 130,
+    labelY: 572,
+    viewBoxZoom: '20 460 225 340',
+    interactive: true,
+    isPertinence: true
+  },
+  {
     id: 'Balcone Sud',
     label: 'BALCONE SUD',
     subLabel: 'Terrazzo Giorno · 8.0 m²',
@@ -247,11 +261,45 @@ const ARCHITECTURAL_ROOMS = [
 ];
 
 class FloorplanEngine {
+  _scheduleRealtimeRender(updatedPin = null) {
+    try {
+      window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();
+    } catch (_) {}
+    if (window.currentArea === 'home' && !this._rafRenderPending) {
+      this._rafRenderPending = true;
+      const raf = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : (fn) => setTimeout(fn, 16);
+      raf(() => {
+        this._rafRenderPending = false;
+        this.render();
+      });
+    }
+    if (updatedPin) {
+      const drawer = document.getElementById('device-drawer');
+      if (drawer && !drawer.classList.contains('hidden') && Number(window.deviceSheet?.currentPin?.pin) === Number(updatedPin.pin)) {
+        window.deviceSheet.open(updatedPin);
+      }
+    }
+  }
+
   initRealtimeSse() {
     if (this._sseSource || typeof EventSource === 'undefined') return;
     try {
+      window.sseConnected = false;
       const es = new EventSource('/api/events/stream');
       this._sseSource = es;
+      window.sharedEventSource = es;
+
+      es.addEventListener('connected', () => {
+        window.sseConnected = true;
+      });
+      es.addEventListener('open', () => {
+        window.sseConnected = true;
+      });
+      es.addEventListener('error', () => {
+        window.sseConnected = false;
+      });
 
       const updateSensorPin = (patch) => {
         const pins = window.homeData?.spatial?.pins;
@@ -447,6 +495,193 @@ class FloorplanEngine {
           }
         } catch (_) {}
       });
+
+      es.addEventListener('hue:light_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const dName = String(d.name || '').toLowerCase();
+          let touched = null;
+          for (const p of pins) {
+            if (p.category === 'light') {
+              const names = Array.isArray(p.hueNames) ? p.hueNames.map((n) => String(n).toLowerCase()) : [];
+              if ((dName && (names.includes(dName) || String(p.name || '').toLowerCase() === dName)) || (d.lightId && String(p.deviceId) === String(d.lightId))) {
+                if (typeof d.isOn === 'boolean') p.isOn = d.isOn;
+                if (d.brightness != null) p.brightness = d.brightness;
+                if (d.colorHex) p.colorHex = d.colorHex;
+                if (d.kelvin != null) p.kelvin = d.kelvin;
+                touched = p;
+              }
+            } else if (p.category === 'chandelier' && Array.isArray(p.bulbs) && dName) {
+              const bulb = p.bulbs.find((b) => String(b.name || '').toLowerCase() === dName);
+              if (bulb) {
+                if (typeof d.isOn === 'boolean') bulb.isOn = d.isOn;
+                if (d.brightness != null) bulb.brightness = d.brightness;
+                if (d.colorHex) bulb.colorHex = d.colorHex;
+                p.isOn = p.bulbs.some((b) => b.isOn);
+                touched = p;
+              }
+            }
+          }
+          if (touched) this._scheduleRealtimeRender(touched);
+        } catch (_) {}
+      });
+
+      es.addEventListener('meross:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const dName = String(d.name || '').toLowerCase();
+          const plugs = window.homeData?.energySummary?.plugs;
+          if (Array.isArray(plugs)) {
+            const plug = plugs.find((pl) => (d.uuid && pl.uuid === d.uuid) || (dName && String(pl.name || '').toLowerCase() === dName));
+            if (plug) {
+              if (typeof d.isOn === 'boolean') plug.isOn = d.isOn;
+              if (d.powerW != null) plug.powerW = d.powerW;
+              if (d.voltageV != null) plug.voltageV = d.voltageV;
+              if (d.currentA != null) plug.currentA = d.currentA;
+            }
+          }
+          if (d.totalPowerW != null && window.homeData?.energySummary) {
+            window.homeData.energySummary.totalPowerW = d.totalPowerW;
+          }
+          const pins = window.homeData?.spatial?.pins;
+          let touched = null;
+          if (Array.isArray(pins)) {
+            const pin = pins.find((p) => p.category === 'plug' && ((d.uuid && p.uuid === d.uuid) || (dName && (String(p.merossName || '').toLowerCase() === dName || String(p.name || '').toLowerCase() === dName))));
+            if (pin) {
+              if (typeof d.isOn === 'boolean') pin.isOn = d.isOn;
+              if (d.powerW != null) pin.powerW = d.powerW;
+              if (d.voltageV != null) pin.voltageV = d.voltageV;
+              if (d.currentA != null) pin.currentA = d.currentA;
+              touched = pin;
+            }
+          }
+          window.updateHeaderMetrics?.(window.homeData);
+          this._scheduleRealtimeRender(touched);
+        } catch (_) {}
+      });
+
+      es.addEventListener('bosch:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          if (window.homeData?.evClimate?.bosch) {
+            if (d.outdoorTemp !== undefined) window.homeData.evClimate.bosch.outdoorTemp = d.outdoorTemp;
+            if (d.flameStatus !== undefined) window.homeData.evClimate.bosch.flameActive = Boolean(d.flameStatus);
+            if (Array.isArray(d.zones)) window.homeData.evClimate.bosch.zones = d.zones;
+          }
+          const pins = window.homeData?.spatial?.pins;
+          let touchedValve = null;
+          if (Array.isArray(pins) && Array.isArray(d.zones)) {
+            for (const p of pins) {
+              if (p.category === 'valve') {
+                const z = d.zones.find((item) =>
+                  (p.zoneId && (item.id === p.zoneId || `zn_${item.id}` === p.zoneId || item.id === String(p.zoneId).replace('zn_', ''))) ||
+                  (p.boschName && item.name && item.name.toLowerCase().includes(p.boschName.toLowerCase()))
+                );
+                if (z) {
+                  if (z.tempActual != null) p.temperature = +Number(z.tempActual).toFixed(1);
+                  if (z.tempSetpoint != null) p.setpoint = +Number(z.tempSetpoint).toFixed(1);
+                  if (z.valvePosition != null) p.valvePercent = Number(z.valvePosition);
+                  p.isHeating = (p.valvePercent || 0) > 15;
+                  p.isOn = (p.valvePercent || 0) > 0;
+                  touchedValve = p;
+                }
+              }
+            }
+          }
+          this._scheduleRealtimeRender(touchedValve);
+        } catch (_) {}
+      });
+
+      es.addEventListener('volvo:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          if (window.homeData?.evClimate?.volvo) {
+            const v = window.homeData.evClimate.volvo;
+            v.connected = Boolean(d.connected);
+            if (d.batteryPct !== undefined) v.batteryChargeLevel = d.batteryPct;
+            if (d.rangeKm !== undefined) v.electricRangeKm = d.rangeKm;
+            if (d.odometerKm !== undefined) v.odometerKm = d.odometerKm;
+            if (d.isLocked !== undefined) v.carLocked = d.isLocked;
+            if (d.isClimateOn !== undefined) v.climatizationActive = Boolean(d.isClimateOn);
+            if (d.chargingStatus !== undefined) v.chargingStatus = d.chargingStatus;
+            if (d.isAtHome !== undefined) v.isAtHome = Boolean(d.isAtHome);
+          }
+          const pins = window.homeData?.spatial?.pins;
+          const evPin = Array.isArray(pins) ? pins.find((p) => p.category === 'ev') : null;
+          if (evPin) {
+            evPin.online = Boolean(d.connected || d.batteryPct != null);
+            if (d.batteryPct !== undefined) evPin.batteryPct = d.batteryPct;
+            if (d.rangeKm !== undefined) evPin.rangeKm = d.rangeKm;
+            if (d.odometerKm !== undefined) evPin.odometerKm = d.odometerKm;
+            if (d.isLocked !== undefined) evPin.isLocked = d.isLocked;
+            if (d.isClimateOn !== undefined) evPin.isClimateOn = Boolean(d.isClimateOn);
+            if (d.isCharging !== undefined) evPin.isCharging = Boolean(d.isCharging);
+            if (d.cableConnected !== undefined) evPin.cableConnected = Boolean(d.cableConnected);
+            if (d.isAtHome !== undefined) evPin.isAtHome = Boolean(d.isAtHome);
+            evPin.isOn = Boolean(evPin.isCharging || evPin.isClimateOn);
+          }
+          this._scheduleRealtimeRender(evPin);
+        } catch (_) {}
+      });
+
+      es.addEventListener('wallbox:state_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          if (window.homeData?.evClimate?.wallbox) {
+            const w = window.homeData.evClimate.wallbox;
+            w.connected = Boolean(d.connected);
+            w.isCharging = Boolean(d.isCharging);
+            w.cablePlugged = Boolean(d.cablePlugged);
+            if (d.powerW !== undefined) w.powerW = d.powerW;
+            if (d.maxAmps !== undefined) w.currentLimitA = d.maxAmps;
+            if (d.maxHomeBreakerW !== undefined) w.maxHomeBreakerW = d.maxHomeBreakerW;
+          }
+          const pins = window.homeData?.spatial?.pins;
+          const wbPin = Array.isArray(pins) ? pins.find((p) => p.category === 'wallbox') : null;
+          if (wbPin) {
+            wbPin.online = Boolean(d.connected);
+            wbPin.isCharging = Boolean(d.isCharging);
+            wbPin.cablePlugged = Boolean(d.cablePlugged);
+            wbPin.powerW = Math.round(Number(d.powerW) || 0);
+            wbPin.powerKw = +(wbPin.powerW / 1000).toFixed(2);
+            if (d.maxAmps !== undefined) wbPin.maxAmps = d.maxAmps;
+            if (d.maxHomeBreakerW !== undefined) wbPin.maxHomeBreakerW = d.maxHomeBreakerW;
+            wbPin.isOn = Boolean(wbPin.isCharging);
+          }
+          window.updateHeaderMetrics?.(window.homeData);
+          this._scheduleRealtimeRender(wbPin);
+        } catch (_) {}
+      });
+
+      es.addEventListener('presence:changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg?.data && window.homeData) {
+            window.homeData.presence = { ...(window.homeData.presence || {}), ...msg.data };
+          }
+          this._scheduleRealtimeRender();
+        } catch (_) {}
+      });
+
+      es.addEventListener('modules:changed', () => {
+        window.loadDashboard?.();
+      });
+
+      es.addEventListener('spatial:layout_changed', () => {
+        window.loadDashboard?.();
+      });
     } catch (_) {}
   }
 
@@ -485,7 +720,7 @@ class FloorplanEngine {
     this.dayPhaseOverride = ['auto', 'morning', 'afternoon', 'evening', 'night'].includes(savedOverride) ? savedOverride : 'auto';
     this._lastAutoDayPhase = this.getAutoDayPhase();
     this._clockTimer = null;
-    this._currentViewBox = [150, 30, 680, 1215];
+    this._currentViewBox = [35, 30, 800, 1215];
     this._viewBoxAnimId = null;
     this._lastFocusedRoom = null;
     this._escBound = false;
@@ -1345,8 +1580,23 @@ class FloorplanEngine {
     return { roomPins, activeLights, totalLights, roomWatts, roomTemp };
   }
 
+  isBoxAutoVisible(pins = []) {
+    const isModOn = typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled : () => true;
+    const list = Array.isArray(pins) ? pins : (window.homeData?.spatial?.pins || []);
+    return isModOn('volvo_ev') || isModOn('abb_wallbox') || list.some((p) => p.room === 'Box Auto');
+  }
+
+  getVisibleRooms(pins = []) {
+    const showBox = this.isBoxAutoVisible(pins);
+    return ARCHITECTURAL_ROOMS.filter((r) => r.id !== 'Box Auto' || showBox);
+  }
+
   buildRoomFloorFill(r, isCad, isLight, isSelected = false) {
     if (isCad) return isSelected ? 'rgba(14, 165, 233, 0.28)' : 'rgba(15, 23, 42, 0.85)';
+    if (r.floorType === 'garage') {
+      if (isLight) return isSelected ? '#94a3b8' : '#cbd5e1';
+      return isSelected ? '#1e293b' : '#111827';
+    }
     if (isLight) {
       return r.floorType === 'parquet' ? 'url(#floorParquetLight)' : (r.floorType === 'tile' ? 'url(#floorTileLight)' : 'url(#floorDeck)');
     }
@@ -1485,11 +1735,44 @@ class FloorplanEngine {
     });
   }
 
-  buildVectorFurniture(isCad, isLight) {
+  buildVectorFurniture(isCad, isLight, pins = []) {
     const strokeCol = isCad ? '#38bdf8' : isLight ? '#64748b' : '#94a3b8';
     const fillSoft = isCad ? 'rgba(14, 116, 144, 0.18)' : isLight ? 'rgba(226, 232, 240, 0.7)' : 'rgba(15, 23, 42, 0.55)';
     const fillAccent = isCad ? 'rgba(56, 189, 248, 0.22)' : isLight ? 'rgba(203, 213, 225, 0.85)' : 'rgba(30, 41, 59, 0.75)';
     const op = isCad ? '0.65' : '0.85';
+    const showBoxAuto = this.isBoxAutoVisible(pins);
+    const evPin = Array.isArray(pins) ? pins.find((p) => p.category === 'ev') : null;
+    const carPresent = !evPin || evPin.isAtHome !== false || evPin.cableConnected || evPin.isCharging;
+    const isCharging = Boolean(evPin && evPin.isCharging);
+    const boxAutoSvg = showBoxAuto ? `
+        <!-- Pertinenza Box Auto -->
+        <rect x="86" y="550" width="88" height="176" rx="6" fill="none" stroke="${strokeCol}" stroke-dasharray="6 5" opacity="0.45" />
+        <!-- Scaffalatura fondo sinistra -->
+        <rect x="62" y="506" width="50" height="28" rx="2" fill="${fillAccent}" />
+        <line x1="62" y1="515" x2="112" y2="515" stroke-dasharray="3 2" />
+        <line x1="62" y1="524" x2="112" y2="524" stroke-dasharray="3 2" />
+        <!-- Wallbox ABB parete fondo destra -->
+        <rect x="146" y="504" width="20" height="12" rx="2.5" fill="#0f172a" stroke="${isCharging ? '#10b981' : '#38bdf8'}" stroke-width="1.6" />
+        ${carPresent ? `
+          <!-- Volvo EX30 Top-Down Silhouette -->
+          <g>
+            <rect x="92" y="558" width="76" height="160" rx="18" fill="${isLight ? '#334155' : '#1e293b'}" stroke="${isCharging ? '#10b981' : '#38bdf8'}" stroke-width="1.8" />
+            <rect x="100" y="582" width="60" height="24" rx="6" fill="rgba(56, 189, 248, 0.25)" stroke="${strokeCol}" stroke-width="1" />
+            <rect x="102" y="610" width="56" height="62" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#64748b" stroke-width="1" />
+            <rect x="104" y="676" width="52" height="18" rx="5" fill="rgba(56, 189, 248, 0.2)" stroke="${strokeCol}" stroke-width="1" />
+            <!-- Fari Thor's Hammer stilizzati -->
+            <line x1="97" y1="564" x2="110" y2="564" stroke="#e0f2fe" stroke-width="2.2" />
+            <line x1="150" y1="564" x2="163" y2="564" stroke="#e0f2fe" stroke-width="2.2" />
+          </g>
+          ${isCharging ? `
+            <path d="M 156 516 C 166 535, 162 552, 152 566" fill="none" stroke="#10b981" stroke-width="2.6" stroke-dasharray="5 3">
+              <animate attributeName="stroke-dashoffset" from="16" to="0" dur="1.1s" repeatCount="indefinite" />
+            </path>
+          ` : ''}
+        ` : `
+          <text x="130" y="642" text-anchor="middle" fill="${strokeCol}" font-size="9" font-weight="bold" stroke="none" opacity="0.7">AUTO FUORI BOX</text>
+        `}
+    ` : '';
 
     return `
       <g opacity="${op}" pointer-events="none" stroke="${strokeCol}" stroke-width="1.5" fill="${fillSoft}">
@@ -1560,11 +1843,12 @@ class FloorplanEngine {
         <!-- Balcone Sud -->
         <circle cx="692" cy="1155" r="22" fill="${fillAccent}" />
         <rect x="550" y="1202" width="185" height="14" rx="4" fill="rgba(16, 185, 129, 0.25)" stroke="#10b981" />
+        ${boxAutoSvg}
       </g>
     `;
   }
 
-  buildWallsAndOpenings(isCad, isLight) {
+  buildWallsAndOpenings(isCad, isLight, showBoxAuto = true) {
     const wallStroke = isCad ? '#38bdf8' : isLight ? '#0f172a' : '#f8fafc';
     const wallFill = isCad ? '#0ea5e9' : isLight ? '#334155' : '#cbd5e1';
     const doorCol = isCad ? '#22d3ee' : isLight ? '#d97706' : '#fbbf24';
@@ -1594,6 +1878,17 @@ class FloorplanEngine {
         <g stroke="${wallFill}" stroke-width="4" stroke-linecap="square" fill="none">
           <path d="M 240 55 L 735 55 L 735 455 L 815 455 L 815 758 L 748 758 L 748 1222 L 235 1222 L 235 768 L 390 768 L 390 492 L 240 492 Z" />
         </g>
+        ${showBoxAuto ? `
+          <g stroke="${wallStroke}" stroke-width="6.5" stroke-linecap="square" fill="none" opacity="0.92">
+            <path d="M 55 500 L 205 500 L 205 755 L 188 755 M 72 755 L 55 755 Z" />
+          </g>
+          <g stroke="${wallFill}" stroke-width="3.5" stroke-linecap="square" fill="none">
+            <path d="M 55 500 L 205 500 L 205 755 L 188 755 M 72 755 L 55 755 Z" />
+          </g>
+          <line x1="72" y1="755" x2="188" y2="755" stroke="${doorCol}" stroke-width="3.5" stroke-dasharray="8 5" />
+          <path d="M 118 776 L 130 764 L 142 776 M 130 764 L 130 786" stroke="${doorCol}" stroke-width="1.6" fill="none" opacity="0.85" />
+          <text x="130" y="490" text-anchor="middle" fill="${wallFill}" font-size="8.5" font-weight="bold" letter-spacing="1" opacity="0.75">PERTINENZA · BOX AUTO</text>
+        ` : ''}
         <g stroke="${winCol}" stroke-width="5" opacity="0.95">
           <line x1="335" y1="55" x2="455" y2="55" />
           <line x1="530" y1="95" x2="530" y2="165" />
@@ -1793,6 +2088,47 @@ class FloorplanEngine {
         stroke = isSelected ? '#22d3ee' : '#334155';
         subBadge = 'OFF';
       }
+    } else if (p.category === 'ev') {
+      iconGlyph = '&#xf5e4;';
+      if (p.isCharging) {
+        iconColor = '#34d399';
+        fill = '#064e3b';
+        stroke = isSelected ? '#22d3ee' : '#10b981';
+      } else if (p.isClimateOn) {
+        iconColor = '#38bdf8';
+        fill = '#0c4a6e';
+        stroke = isSelected ? '#22d3ee' : '#0ea5e9';
+      } else if (p.online) {
+        iconColor = '#22d3ee';
+        fill = '#0f172a';
+        stroke = isSelected ? '#22d3ee' : '#0891b2';
+      } else {
+        iconColor = '#64748b';
+        stroke = isSelected ? '#22d3ee' : '#334155';
+      }
+      subBadge = p.batteryPct != null ? `${p.batteryPct}%` : 'EV';
+    } else if (p.category === 'wallbox') {
+      iconGlyph = '&#xf5e7;';
+      if (p.isCharging) {
+        iconColor = '#34d399';
+        fill = '#064e3b';
+        stroke = isSelected ? '#22d3ee' : '#10b981';
+        subBadge = `${p.powerKw || 0}kW`;
+      } else if (p.cablePlugged) {
+        iconColor = '#38bdf8';
+        fill = '#0c4a6e';
+        stroke = isSelected ? '#22d3ee' : '#0ea5e9';
+        subBadge = `${p.maxAmps || 16}A`;
+      } else if (p.online) {
+        iconColor = '#94a3b8';
+        fill = '#0f172a';
+        stroke = isSelected ? '#22d3ee' : '#475569';
+        subBadge = `${p.maxAmps || 16}A`;
+      } else {
+        iconColor = '#64748b';
+        stroke = isSelected ? '#22d3ee' : '#334155';
+        subBadge = 'OFF';
+      }
     } else if (p.category === 'printer') {
       iconGlyph = '&#xf02f;';
       if (p.online) {
@@ -1934,7 +2270,7 @@ class FloorplanEngine {
     // Target viewBox (stanza singola ingrandita oppure casa/preset)
     const baseViewBoxStr = this.zoomPreset === 'night'
       ? '150 30 680 620'
-      : (this.zoomPreset === 'day' ? '150 640 680 610' : '150 30 680 1215');
+      : (this.zoomPreset === 'day' ? '150 640 680 610' : '35 30 800 1215');
     const targetViewBoxStr = focusedRoomObj ? focusedRoomObj.viewBoxZoom : baseViewBoxStr;
     const targetVb = this.parseViewBox(targetViewBoxStr);
     const [, , , targetVh] = targetVb;
@@ -2038,14 +2374,16 @@ class FloorplanEngine {
       }).join('');
     }
 
-    const furnitureSvg = this.showFurniture ? this.buildVectorFurniture(isCad, isLight) : '';
-    const wallsSvg = this.buildWallsAndOpenings(isCad, isLight);
+    const showBoxAuto = this.isBoxAutoVisible(pins);
+    const visibleRooms = this.getVisibleRooms(pins);
+    const furnitureSvg = this.showFurniture ? this.buildVectorFurniture(isCad, isLight, pins) : '';
+    const wallsSvg = this.buildWallsAndOpenings(isCad, isLight, showBoxAuto);
     const daylightSvg = useDayPhase ? this.buildDaylightOverlaySvg(dayPhase) : '';
 
     // Layer Architettonico: Contesto Sfocato + Stanza Focus oppure Casa Intera
     let blueprintBodySvg = '';
     if (isRoomFocused) {
-      const contextRoomsPaths = ARCHITECTURAL_ROOMS
+      const contextRoomsPaths = visibleRooms
         .filter(r => r.id !== focusedRoomObj.id)
         .map(r => `
           <path d="${r.path}"
@@ -2101,7 +2439,7 @@ class FloorplanEngine {
         </g>
       `;
     } else {
-      const roomsSvg = ARCHITECTURAL_ROOMS.map(r => {
+      const roomsSvg = visibleRooms.map(r => {
         const { roomPins, activeLights, totalLights, roomWatts, roomTemp } = this.computeRoomTelemetrySummary(r.id, pins);
         const fillPattern = this.buildRoomFloorFill(r, isCad, isLight, false);
         const labelColor = isLight ? '#0f172a' : '#f8fafc';
@@ -2698,6 +3036,8 @@ class FloorplanEngine {
         const icon = p.category === 'speaker' ? 'fa-volume-high text-yellow-400' :
                      p.category === 'tv' ? 'fa-tv text-purple-400' :
                      p.category === 'climate' && p.isDyson ? 'fa-fan text-emerald-400' :
+                     p.category === 'ev' ? 'fa-car-side text-cyan-400' :
+                     p.category === 'wallbox' ? 'fa-charging-station text-emerald-400' :
                      p.category === 'sensor' ? 'fa-temperature-half text-sky-400' : 'fa-microchip text-slate-400';
 
         return `
@@ -2767,7 +3107,7 @@ class FloorplanEngine {
               <button onclick="window.floorplan.selectRoom(null)" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${!this.selectedRoom ? 'bg-indigo-600 text-white' : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'}">
                 <i class="fa-solid fa-house-chimney mr-1"></i>Tutta la Casa
               </button>
-              ${ARCHITECTURAL_ROOMS.filter(r => r.interactive).map(r => `
+              ${this.getVisibleRooms().filter(r => r.interactive).map(r => `
                 <button onclick="window.floorplan.selectRoom('${r.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${this.selectedRoom === r.id ? 'bg-indigo-600 text-white ring-1 ring-cyan-400' : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'}">
                   <i class="fa-solid ${r.icon} mr-1"></i>${r.shortLabel || r.id}
                 </button>

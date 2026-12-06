@@ -8,7 +8,13 @@ const EVENT_TYPES = Object.freeze({
   APPLIANCE_STATE_CHANGED: 'appliance:state_changed',
   ENERGY_THRESHOLD: 'energy:threshold',
   AI_GUARDRAIL_BLOCKED: 'ai:guardrail_blocked',
-  SYSTEM_NOTIFICATION: 'system:notification'
+  SYSTEM_NOTIFICATION: 'system:notification',
+  HUE_LIGHT_CHANGED: 'hue:light_changed',
+  MEROSS_STATE_CHANGED: 'meross:state_changed',
+  BOSCH_STATE_CHANGED: 'bosch:state_changed',
+  VOLVO_STATE_CHANGED: 'volvo:state_changed',
+  WALLBOX_STATE_CHANGED: 'wallbox:state_changed',
+  SPATIAL_LAYOUT_CHANGED: 'spatial:layout_changed'
 });
 
 class HomeEventBus extends EventEmitter {

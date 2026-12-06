@@ -59,6 +59,7 @@ class DragEditorEngine {
   }
 
   detectRoomFromSvgCoords(sx, sy) {
+    if (sx >= 55 && sx <= 205 && sy >= 500 && sy <= 755) return 'Box Auto';
     if (sx >= 492 && sx <= 735 && sy >= 252 && sy <= 455) return 'Cameretta';
     if (sx >= 240 && sx <= 530 && sy >= 55 && sy <= 320) return 'Camera da letto';
     if (sx > 530 && sx <= 735 && sy >= 55 && sy < 252) return 'Balcone Nord';
@@ -130,7 +131,7 @@ class DragEditorEngine {
     const svgPt = this.clientEventToSvgCoords(evt);
     if (!svgPt) return;
 
-    const clampedX = Math.max(50, Math.min(950, svgPt.x));
+    const clampedX = Math.max(40, Math.min(950, svgPt.x));
     const clampedY = Math.max(20, Math.min(1280, svgPt.y));
     this.dragState.curSvgX = clampedX;
     this.dragState.curSvgY = clampedY;

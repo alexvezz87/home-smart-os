@@ -121,11 +121,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
 
-  // Polling automatico ogni 30 secondi
-  setInterval(() => {
-    loadDashboard();
-    window.notificationsManager?.refreshBadgeAndFeed(true);
-  }, 30000);
+  // Polling automatico adattivo: 60s quando SSE è connesso, 30s in fallback
+  const scheduleNextPoll = () => {
+    const delayMs = window.sseConnected ? 60000 : 30000;
+    setTimeout(async () => {
+      await loadDashboard();
+      window.notificationsManager?.refreshBadgeAndFeed(true);
+      scheduleNextPoll();
+    }, delayMs);
+  };
+  scheduleNextPoll();
   window.notificationsManager?.refreshBadgeAndFeed(true);
 
   // Registrazione Service Worker PWA per Web Push
@@ -931,6 +936,7 @@ async function logoutNow() {
 
 window.switchArea = switchArea;
 window.loadDashboard = loadDashboard;
+window.updateHeaderMetrics = updateHeaderMetrics;
 window.showToast = showToast;
 window.handlePinDigit = handlePinDigit;
 window.handlePinClear = handlePinClear;

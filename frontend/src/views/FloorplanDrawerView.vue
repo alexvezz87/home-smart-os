@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue';
 import {
   FLOORPLAN_LAYERS,
   INTERACTIVE_ROOMS,
@@ -8,6 +9,14 @@ import {
 } from '../stores/floorplanStore';
 
 const store = useFloorplanStore();
+
+const visibleInteractiveRooms = computed(() => {
+  const isModOn = typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function'
+    ? window.isModuleEnabled
+    : () => true;
+  const showBox = isModOn('volvo_ev') || isModOn('abb_wallbox') || store.pins.some((p) => p.room === 'Box Auto');
+  return INTERACTIVE_ROOMS.filter((r) => r.id !== 'Box Auto' || showBox);
+});
 
 const hueEffects = [
   { id: 'candle', label: 'Candela', icon: 'fa-fire-flame-simple', cls: 'text-amber-300' },
@@ -153,7 +162,7 @@ function toggleSamsungTvPower(pin) {
           Tutta la Casa
         </button>
         <button
-          v-for="r in INTERACTIVE_ROOMS"
+          v-for="r in visibleInteractiveRooms"
           :key="r.id"
           type="button"
           @click="store.selectRoom(r.id, true)"

@@ -409,6 +409,7 @@ module.exports = {
       this.volvoState.tokenExpiresAt = tokenExp;
       this.volvoState.lastError = e.message;
     }
+    this._publishVolvoState?.();
     return this.volvoState;
   },
 
@@ -465,6 +466,7 @@ module.exports = {
 
       // Seconda sincronizzazione differita per confermare la telemetria reale dal cloud Volvo
       setTimeout(() => { this.syncVolvoEx30().catch(() => {}); }, 4500);
+      this._publishVolvoState?.(true);
       return { success: true, volvo: this.volvoState };
     }
 

@@ -6,7 +6,8 @@ export const FLOORPLAN_LAYERS = [
   { id: 'plugs', label: 'Prese', icon: 'fa-plug' },
   { id: 'valves', label: 'Clima', icon: 'fa-temperature-arrow-up' },
   { id: 'cameras', label: 'Camere', icon: 'fa-video' },
-  { id: 'speakers', label: 'AV', icon: 'fa-volume-high' }
+  { id: 'speakers', label: 'AV', icon: 'fa-volume-high' },
+  { id: 'ev', label: 'Mobilità', icon: 'fa-car-side' }
 ];
 
 export const INTERACTIVE_ROOMS = [
@@ -18,7 +19,8 @@ export const INTERACTIVE_ROOMS = [
   { id: 'Corridoio', shortLabel: 'Corridoio', subLabel: 'Disimpegno Zona Notte · 7.0 m²', icon: 'fa-route' },
   { id: 'Ingresso', shortLabel: 'Ingresso', subLabel: 'Porta Blindata & Accoglienza · 4.5 m²', icon: 'fa-door-open' },
   { id: 'Salone', shortLabel: 'Salone', subLabel: 'Divano, Cinema TV & Libreria · 28.5 m²', icon: 'fa-couch' },
-  { id: 'Cucina', shortLabel: 'Cucina', subLabel: 'Isola Cottura & Pranzo · 13.4 m²', icon: 'fa-utensils' }
+  { id: 'Cucina', shortLabel: 'Cucina', subLabel: 'Isola Cottura & Pranzo · 13.4 m²', icon: 'fa-utensils' },
+  { id: 'Box Auto', shortLabel: 'Box Auto', subLabel: 'Garage Pertinenziale · 15.0 m²', icon: 'fa-warehouse' }
 ];
 
 export function isPinInLayer(p, layer) {
@@ -28,6 +30,7 @@ export function isPinInLayer(p, layer) {
   if (layer === 'speakers') return p.category === 'speaker' || p.category === 'tv';
   if (layer === 'cameras') return p.category === 'camera';
   if (layer === 'valves') return p.category === 'valve';
+  if (layer === 'ev') return p.category === 'ev' || p.category === 'wallbox';
   return true;
 }
 
@@ -35,6 +38,8 @@ export function isPinActive(p) {
   if (!p) return false;
   if (p.category === 'valve') return Boolean(p.isHeating || (p.valvePercent || 0) > 15);
   if (p.category === 'camera') return !p.privacyMode;
+  if (p.category === 'ev') return Boolean(p.isCharging || p.isClimateOn);
+  if (p.category === 'wallbox') return Boolean(p.isCharging);
   return Boolean(p.isOn || (Number(p.powerW) || 0) > 5);
 }
 
@@ -88,7 +93,8 @@ export const useFloorplanStore = defineStore('floorplan', {
         plugs: 0,
         valves: 0,
         cameras: 0,
-        speakers: 0
+        speakers: 0,
+        ev: 0
       };
       for (const p of scoped) {
         if (isPinInLayer(p, 'lights')) counts.lights += 1;
@@ -96,6 +102,7 @@ export const useFloorplanStore = defineStore('floorplan', {
         if (isPinInLayer(p, 'valves')) counts.valves += 1;
         if (isPinInLayer(p, 'cameras')) counts.cameras += 1;
         if (isPinInLayer(p, 'speakers')) counts.speakers += 1;
+        if (isPinInLayer(p, 'ev')) counts.ev += 1;
       }
       return counts;
     },

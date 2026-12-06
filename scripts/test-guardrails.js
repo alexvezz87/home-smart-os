@@ -10376,7 +10376,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
   assert.equal(MODULES_CATALOG.length, 20, 'Devono esistere 20 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 56, 'spatialEngine.defaultPins deve contenere 56 pin');
+  assert.equal(allDefaultPins.length, 58, 'spatialEngine.defaultPins deve contenere 58 pin');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
@@ -10464,7 +10464,7 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
 
   // 1. 100% Pin Coverage
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 56, 'Devono esistere 56 pin di default');
+  assert.equal(allDefaultPins.length, 58, 'Devono esistere 58 pin di default');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
@@ -11360,5 +11360,105 @@ test('Panoramica Consumi Unificata (#275): getUnifiedOverview (Oggi/Mese/Anno, l
   } finally {
     db.memoryElectricityHourly.clear();
     db.memoryElectricityDaily.clear();
+  }
+});
+
+test('#224 Fase 1 — SSE Real-Time Extended & Pertinenza Box Auto (Pin #57 Volvo EX30 & #58 Wallbox ABB)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const spatialEngine = require('../src/spatial-engine');
+  const moduleRegistry = require('../src/module-registry');
+  const eventBus = require('../src/event-bus');
+
+  await moduleRegistry.init({ db: { get: async () => null, set: async () => {} } });
+
+  // 1. Esistenza Pin #57 e #58 in spatialEngine.pins e censimento in moduleRegistry
+  const pin57 = spatialEngine.pins.find((p) => p.pin === 57);
+  const pin58 = spatialEngine.pins.find((p) => p.pin === 58);
+  assert.ok(pin57 && pin57.category === 'ev' && pin57.room === 'Box Auto', 'Pin #57 Volvo EX30 deve essere in Box Auto');
+  assert.ok(pin58 && pin58.category === 'wallbox' && pin58.room === 'Box Auto', 'Pin #58 Wallbox ABB deve essere in Box Auto');
+  assert.equal(moduleRegistry.getModuleForPin(57)?.id, 'volvo_ev');
+  assert.equal(moduleRegistry.getModuleForPin(58)?.id, 'abb_wallbox');
+
+  // 2. Rilevamento stanza e perimetro SVG Box Auto
+  assert.equal(spatialEngine.detectRoomFromCoords(13.0, 47.9), 'Box Auto');
+  assert.equal(spatialEngine.detectRoomFromCoords(15.6, 38.6), 'Box Auto');
+  assert.equal(spatialEngine.isInsideHouseSvg(130, 640), true);
+
+  // 3. Arricchimento EV & Wallbox senza esposizione VIN o GPS
+  const enriched = spatialEngine.getEnrichedMapState({
+    devices: [],
+    energySummary: { plugs: [] },
+    security: { cameras: [] },
+    evClimate: {
+      volvo: {
+        connected: true,
+        vin: 'YV1TESTSECRET0000',
+        gps: { lat: 45.0, lon: 9.0 },
+        location: { lat: 45.0, lon: 9.0 },
+        batteryChargeLevel: 82,
+        electricRangeKm: 310,
+        odometerKm: 12450,
+        carLocked: true,
+        climatizationActive: false,
+        chargingStatus: 'CHARGING',
+        chargerConnectionStatus: 'CONNECTED',
+        isAtHome: true
+      },
+      wallbox: {
+        connected: true,
+        isCharging: true,
+        isConnected: true,
+        powerW: 3680,
+        currentLimitA: 16,
+        maxHomeBreakerW: 6000
+      }
+    }
+  });
+  const e57 = enriched.pins.find((p) => p.pin === 57);
+  const e58 = enriched.pins.find((p) => p.pin === 58);
+  assert.ok(e57 && e57.batteryPct === 82 && e57.rangeKm === 310 && e57.isCharging === true);
+  assert.equal(e57.vin, undefined, 'Il pin #57 non deve mai esporre vin');
+  assert.equal(e57.gps, undefined, 'Il pin #57 non deve mai esporre gps');
+  assert.equal(e57.location, undefined, 'Il pin #57 non deve mai esporre location');
+  assert.ok(e58 && e58.powerW === 3680 && e58.powerKw === 3.68 && e58.maxHomeBreakerW === 6000);
+
+  // 4. Pausa modulare #244 non distruttiva
+  await moduleRegistry.setModuleEnabled('volvo_ev', false, { actor: 'test' });
+  await moduleRegistry.setModuleEnabled('abb_wallbox', false, { actor: 'test' });
+  const whilePaused = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(!whilePaused.pins.some((p) => p.pin === 57 || p.pin === 58), 'Pin #57/#58 devono sparire quando i moduli sono OFF');
+  assert.ok(spatialEngine.pins.some((p) => p.pin === 57) && spatialEngine.pins.some((p) => p.pin === 58), 'Pin #57/#58 devono restare in spatialEngine.pins');
+
+  await moduleRegistry.setModuleEnabled('volvo_ev', true, { actor: 'test' });
+  await moduleRegistry.setModuleEnabled('abb_wallbox', true, { actor: 'test' });
+  const restored = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(restored.pins.some((p) => p.pin === 57) && restored.pins.some((p) => p.pin === 58), 'Pin #57/#58 devono tornare visibili alla riattivazione');
+
+  // 5. Nuovi EVENT_TYPES e configurazione SSE in admin-system.routes.js
+  const { EVENT_TYPES } = eventBus;
+  for (const key of [
+    'HUE_LIGHT_CHANGED',
+    'MEROSS_STATE_CHANGED',
+    'BOSCH_STATE_CHANGED',
+    'VOLVO_STATE_CHANGED',
+    'WALLBOX_STATE_CHANGED',
+    'SPATIAL_LAYOUT_CHANGED'
+  ]) {
+    assert.ok(EVENT_TYPES[key], `EVENT_TYPES deve contenere ${key}`);
+  }
+  const sseRouteSrc = fs.readFileSync(path.join(root, 'src/routes/admin-system.routes.js'), 'utf8');
+  assert.ok(sseRouteSrc.includes('X-Accel-Buffering'), 'admin-system.routes.js deve impostare X-Accel-Buffering');
+  for (const evtName of [
+    'hue:light_changed',
+    'meross:state_changed',
+    'bosch:state_changed',
+    'volvo:state_changed',
+    'wallbox:state_changed',
+    'spatial:layout_changed'
+  ]) {
+    assert.ok(sseRouteSrc.includes(`'${evtName}'`), `PUSH_EVENTS deve includere ${evtName}`);
   }
 });

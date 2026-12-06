@@ -122,6 +122,30 @@ function deviceVisual(p) {
       badgeCls: p.online ? 'text-emerald-200 bg-emerald-500/15 border-emerald-500/30' : 'text-slate-400 bg-slate-800/80 border-slate-700/60'
     };
   }
+  if (p.category === 'ev') {
+    return {
+      icon: 'fa-car-side',
+      iconCls: p.isCharging
+        ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60'
+        : (p.online ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-slate-800 text-slate-400 border-slate-700/70'),
+      badge: p.batteryPct != null ? `${p.batteryPct}%` : 'EV',
+      badgeCls: p.isCharging
+        ? 'text-emerald-200 bg-emerald-500/15 border-emerald-500/30'
+        : 'text-cyan-200 bg-cyan-500/15 border-cyan-500/30'
+    };
+  }
+  if (p.category === 'wallbox') {
+    return {
+      icon: 'fa-charging-station',
+      iconCls: p.isCharging
+        ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60'
+        : (p.cablePlugged ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-slate-800 text-slate-300 border-slate-700/70'),
+      badge: p.isCharging ? `${p.powerKw || 0} kW` : (p.cablePlugged ? 'Cavo OK' : 'Pronta'),
+      badgeCls: p.isCharging
+        ? 'text-emerald-200 bg-emerald-500/15 border-emerald-500/30'
+        : 'text-cyan-200 bg-cyan-500/15 border-cyan-500/30'
+    };
+  }
   return {
     icon: 'fa-microchip',
     iconCls: 'bg-slate-800 text-slate-300 border-slate-700/70',
