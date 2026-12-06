@@ -22,6 +22,9 @@ class DragEditorEngine {
   }
 
   openFurnitureEditor() {
+    if (window.floorplan?.viewMode === '3d' && typeof window.floorplan.setViewMode === 'function') {
+      window.floorplan.setViewMode('2d');
+    }
     this.editMode = true;
     this.editorSubMode = 'furniture';
     this.catalogOpen = false;
@@ -48,6 +51,9 @@ class DragEditorEngine {
   }
 
   toggleEditMode() {
+    if (!this.editMode && window.floorplan?.viewMode === '3d' && typeof window.floorplan.setViewMode === 'function') {
+      window.floorplan.setViewMode('2d');
+    }
     this.editMode = !this.editMode;
     const hud = document.getElementById('drag-pin-live-hud');
     const btn = document.getElementById('btn-toggle-edit-mode');

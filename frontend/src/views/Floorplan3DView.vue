@@ -1,0 +1,606 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import * as THREE from 'three';
+import { useFloorplanStore } from '../stores/floorplanStore';
+import {
+  ROOMS_3D_DEFS,
+  pinPctToWorld3D,
+  svgToWorld3D
+} from '../constants/spatialGeometry';
+import {
+  buildActiveLightsGroup,
+  buildBoxAutoShowroomGroup,
+  buildFurniture3DMesh,
+  buildRoomFloorMesh,
+  buildWallsAndOpeningsGroup,
+  disposeObject3D
+} from '../utils/furniture3dBuilder';
+
+const props = defineProps({
+  embedMode: { type: Boolean, default: false }
+});
+
+const store = useFloorplanStore();
+const canvasHostRef = ref(null);
+const webglError = ref(null);
+const projectedRooms = ref([]);
+const projectedPins = ref([]);
+
+let renderer = null;
+let scene = null;
+let camera = null;
+let worldRoot = null;
+let hemiLight = null;
+let dirLight = null;
+let resizeObserver = null;
+let raycaster = null;
+
+// Camera spherical orbit state
+const DEFAULT_CAM = { targetX: -35, targetZ: 0, distance: props.embedMode ? 1580 : 1920, polarDeg: 46, azimuthDeg: 38 };
+const camState = { ...DEFAULT_CAM };
+let tweenState = null;
+let rafId = null;
+let renderPending = false;
+let isDragging = false;
+let dragMoved = false;
+let lastPointer = { x: 0, y: 0 };
+let pinchStartDist = 0;
+let pinchStartCamDist = 0;
+
+function isBoxAutoVisible() {
+  const isModOn = typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function'
+    ? window.isModuleEnabled
+    : () => true;
+  return isModOn('volvo_ev') || isModOn('abb_wallbox') || store.pins.some((p) => p.room === 'Box Auto');
+}
+
+function resolveDayPhase() {
+  if (store.dayPhaseOverride && store.dayPhaseOverride !== 'auto') return store.dayPhaseOverride;
+  const h = new Date().getHours();
+  if (h >= 6 && h < 12) return 'morning';
+  if (h >= 12 && h < 18) return 'afternoon';
+  if (h >= 18 && h < 22) return 'evening';
+  return 'night';
+}
+
+function applyCameraFromState() {
+  if (!camera) return;
+  const polar = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(camState.polarDeg, 22, 60));
+  const azim = THREE.MathUtils.degToRad(camState.azimuthDeg);
+  const sinP = Math.sin(polar);
+  const x = camState.targetX + camState.distance * sinP * Math.sin(azim);
+  const y = camState.distance * Math.cos(polar);
+  const z = camState.targetZ + camState.distance * sinP * Math.cos(azim);
+  camera.position.set(x, y, z);
+  camera.lookAt(camState.targetX, 12, camState.targetZ);
+}
+
+function updateProjectedOverlays() {
+  if (!camera || !canvasHostRef.value) return;
+  const rect = canvasHostRef.value.getBoundingClientRect();
+  const w = rect.width || 1;
+  const h = rect.height || 1;
+  const showBox = isBoxAutoVisible();
+
+  const nextRooms = [];
+  if (!store.selectedRoom) {
+    for (const r of ROOMS_3D_DEFS) {
+      if (!r.interactive) continue;
+      if (r.id === 'Box Auto' && !showBox) continue;
+      const wp = svgToWorld3D(r.centerSvg[0], r.centerSvg[1]);
+      const v = new THREE.Vector3(wp.x, 18, wp.z).project(camera);
+      if (v.z > 1) continue;
+      const px = (v.x * 0.5 + 0.5) * w;
+      const py = (-v.y * 0.5 + 0.5) * h;
+
+      const roomPins = store.pins.filter((p) => p.room === r.id);
+      const lights = roomPins.filter((p) => p.category === 'light' || p.category === 'chandelier');
+      const activeLights = lights.filter((p) => p.isOn).length;
+      const watts = roomPins.reduce((acc, p) => acc + (Number(p.powerW) || 0), 0);
+      const tempPin = roomPins.find((p) => p.category === 'valve' && p.temperature != null)
+        || roomPins.find((p) => p.temperature != null);
+      const evPin = r.id === 'Box Auto' ? roomPins.find((p) => p.category === 'ev') : null;
+
+      nextRooms.push({
+        id: r.id,
+        label: r.shortLabel || r.id,
+        x: Math.round(px),
+        y: Math.round(py),
+        temp: tempPin ? Number(tempPin.temperature).toFixed(1) : null,
+        activeLights,
+        totalLights: lights.length,
+        watts: Math.round(watts),
+        evPct: evPin && evPin.batteryPct != null ? evPin.batteryPct : null
+      });
+    }
+  }
+  projectedRooms.value = nextRooms;
+
+  const nextPins = [];
+  if (store.selectedRoom || store.showAllPins3d) {
+    const scopePins = store.selectedRoom
+      ? store.filteredPins.filter((p) => p.room === store.selectedRoom)
+      : store.filteredPins;
+
+    for (const p of scopePins) {
+      const wp = pinPctToWorld3D(p.x, p.y);
+      const v = new THREE.Vector3(wp.x, 42, wp.z).project(camera);
+      if (v.z > 1) continue;
+      const px = (v.x * 0.5 + 0.5) * w;
+      const py = (-v.y * 0.5 + 0.5) * h;
+      nextPins.push({
+        pin: p.pin,
+        name: p.name,
+        category: p.category,
+        isOn: Boolean(p.isOn || p.isCharging || p.isClimateOn),
+        hovered: Number(store.hoveredPin) === Number(p.pin),
+        selected: Number(store.selectedPin) === Number(p.pin),
+        badge: p.category === 'valve' && p.temperature != null
+          ? `${p.temperature}°`
+          : (p.category === 'ev' && p.batteryPct != null ? `${p.batteryPct}%` : (p.powerW > 10 ? `${Math.round(p.powerW)}W` : '')),
+        x: Math.round(px),
+        y: Math.round(py)
+      });
+    }
+  }
+  projectedPins.value = nextPins;
+}
+
+function renderOneFrame() {
+  renderPending = false;
+  if (!renderer || !scene || !camera) return;
+  if (store.viewMode !== '3d') return;
+  if (typeof window !== 'undefined' && window.currentArea && window.currentArea !== 'home') return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+
+  if (tweenState) {
+    const now = performance.now();
+    const t = Math.min(1, (now - tweenState.startAt) / tweenState.durationMs);
+    const ease = 1 - Math.pow(1 - t, 3);
+    camState.targetX = tweenState.from.targetX + (tweenState.to.targetX - tweenState.from.targetX) * ease;
+    camState.targetZ = tweenState.from.targetZ + (tweenState.to.targetZ - tweenState.from.targetZ) * ease;
+    camState.distance = tweenState.from.distance + (tweenState.to.distance - tweenState.from.distance) * ease;
+    camState.polarDeg = tweenState.from.polarDeg + (tweenState.to.polarDeg - tweenState.from.polarDeg) * ease;
+    camState.azimuthDeg = tweenState.from.azimuthDeg + (tweenState.to.azimuthDeg - tweenState.from.azimuthDeg) * ease;
+    if (t >= 1) tweenState = null;
+  }
+
+  applyCameraFromState();
+  renderer.render(scene, camera);
+  updateProjectedOverlays();
+
+  if (tweenState) {
+    rafId = requestAnimationFrame(renderOneFrame);
+  }
+}
+
+function scheduleRender() {
+  if (renderPending || !renderer) return;
+  renderPending = true;
+  rafId = requestAnimationFrame(renderOneFrame);
+}
+
+function tweenCameraTo(targetCam, durationMs = 450) {
+  tweenState = {
+    startAt: performance.now(),
+    durationMs,
+    from: { ...camState },
+    to: { ...targetCam }
+  };
+  scheduleRender();
+}
+
+function rebuildSceneContents() {
+  if (!scene || !worldRoot) return;
+  disposeObject3D(worldRoot);
+  worldRoot.clear();
+
+  const phase = resolveDayPhase();
+  const showBox = isBoxAutoVisible();
+
+  if (hemiLight && dirLight) {
+    if (phase === 'morning') {
+      hemiLight.intensity = 1.05;
+      dirLight.intensity = 1.05;
+    } else if (phase === 'afternoon') {
+      hemiLight.intensity = 1.1;
+      dirLight.intensity = 1.15;
+    } else if (phase === 'evening') {
+      hemiLight.intensity = 0.78;
+      dirLight.intensity = 0.75;
+    } else {
+      hemiLight.intensity = 0.55;
+      dirLight.intensity = 0.45;
+    }
+  }
+
+  // 1. Pavimenti stanze
+  for (const roomDef of ROOMS_3D_DEFS) {
+    if (roomDef.id === 'Box Auto' && !showBox) continue;
+    const isSel = store.selectedRoom === roomDef.id;
+    const isDim = Boolean(store.selectedRoom) && !isSel;
+    worldRoot.add(buildRoomFloorMesh(roomDef, phase, isSel, isDim));
+  }
+
+  // 2. Muri & aperture
+  worldRoot.add(buildWallsAndOpeningsGroup(showBox));
+
+  // 3. Arredi 3D sincronizzati con Furniture Studio
+  const items = store.furnitureItems?.length
+    ? store.furnitureItems
+    : (window.homeData?.spatial?.furniture?.items || []);
+  const tvPin = store.pins.find((p) => p.smartthingsTvId);
+  const syncPin = store.pins.find((p) => p.syncBoxId);
+  const ctx = {
+    tvActive: Boolean(tvPin?.isOn),
+    syncActive: Boolean(syncPin?.isOn)
+  };
+  for (const item of items) {
+    if (item.room === 'Box Auto' && !showBox) continue;
+    worldRoot.add(buildFurniture3DMesh(item, ctx));
+  }
+
+  // 4. Showroom Box Auto (Wallbox + Volvo EX30)
+  if (showBox) {
+    worldRoot.add(buildBoxAutoShowroomGroup(store.pins));
+  }
+
+  // 5. Luci Reali Hue / Twinkly
+  worldRoot.add(buildActiveLightsGroup(store.pins));
+
+  scheduleRender();
+}
+
+function resetCamera() {
+  if (store.selectedRoom) {
+    store.exitRoomFocus();
+  }
+  tweenCameraTo({ ...DEFAULT_CAM }, 450);
+}
+
+function openRoom(roomId) {
+  store.selectRoom(roomId, false);
+}
+
+function switchTo2D() {
+  store.setViewMode('2d');
+}
+
+function open2DEditor() {
+  store.setViewMode('2d');
+  setTimeout(() => {
+    window.dragEditor?.toggleEditMode?.();
+  }, 50);
+}
+
+function handlePointerDown(e) {
+  if (e.touches && e.touches.length === 2) {
+    pinchStartDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    pinchStartCamDist = camState.distance;
+    isDragging = false;
+    return;
+  }
+  const pt = e.touches ? e.touches[0] : e;
+  isDragging = true;
+  dragMoved = false;
+  lastPointer = { x: pt.clientX, y: pt.clientY };
+}
+
+function handlePointerMove(e) {
+  if (e.touches && e.touches.length === 2 && pinchStartDist > 0) {
+    const dist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    const ratio = pinchStartDist / Math.max(10, dist);
+    camState.distance = THREE.MathUtils.clamp(pinchStartCamDist * ratio, 340, 2900);
+    tweenState = null;
+    scheduleRender();
+    return;
+  }
+  if (!isDragging) return;
+  const pt = e.touches ? e.touches[0] : e;
+  const dx = pt.clientX - lastPointer.x;
+  const dy = pt.clientY - lastPointer.y;
+  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true;
+  lastPointer = { x: pt.clientX, y: pt.clientY };
+  camState.azimuthDeg -= dx * 0.25;
+  camState.polarDeg = THREE.MathUtils.clamp(camState.polarDeg - dy * 0.22, 22, 60);
+  tweenState = null;
+  scheduleRender();
+}
+
+function handlePointerUp(e) {
+  if (e.touches && e.touches.length > 0) return;
+  const wasDrag = dragMoved;
+  isDragging = false;
+  pinchStartDist = 0;
+  if (wasDrag || !raycaster || !camera || !worldRoot || !canvasHostRef.value) return;
+
+  const pt = e.changedTouches ? e.changedTouches[0] : e;
+  const rect = canvasHostRef.value.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((pt.clientX - rect.left) / rect.width) * 2 - 1,
+    -((pt.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(worldRoot.children, true);
+  const floorHit = hits.find((h) => h.object?.userData?.roomId && h.object?.userData?.interactive);
+  if (floorHit) {
+    openRoom(floorHit.object.userData.roomId);
+  } else if (store.selectedRoom) {
+    store.exitRoomFocus();
+  }
+}
+
+function handleWheel(e) {
+  e.preventDefault();
+  const factor = e.deltaY > 0 ? 1.08 : 0.92;
+  camState.distance = THREE.MathUtils.clamp(camState.distance * factor, 340, 2900);
+  tweenState = null;
+  scheduleRender();
+}
+
+function pinIconClass(category) {
+  const map = {
+    light: 'fa-lightbulb',
+    chandelier: 'fa-wand-magic-sparkles',
+    plug: 'fa-plug',
+    valve: 'fa-temperature-half',
+    camera: 'fa-video',
+    speaker: 'fa-volume-high',
+    tv: 'fa-tv',
+    sensor: 'fa-rss',
+    climate: 'fa-snowflake',
+    appliance: 'fa-soap',
+    printer: 'fa-print',
+    ev: 'fa-car-side',
+    wallbox: 'fa-charging-station'
+  };
+  return map[category] || 'fa-microchip';
+}
+
+function onKeyDown(e) {
+  if (e.key === 'Escape' && store.viewMode === '3d' && store.selectedRoom) {
+    store.exitRoomFocus();
+  }
+}
+
+function onVisibilityChange() {
+  if (!document.hidden && store.viewMode === '3d') {
+    scheduleRender();
+  }
+}
+
+onMounted(() => {
+  const host = canvasHostRef.value;
+  if (!host) return;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setSize(host.clientWidth || 800, host.clientHeight || 560);
+    host.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(30, (host.clientWidth || 800) / (host.clientHeight || 560), 20, 6000);
+    raycaster = new THREE.Raycaster();
+
+    hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 0.85);
+    scene.add(hemiLight);
+
+    dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+    dirLight.position.set(420, 680, 360);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    scene.add(dirLight);
+
+    worldRoot = new THREE.Group();
+    scene.add(worldRoot);
+
+    resizeObserver = new ResizeObserver(() => {
+      if (!renderer || !camera || !canvasHostRef.value) return;
+      const w = canvasHostRef.value.clientWidth || 800;
+      const h = canvasHostRef.value.clientHeight || 560;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      scheduleRender();
+    });
+    resizeObserver.observe(host);
+
+    rebuildSceneContents();
+  } catch (err) {
+    webglError.value = err?.message || 'WebGL non disponibile';
+    renderer = null;
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+});
+
+watch(
+  () => [store.pins, store.furnitureItems, store.dayPhaseOverride, store.activeLayer],
+  () => rebuildSceneContents(),
+  { deep: true }
+);
+
+watch(
+  () => store.selectedRoom,
+  (roomId) => {
+    rebuildSceneContents();
+    if (roomId) {
+      const def = ROOMS_3D_DEFS.find((r) => r.id === roomId);
+      if (def?.cameraFocus) {
+        const w = svgToWorld3D(def.cameraFocus.target[0], def.cameraFocus.target[1]);
+        tweenCameraTo({
+          targetX: w.x,
+          targetZ: w.z,
+          distance: def.cameraFocus.distance,
+          polarDeg: def.cameraFocus.polarDeg,
+          azimuthDeg: def.cameraFocus.azimuthDeg
+        }, 450);
+      }
+    } else {
+      tweenCameraTo({ ...DEFAULT_CAM }, 450);
+    }
+  }
+);
+
+watch(
+  () => [store.hoveredPin, store.selectedPin, store.showAllPins3d, store.viewMode],
+  () => scheduleRender()
+);
+
+onBeforeUnmount(() => {
+  if (rafId) cancelAnimationFrame(rafId);
+  if (resizeObserver) resizeObserver.disconnect();
+  window.removeEventListener('keydown', onKeyDown);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  disposeObject3D(worldRoot);
+  if (renderer) {
+    renderer.dispose();
+    if (renderer.domElement && renderer.domElement.parentNode) {
+      renderer.domElement.parentNode.removeChild(renderer.domElement);
+    }
+    renderer = null;
+  }
+});
+
+const showPinsBar = computed(() => !store.selectedRoom && !props.embedMode);
+</script>
+
+<template>
+  <div
+    class="relative w-full overflow-hidden bg-slate-950 select-none"
+    :class="embedMode
+      ? 'h-full min-h-[280px] sm:min-h-[360px] rounded-2xl'
+      : 'h-[calc(100vh-140px)] sm:h-[calc(100vh-76px)] min-h-[480px] sm:min-h-[540px] rounded-2xl sm:rounded-3xl border border-slate-800/90 shadow-2xl'"
+  >
+    <!-- Top HUD Controls -->
+    <div v-if="!embedMode" class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <div class="flex items-center gap-1 bg-slate-900/85 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all bg-cyan-500/20 text-cyan-200 border border-cyan-400/50"
+        >
+          🧊 Vista 3D
+        </button>
+        <button
+          type="button"
+          @click="switchTo2D"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all text-slate-300 hover:text-white hover:bg-slate-800/70"
+        >
+          📐 Piantina 2D
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <button
+          v-if="showPinsBar"
+          type="button"
+          @click="store.showAllPins3d = !store.showAllPins3d"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-all"
+          :class="store.showAllPins3d ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
+        >
+          📍 {{ store.showAllPins3d ? 'Nascondi Pin' : 'Mostra tutti i Pin' }}
+        </button>
+        <button
+          type="button"
+          @click="resetCamera"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition-all"
+        >
+          ↺ Reset Vista
+        </button>
+        <button
+          type="button"
+          @click="open2DEditor"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-amber-300 hover:text-amber-200 hover:bg-slate-800 transition-all"
+        >
+          ✏️ Modifica 2D
+        </button>
+      </div>
+    </div>
+
+    <!-- WebGL Fallback -->
+    <div v-if="webglError" class="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3 bg-slate-950">
+      <i class="fa-solid fa-cube text-4xl text-slate-600"></i>
+      <div class="text-sm font-bold text-slate-200">Motore 3D WebGL non disponibile su questo browser</div>
+      <div class="text-xs text-slate-400 max-w-md">{{ webglError }}</div>
+      <button
+        type="button"
+        @click="switchTo2D"
+        class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-all"
+      >
+        Passa alla Piantina 2D
+      </button>
+    </div>
+
+    <!-- Three.js Canvas Host -->
+    <div
+      v-show="!webglError"
+      ref="canvasHostRef"
+      class="w-full h-full cursor-grab active:cursor-grabbing"
+      @mousedown="handlePointerDown"
+      @mousemove="handlePointerMove"
+      @mouseup="handlePointerUp"
+      @touchstart.passive="handlePointerDown"
+      @touchmove.prevent="handlePointerMove"
+      @touchend="handlePointerUp"
+      @wheel.prevent="handleWheel"
+    ></div>
+
+    <!-- Projected Room Pills (Global View) -->
+    <div v-if="!webglError && !store.selectedRoom" class="absolute inset-0 pointer-events-none z-10 overflow-hidden">
+      <button
+        v-for="r in projectedRooms"
+        :key="r.id"
+        type="button"
+        @click.stop="openRoom(r.id)"
+        :style="{ left: `${r.x}px`, top: `${r.y}px` }"
+        class="pointer-events-auto -translate-x-1/2 -translate-y-1/2 absolute px-2.5 py-1 rounded-xl bg-slate-950/80 hover:bg-slate-900 backdrop-blur-md border border-slate-700/70 hover:border-cyan-400/60 text-[10px] text-slate-100 shadow-lg transition-all flex items-center gap-1.5 whitespace-nowrap"
+      >
+        <span class="font-bold">{{ r.label }}</span>
+        <span v-if="r.temp" class="text-sky-300">🌡️{{ r.temp }}°</span>
+        <span v-if="r.totalLights > 0" class="text-amber-300">💡{{ r.activeLights }}/{{ r.totalLights }}</span>
+        <span v-if="r.watts > 0" class="text-emerald-300">⚡{{ r.watts }}W</span>
+        <span v-if="r.evPct != null" class="text-cyan-300">🔋{{ r.evPct }}%</span>
+      </button>
+    </div>
+
+    <!-- Projected 3D Device Pins (Room Focus or Mostra Tutti) -->
+    <div v-if="!webglError && (store.selectedRoom || store.showAllPins3d)" class="absolute inset-0 pointer-events-none z-10 overflow-hidden">
+      <div
+        v-for="p in projectedPins"
+        :key="p.pin"
+        :style="{ left: `${p.x}px`, top: `${p.y}px` }"
+        class="absolute -translate-x-1/2 -translate-y-full pointer-events-auto flex flex-col items-center"
+      >
+        <button
+          type="button"
+          @click.stop="store.handlePinClick(p.pin, $event)"
+          @mouseenter="store.setHoveredPin(p.pin)"
+          @mouseleave="store.setHoveredPin(null)"
+          class="px-2 py-1 rounded-xl border shadow-lg backdrop-blur-md transition-all flex items-center gap-1 text-[10px] font-bold"
+          :class="[
+            p.hovered || p.selected ? 'scale-110 ring-2 ring-cyan-400' : '',
+            p.isOn
+              ? 'bg-slate-900/90 border-cyan-400/70 text-white'
+              : 'bg-slate-950/85 border-slate-700 text-slate-400 hover:text-white'
+          ]"
+          :title="`#${p.pin} ${p.name}`"
+        >
+          <i class="fa-solid" :class="pinIconClass(p.category)"></i>
+          <span v-if="p.badge">{{ p.badge }}</span>
+        </button>
+        <div class="w-px h-3 bg-cyan-400/60"></div>
+        <div class="w-1.5 h-1.5 rounded-full bg-cyan-400"></div>
+      </div>
+    </div>
+  </div>
+</template>

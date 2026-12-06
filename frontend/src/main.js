@@ -15,6 +15,7 @@ import EnergyView from './views/EnergyView.vue';
 import MobilityView from './views/MobilityView.vue';
 import AdminView from './views/AdminView.vue';
 import FloorplanDrawerView from './views/FloorplanDrawerView.vue';
+import Floorplan3DView from './views/Floorplan3DView.vue';
 import RoomFocusOverlay from './views/RoomFocusOverlay.vue';
 
 function mountHomeVue() {
@@ -75,6 +76,13 @@ function mountHomeVue() {
     drawerApp.use(pinia);
     drawerApp.mount(rightDrawerEl);
     window.__vueFloorplanDrawerMounted = true;
+  }
+
+  const floorplan3dEl = document.getElementById('floorplan-3d-root');
+  if (floorplan3dEl) {
+    const fp3dApp = createApp(Floorplan3DView);
+    fp3dApp.use(pinia);
+    fp3dApp.mount(floorplan3dEl);
   }
 
   const roomFocusEl = document.getElementById('room-focus-overlay-root');
@@ -325,7 +333,15 @@ function mountHomeVue() {
       },
       configurable: true
     };
+    propDefs.viewMode = {
+      get() { return floorplanStore.viewMode; },
+      set(val) { floorplanStore.setViewMode(val); },
+      configurable: true
+    };
     Object.defineProperties(legacyFp, propDefs);
+
+    legacyFp.setViewMode = (mode) => floorplanStore.setViewMode(mode);
+    floorplanStore.setViewMode(floorplanStore.viewMode);
 
     legacyFp.render = () => {
       legacyFp._origRender?.();
@@ -357,6 +373,7 @@ if (document.readyState !== 'loading') {
   || document.getElementById('area-mobility')
   || document.getElementById('area-admin')
   || document.getElementById('right-sidebar-content')
+  || document.getElementById('floorplan-3d-root')
   || document.getElementById('room-focus-overlay-root')
 ) {
   mountHomeVue();

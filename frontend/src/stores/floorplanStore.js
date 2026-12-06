@@ -68,7 +68,10 @@ export const useFloorplanStore = defineStore('floorplan', {
     hueSceneSearch: '',
     hueDynamicMode: false,
     dayPhaseOverride: (typeof localStorage !== 'undefined' && localStorage.getItem('fp_day_phase_override')) || 'auto',
+    viewMode: (typeof localStorage !== 'undefined' && localStorage.getItem('fp_view_mode') === '2d') ? '2d' : '3d',
+    showAllPins3d: false,
     pins: [],
+    furnitureItems: [],
     hueScenes: { all: [], byRoom: {} }
   }),
 
@@ -272,11 +275,33 @@ export const useFloorplanStore = defineStore('floorplan', {
       if (typeof window === 'undefined') return;
       const pins = window.homeData?.spatial?.pins;
       this.pins = Array.isArray(pins) ? pins.map((p) => ({ ...p })) : [];
+      const furn = window.homeData?.spatial?.furniture?.items;
+      this.furnitureItems = Array.isArray(furn) ? furn.map((f) => ({ ...f })) : [];
       if (window.hueScenesData && typeof window.hueScenesData === 'object') {
         this.hueScenes = {
           all: Array.isArray(window.hueScenesData.all) ? window.hueScenesData.all : [],
           byRoom: window.hueScenesData.byRoom || {}
         };
+      }
+    },
+
+    setViewMode(mode) {
+      const nextMode = mode === '2d' ? '2d' : '3d';
+      if (nextMode === '3d' && typeof window !== 'undefined' && window.dragEditor?.editMode) {
+        window.dragEditor.toggleEditMode();
+      }
+      this.viewMode = nextMode;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('fp_view_mode', nextMode);
+      }
+      if (typeof document !== 'undefined') {
+        const el3d = document.getElementById('floorplan-3d-root');
+        const el2d = document.getElementById('floorplan-container');
+        if (el3d) el3d.classList.toggle('hidden', nextMode !== '3d');
+        if (el2d) el2d.classList.toggle('hidden', nextMode !== '2d');
+      }
+      if (nextMode === '2d') {
+        this.triggerFloorplanRender();
       }
     },
 
