@@ -239,7 +239,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'volvo_ev',
     targetSelector: '[data-admin-card="volvo-ev"]',
     icon: 'fa-car-side',
-    keywords: 'volvo ex30 oauth2 token auto batteria soc'
+    keywords: 'volvo ex30 oauth2 token auto batteria soc box auto garage pertinenza pin 57'
   },
   {
     id: 'google-maps-ev',
@@ -261,7 +261,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'abb_wallbox',
     targetSelector: '[data-admin-card="abb-wallbox"]',
     icon: 'fa-charging-station',
-    keywords: 'wallbox abb terra ac chargedot chargersync ricarica ampere'
+    keywords: 'wallbox abb terra ac chargedot chargersync ricarica ampere box auto garage pertinenza pin 58'
   },
   {
     id: 'drive-trips-sync',

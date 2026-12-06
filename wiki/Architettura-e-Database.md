@@ -304,7 +304,7 @@ Per completare la **Fase 4/4** del refactoring Zero-Regression riducendo `src/se
    - La planimetria è un **Digital Twin SVG** con coordinate percentuali (`src/spatial-engine.js`), layer selettivi e supporto **WebRTC/MSE/HLS** tramite `go2rtc` (con fallback **JSMpeg**).
 2. **Backend Modulare & Comunicazione Real-Time**:
    - `server.js` funge da orchestratore centrale delegando gli endpoint ai 6 moduli di `src/routes/` e l'interfacciamento hardware ai provider sotto `src/providers/` e `src/security/`.
-   - Lo stream **SSE (`/api/events`)** collegato a `EventBus` consente aggiornamenti istantanei di luci, sensori, presenza Wi-Fi e notifiche senza polling aggressivo.
+   - Lo stream **SSE (`/api/events/stream`)** collegato a `EventBus` (con `X-Accel-Buffering: no` per Cloud Run / Nginx) consente aggiornamenti istantanei in-place su frontend (`window.sseConnected`, polling adattivo `60s`/`30s`, coalescing `requestAnimationFrame`) per luci Hue (`hue:light_changed`), prese Meross (`meross:state_changed`, soglia `>= 8W`), clima Bosch (`bosch:state_changed`), Volvo EX30 (`volvo:state_changed` sanitizzato senza VIN/GPS), Wallbox ABB (`wallbox:state_changed`), layout spaziale (`spatial:layout_changed`), sensori, presenza Wi-Fi, moduli e notifiche.
 3. **Resilienza Cloud ↔ Casa (`VPS + WireGuard + PowerOutageWatchdog`)**:
    - L'esecuzione del server su VPS connessa via **WireGuard** (e proxy HTTPS **Caddy 2** con `flush_interval -1` su `/api/events*`) mantiene attivi i refresh OAuth2, il Bot Telegram e il `PowerOutageWatchdog` anche in caso di blackout elettrico in abitazione.
 4. **Intelligenza Termica & Filtro Stufetta Elettrica (`ThermalAnalytics` + `ClimateOptimizer`, `#138`)**:
@@ -345,7 +345,7 @@ Per abilitare lo sviluppo di nuove viste reattive senza riscritture traumatiche 
   - `POST /api/system/modules/:id/toggle`: aggiorna stato su TiDB, applica lifecycle a caldo, registra audit log e pubblica `modules:changed` su EventBus/SSE.
 - **Regola Ferrea di Modularità & Guardrail Automatici (`#244` Fase 2)**:
   - `AGENTS.md` (§5) e `DEVELOPMENT.md` (§8, §10) impongono che ogni nuovo dispositivo, Pin, servizio di stato, tool AI o card Admin (`data-admin-card`) sia censito in `src/module-registry.js` e in `frontend/src/constants/adminSearchCatalog.js`.
-  - `scripts/test-guardrails.js` esegue automaticamente in CI/test la verifica bloccante di **100% Pin Coverage** (52/52), **100% ServiceStatus Coverage** (zero servizi orfani) e **100% Admin Card & Search Catalog Coverage** (allineamento tra `data-admin-card`, `ADMIN_SEARCH_CATALOG` e `MODULES_CATALOG`).
+  - `scripts/test-guardrails.js` esegue automaticamente in CI/test la verifica bloccante di **100% Pin Coverage** (58/58, inclusa pertinenza Box Auto `#57`/`#58`), **100% ServiceStatus Coverage** (zero servizi orfani) e **100% Admin Card & Search Catalog Coverage** (allineamento tra `data-admin-card`, `ADMIN_SEARCH_CATALOG` e `MODULES_CATALOG`).
 
 
 

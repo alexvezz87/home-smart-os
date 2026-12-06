@@ -1117,9 +1117,10 @@ class DeviceSheetManager {
    * Controlli Volvo EX30
    */
   renderEvControls(p) {
-    const battery = p.batteryPct || 78;
-    const rangeKm = p.rangeKm || 342;
-    const isLocked = p.isLocked !== false;
+    const battery = p.batteryPct != null ? `${p.batteryPct}%` : '--';
+    const rangeKm = p.rangeKm != null ? `${p.rangeKm} km` : '--';
+    const odoText = p.odometerKm != null ? ` · ${Number(p.odometerKm).toLocaleString('it-IT')} km` : '';
+    const isLocked = p.isLocked === true;
     const isClimateOn = Boolean(p.isClimateOn);
 
     return `
@@ -1127,8 +1128,8 @@ class DeviceSheetManager {
       <div class="p-4 rounded-2xl bg-gradient-to-br from-sky-950/40 to-slate-900 border border-sky-500/30 flex items-center justify-between">
         <div>
           <div class="text-[11px] uppercase tracking-wider text-sky-400 font-bold">Stato Batteria</div>
-          <div class="text-3xl font-black text-white my-0.5 font-mono">${battery}%</div>
-          <div class="text-xs text-slate-400"><i class="fa-solid fa-road mr-1"></i> ${rangeKm} km stimati</div>
+          <div class="text-3xl font-black text-white my-0.5 font-mono">${battery}</div>
+          <div class="text-xs text-slate-400"><i class="fa-solid fa-road mr-1"></i> ${rangeKm} stimati${odoText}</div>
         </div>
         <div class="w-14 h-14 rounded-2xl bg-sky-500/20 text-sky-300 border border-sky-500/40 flex items-center justify-center text-2xl">
           <i class="fa-solid fa-car-battery"></i>
@@ -1140,7 +1141,7 @@ class DeviceSheetManager {
         <button onclick="toggleVolvoLock()" class="p-3.5 rounded-xl border flex items-center gap-3 transition-all ${isLocked ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-amber-500/20 border-amber-500/40 text-amber-300'}">
           <i class="fa-solid ${isLocked ? 'fa-lock text-emerald-400' : 'fa-lock-open text-amber-400'} text-lg"></i>
           <div class="text-left">
-            <div class="text-xs font-bold text-white">${isLocked ? 'Porte Bloccate' : 'Porte Sbloccate'}</div>
+            <div class="text-xs font-bold text-white">${p.isLocked == null ? 'Stato Porte --' : (isLocked ? 'Porte Bloccate' : 'Porte Sbloccate')}</div>
             <div class="text-[10px] text-slate-400">${isLocked ? 'Tocca per sbloccare' : 'Tocca per bloccare'}</div>
           </div>
         </button>
@@ -1153,6 +1154,10 @@ class DeviceSheetManager {
           </div>
         </button>
       </div>
+
+      <button onclick="window.deviceSheet.close(); switchArea('mobility');" class="w-full py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 transition-all">
+        <span>🚗 Apri Centro Mobilità &amp; Diario Viaggi →</span>
+      </button>
     `;
   }
 
@@ -1161,16 +1166,17 @@ class DeviceSheetManager {
    */
   renderWallboxControls(p) {
     const isCharging = Boolean(p.isCharging);
-    const powerKw = p.powerKw || (isCharging ? 3.7 : 0);
-    const maxAmps = p.maxAmps || 16;
+    const powerText = p.powerKw != null ? `${Number(p.powerKw).toFixed(1)} kW` : (p.online ? '0.0 kW' : '--');
+    const maxAmps = p.maxAmps ?? '--';
+    const maxBreakerKw = ((Number(p.maxHomeBreakerW) || 6000) / 1000).toFixed(1);
 
     return `
       <!-- Stato Ricarica -->
       <div class="p-4 rounded-2xl bg-gradient-to-br from-emerald-950/40 to-slate-900 border border-emerald-500/30 flex items-center justify-between">
         <div>
           <div class="text-[11px] uppercase tracking-wider text-emerald-400 font-bold">Potenza Ricarica</div>
-          <div class="text-3xl font-black text-white my-0.5 font-mono">${powerKw.toFixed(1)} kW</div>
-          <div class="text-xs text-slate-400"><i class="fa-solid fa-bolt mr-1"></i> Limite casa: 3.3 kW</div>
+          <div class="text-3xl font-black text-white my-0.5 font-mono">${powerText}</div>
+          <div class="text-xs text-slate-400"><i class="fa-solid fa-bolt mr-1"></i> Limite casa: ${maxBreakerKw} kW</div>
         </div>
         <button onclick="toggleWallboxCharging()" class="px-4 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md active:scale-95 ${isCharging ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}">
           ${isCharging ? 'Ferma Carica' : 'Avvia Carica'}
@@ -1181,7 +1187,7 @@ class DeviceSheetManager {
       <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2">
         <div class="text-xs font-bold text-slate-300 flex items-center justify-between">
           <span>Corrente Massima</span>
-          <span class="font-mono text-emerald-400 font-bold">${maxAmps} A</span>
+          <span class="font-mono text-emerald-400 font-bold">${maxAmps === '--' ? '--' : `${maxAmps} A`}</span>
         </div>
         <div class="grid grid-cols-4 gap-2 text-xs font-bold">
           <button onclick="setWallboxAmps(6)" class="py-2 rounded-lg ${maxAmps === 6 ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}">6A</button>
@@ -1190,6 +1196,10 @@ class DeviceSheetManager {
           <button onclick="setWallboxAmps(16)" class="py-2 rounded-lg ${maxAmps === 16 ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}">16A</button>
         </div>
       </div>
+
+      <button onclick="window.deviceSheet.close(); switchArea('mobility');" class="w-full py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 transition-all">
+        <span>🚗 Apri Centro Mobilità &amp; Diario Viaggi →</span>
+      </button>
     `;
   }
 
@@ -1878,13 +1888,15 @@ async function setBoilerMode(mode) {
 
 async function toggleVolvoLock() {
   try {
-    const isLocked = window.homeData?.evClimate?.volvo?.isLocked !== false;
+    const v = window.homeData?.evClimate?.volvo || {};
+    const isLocked = window.deviceSheet?.currentPin?.isLocked ?? v.carLocked ?? v.isLocked ?? true;
     const action = isLocked ? 'unlock' : 'lock';
-    await fetch('/api/ev-climate/volvo', {
+    const res = await fetch('/api/ev-climate/volvo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     showToast(`Volvo EX30: comando ${action} inviato`, 'success');
     if (typeof loadDashboard === 'function') await loadDashboard();
   } catch (e) {
@@ -1894,13 +1906,15 @@ async function toggleVolvoLock() {
 
 async function toggleVolvoClimate() {
   try {
-    const isOn = Boolean(window.homeData?.evClimate?.volvo?.isClimateOn);
+    const v = window.homeData?.evClimate?.volvo || {};
+    const isOn = Boolean(window.deviceSheet?.currentPin?.isClimateOn || v.climatizationActive || v.isClimateOn);
     const action = isOn ? 'climate_stop' : 'climate_start';
-    await fetch('/api/ev-climate/volvo', {
+    const res = await fetch('/api/ev-climate/volvo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     showToast(`Volvo EX30: clima ${isOn ? 'arrestato' : 'avviato'}`, 'success');
     if (typeof loadDashboard === 'function') await loadDashboard();
   } catch (e) {

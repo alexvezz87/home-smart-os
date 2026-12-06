@@ -807,6 +807,28 @@ class SpatialEngine {
         x: 64.5,
         y: 71.5,
         nearbyPins: [55, 32, 31, 48, 29]
+      },
+      {
+        pin: 57,
+        name: 'Volvo EX30',
+        room: 'Box Auto',
+        microZone: 'box_auto',
+        category: 'ev',
+        vendor: 'Volvo Cars',
+        x: 13.0,
+        y: 47.9,
+        nearbyPins: [58]
+      },
+      {
+        pin: 58,
+        name: 'ABB Wallbox Terra AC',
+        room: 'Box Auto',
+        microZone: 'box_auto',
+        category: 'wallbox',
+        vendor: 'ABB E-mobility',
+        x: 15.6,
+        y: 38.6,
+        nearbyPins: [57]
       }
     ];
 
@@ -884,7 +906,8 @@ class SpatialEngine {
       [235, 768, 538, 1222], // Salone
       [538, 1010, 640, 1112],// Salone estensione
       [538, 758, 748, 1010], // Cucina
-      [538, 1010, 748, 1222] // Balcone Sud
+      [538, 1010, 748, 1222], // Balcone Sud
+      [55, 500, 205, 755]    // Pertinenza Box Auto
     ];
     return boxes.some(([x1, y1, x2, y2]) => (
       x >= x1 - margin && x <= x2 + margin && y >= y1 - margin && y <= y2 + margin
@@ -1060,6 +1083,7 @@ class SpatialEngine {
     const sx = xPct * 10;
     const sy = yPct * 13.37;
 
+    if (sx >= 55 && sx <= 205 && sy >= 500 && sy <= 755) return 'Box Auto';
     if (sx >= 492 && sx <= 735 && sy >= 252 && sy <= 455) return 'Cameretta';
     if (sx >= 240 && sx <= 530 && sy >= 55 && sy <= 320) return 'Camera da letto';
     if (sx > 530 && sx <= 735 && sy >= 55 && sy < 252) return 'Balcone Nord';
@@ -1124,6 +1148,9 @@ class SpatialEngine {
     this.recalculateProximityGraph();
     this.saveCustomLayout();
     eventLogger.log('spatial_remove', `🗑️ Dispositivo #${num} (${name}) rimosso dalla planimetria`);
+    try {
+      eventBus?.publish?.('spatial:layout_changed', { source: 'spatial-engine', action: 'remove', pin: num });
+    } catch (_) {}
     return { success: true, deleted: true, pin: num, name };
   }
 
@@ -1151,14 +1178,14 @@ class SpatialEngine {
         name: String(pinNum),
         room: initialRoom,
         category: 'other',
-        x: Math.max(10, Math.min(92, +Number(xPct).toFixed(1))),
+        x: Math.max(4, Math.min(92, +Number(xPct).toFixed(1))),
         y: Math.max(4, Math.min(95, +Number(yPct).toFixed(1))),
         nearbyPins: []
       };
       this.pins.push(p);
     }
 
-    const newX = Math.max(10, Math.min(92, +Number(xPct).toFixed(1)));
+    const newX = Math.max(4, Math.min(92, +Number(xPct).toFixed(1)));
     const newY = Math.max(4, Math.min(95, +Number(yPct).toFixed(1)));
     const oldRoom = p.room;
 
@@ -1170,6 +1197,10 @@ class SpatialEngine {
 
     this.recalculateProximityGraph();
     this.saveCustomLayout();
+
+    try {
+      eventBus?.publish?.('spatial:layout_changed', { source: 'spatial-engine', action: 'move', pin: p.pin });
+    } catch (_) {}
 
     const roomChanged = oldRoom !== autoRoom;
     if (roomChanged) {
@@ -1211,6 +1242,9 @@ class SpatialEngine {
       db.delete('spatial-custom-layout').catch(() => {});
     } catch (_) {}
     eventLogger.log('spatial_move', '🔄 Ripristinate posizioni e stanze originali sulla planimetria 2D.');
+    try {
+      eventBus?.publish?.('spatial:layout_changed', { source: 'spatial-engine', action: 'reset', pin: null });
+    } catch (_) {}
     return { success: true, pinsCount: this.pins.length };
   }
 
@@ -1580,6 +1614,54 @@ class SpatialEngine {
         clone.sseConnected = Boolean(hueLocal.sseConnected);
         clone.nightTrailEnabled = this.nightTrailEnabled;
         clone.isOn = true;
+      } else if (p.category === 'ev') {
+        const volvo = homeSnapshot.evClimate?.volvo || {};
+        const rawPct = volvo.batteryChargeLevel ?? volvo.batteryLevel ?? volvo.batteryPct ?? null;
+        const rawRange = volvo.electricRangeKm ?? volvo.rangeKm ?? null;
+        const rawConn = volvo.chargerConnectionStatus ?? volvo.chargingConnectionStatus ?? '';
+        const rawCharging = volvo.chargingStatus ?? volvo.chargingSystemStatus ?? '';
+        const rawLock = volvo.carLocked ?? volvo.isLocked;
+        clone.online = Boolean(volvo.connected || rawPct != null);
+        clone.batteryPct = rawPct !== null && rawPct !== undefined ? Number(rawPct) : null;
+        clone.rangeKm = rawRange !== null && rawRange !== undefined ? Number(rawRange) : null;
+        clone.odometerKm = volvo.odometerKm !== null && volvo.odometerKm !== undefined ? Number(volvo.odometerKm) : null;
+        clone.isLocked = typeof rawLock === 'boolean'
+          ? rawLock
+          : (volvo.lockStatus
+              ? String(volvo.lockStatus).toUpperCase().includes('LOCK') &&
+                !String(volvo.lockStatus).toUpperCase().includes('UNLOCK')
+              : null);
+        clone.isClimateOn = Boolean(
+          volvo.isClimateOn ||
+            volvo.climatizationActive ||
+            volvo.climatizationStatus === 'ON'
+        );
+        clone.cableConnected = Boolean(
+          volvo.cableConnected ||
+            (rawConn && !String(rawConn).toUpperCase().includes('DISCONNECT'))
+        );
+        clone.isCharging = Boolean(
+          volvo.isCharging ||
+            String(rawCharging).toUpperCase().includes('CHARGING')
+        );
+        clone.isAtHome = volvo.isAtHome !== undefined ? Boolean(volvo.isAtHome) : true;
+        clone.isOn = Boolean(clone.isCharging || clone.isClimateOn);
+        clone.statusLabel = clone.isCharging
+          ? 'In carica'
+          : (clone.isClimateOn ? 'Clima attivo' : (clone.isAtHome ? 'In Box' : 'Fuori casa'));
+      } else if (p.category === 'wallbox') {
+        const wb = homeSnapshot.evClimate?.wallbox || {};
+        clone.online = Boolean(wb.connected);
+        clone.isCharging = Boolean(wb.isCharging);
+        clone.cablePlugged = Boolean(wb.cablePlugged || wb.isConnected || wb.isCharging);
+        clone.powerW = Math.round(Number(wb.powerW) || 0);
+        clone.powerKw = +(clone.powerW / 1000).toFixed(2);
+        clone.maxAmps = Number(wb.maxAmps || wb.currentLimitA || 16);
+        clone.maxHomeBreakerW = Number(wb.maxHomeBreakerW || 6000);
+        clone.isOn = Boolean(wb.isCharging);
+        clone.statusLabel = clone.isCharging
+          ? `${clone.powerKw} kW`
+          : (clone.cablePlugged ? 'Cavo collegato' : 'Pronta');
       } else {
         const dMatch = devices.find(d =>
           (p.googleName && d.name.toLowerCase().includes(p.googleName.toLowerCase())) ||

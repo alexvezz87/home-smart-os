@@ -264,6 +264,7 @@ module.exports = {
       this.wallboxState.lastError = e.message;
     }
 
+    this._publishWallboxState?.();
     return this.wallboxState;
   },
 
@@ -382,6 +383,7 @@ module.exports = {
     }
 
     await this.syncAbbChargerSync();
+    this._publishWallboxState?.(true);
     return { success: true, wallbox: this.wallboxState };
   }
 

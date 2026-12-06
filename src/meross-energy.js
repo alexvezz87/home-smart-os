@@ -18,6 +18,7 @@ class MerossEnergyService {
     this.rollingHistory = new Map(); // normalized name -> Array of { time, timestamp, powerW, voltageV }
     this.consumptionCache = new Map(); // deviceId -> { timestamp, data }
     this.lastAutoRestoreAt = new Map(); // deviceId/name -> timestamp ms (cooldown anti-loop Always-ON)
+    this._lastEmittedByKey = new Map(); // normalized name/uuid -> { isOn, powerW }
     this.pollInterval = null;
 
     // Tariffe Biorarie / Triorarie (ARERA / Mercato Libero medio)
@@ -267,6 +268,15 @@ class MerossEnergyService {
 
         // Controlla se la somma totale supera la soglia di guardia contatore (3 kW)
         this.checkMeterGuard();
+
+        this._maybePublishMerossState({
+          name,
+          uuid: deviceId,
+          isOn: data.isOn,
+          powerW,
+          voltageV,
+          currentA
+        });
 
         // Registra campione nello storico elettrico persistente (lazy require per evitare circular dependency)
         try {
@@ -1053,9 +1063,51 @@ class MerossEnergyService {
         }, 800);
         if (typeof t.unref === 'function') t.unref();
       }
+      this._maybePublishMerossState({
+        name: partialMatch.def?.devName || resolvedName,
+        uuid: matchedUuid,
+        isOn: Boolean(targetState),
+        powerW: m ? m.powerW : 0,
+        voltageV: m ? m.voltageV : 0,
+        currentA: m ? m.currentA : 0,
+        force: true
+      });
       return { success: true, uuid: matchedUuid, name: partialMatch.def?.devName || '', state: Boolean(targetState) };
     }
     return null;
+  }
+
+  _computeTotalPowerW() {
+    let total = 0;
+    for (const m of this.metricsByName.values()) {
+      total += Number(m?.powerW) || 0;
+    }
+    return +total.toFixed(1);
+  }
+
+  _maybePublishMerossState({ name, uuid = null, isOn, powerW = 0, voltageV = 0, currentA = 0, force = false } = {}) {
+    const key = String(uuid || name || '').toLowerCase();
+    if (!key) return;
+    const nextIsOn = Boolean(isOn);
+    const nextPowerW = Number(powerW) || 0;
+    const prev = this._lastEmittedByKey.get(key);
+    if (!force && prev && prev.isOn === nextIsOn && Math.abs(nextPowerW - prev.powerW) < 8) {
+      return;
+    }
+    this._lastEmittedByKey.set(key, { isOn: nextIsOn, powerW: nextPowerW });
+    try {
+      const eventBus = require('./event-bus');
+      eventBus?.publish?.('meross:state_changed', {
+        source: 'meross-energy',
+        name: name || null,
+        uuid: uuid || null,
+        isOn: nextIsOn,
+        powerW: nextPowerW,
+        voltageV: Number(voltageV) || 0,
+        currentA: Number(currentA) || 0,
+        totalPowerW: this._computeTotalPowerW()
+      });
+    } catch (_) {}
   }
 
   getStatus() {

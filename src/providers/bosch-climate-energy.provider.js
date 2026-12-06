@@ -583,6 +583,7 @@ module.exports = {
           this._lastLoggedBoschSig = boschSig;
           eventLogger.log('bosch_thermo', `🔥 Sincronizzato Bosch EasyControl CT200 (${this.boschState.serialNumber}) via PointT Cloud API`);
         }
+        this._publishBoschState?.();
         return this.boschState;
       } catch (err) {
         this.boschState.connected = false;
@@ -851,6 +852,7 @@ module.exports = {
     this.boschState.lastUpdated = new Date().toISOString();
 
     eventLogger.log('bosch_thermo', `🌡️ [Bosch CT200] Setpoint ${zoneId} impostato a ${target}°C`);
+    this._publishBoschState?.(true);
 
     return {
       success: true,

@@ -584,6 +584,10 @@ class HueLocalManager extends EventEmitter {
     );
 
     light.isOn = nextOn;
+    this._publishLightChanged(light, {
+      isOn: nextOn,
+      brightness: nextOn ? (light.brightness || 100) : 0
+    });
     return {
       handled: true,
       hueId: light.hueId,
@@ -615,6 +619,7 @@ class HueLocalManager extends EventEmitter {
 
     light.isOn = isOn;
     light.brightness = level;
+    this._publishLightChanged(light, { isOn, brightness: level });
     return {
       handled: true,
       hueId: light.hueId,
@@ -715,6 +720,18 @@ class HueLocalManager extends EventEmitter {
         source: options.source || 'hue_bridge',
         ts: Date.now()
       });
+      try {
+        const grp = this.groupsByName?.[this.normalizeName(scene.groupName)];
+        if (grp && Array.isArray(grp.lights)) {
+          for (const hueId of grp.lights) {
+            const lightObj = this.lightsById?.[String(hueId)];
+            if (lightObj) {
+              lightObj.isOn = true;
+              this._publishLightChanged(lightObj, { isOn: true });
+            }
+          }
+        }
+      } catch (_) {}
       return {
         success: true,
         scene: {
@@ -951,6 +968,16 @@ class HueLocalManager extends EventEmitter {
       lightsCount: targetV2LightIds.length,
       ts: Date.now()
     });
+    try {
+      const targetSet = new Set(targetV2LightIds.map(String));
+      for (const light of Object.values(this.lightsById || {})) {
+        const mappedV2 = light.v2Id || this.v2LightIdByHueId[String(light.hueId)] || String(light.hueId);
+        if (targetSet.has(String(mappedV2)) || targetSet.has(String(light.hueId))) {
+          if (targetEffect !== 'no_effect') light.isOn = true;
+          this._publishLightChanged(light);
+        }
+      }
+    } catch (_) {}
 
     return {
       success: true,
@@ -976,6 +1003,25 @@ class HueLocalManager extends EventEmitter {
     if (Array.isArray(lightObj.xy) && lightObj.xy.length >= 2) return true;
     const t = String(lightObj.type || '').toLowerCase();
     return (t.includes('extended color') || t.includes('color light')) && !t.includes('temperature');
+  }
+
+  _publishLightChanged(light, overrides = {}) {
+    if (!light) return;
+    try {
+      const kelvin = overrides.kelvin !== undefined
+        ? overrides.kelvin
+        : (light.ct ? Math.round(1000000 / light.ct) : null);
+      eventBus?.publish?.('hue:light_changed', {
+        source: 'hue-local',
+        lightId: light.hueId || light.id || light.v2Id || null,
+        name: light.name || null,
+        isOn: overrides.isOn !== undefined ? Boolean(overrides.isOn) : Boolean(light.isOn),
+        brightness: overrides.brightness !== undefined ? overrides.brightness : (light.brightness ?? null),
+        colorHex: overrides.colorHex !== undefined ? overrides.colorHex : (light.colorHex || null),
+        kelvin,
+        ts: Date.now()
+      });
+    } catch (_) {}
   }
 
   _updateLocalLightColorState(targetV2LightIds, { hex = null, xy = null, kelvin = null, brightness = null } = {}) {
@@ -1005,6 +1051,7 @@ class HueLocalManager extends EventEmitter {
         light.colormode = 'xy';
         light.colorHex = xyToRgb(xy.x, xy.y, 254);
       }
+      this._publishLightChanged(light, { kelvin: typeof kelvin === 'number' ? kelvin : undefined });
     }
   }
 
@@ -1497,6 +1544,28 @@ class HueLocalManager extends EventEmitter {
                 source: 'hue-sse'
               });
             }
+          }
+        } else if (item.type === 'light') {
+          const lightObj = Object.values(this.lightsById || {}).find(
+            (l) => String(l.v2Id) === String(item.id) || (item.id_v1 && `/lights/${l.hueId}` === item.id_v1)
+          );
+          if (lightObj) {
+            if (item.on && typeof item.on.on === 'boolean') {
+              lightObj.isOn = item.on.on;
+            }
+            if (item.dimming && typeof item.dimming.brightness === 'number') {
+              lightObj.brightness = Math.round(item.dimming.brightness);
+            }
+            if (item.color_temperature && typeof item.color_temperature.mirek === 'number') {
+              lightObj.ct = item.color_temperature.mirek;
+              lightObj.colormode = 'ct';
+              lightObj.colorHex = miredToRgb(item.color_temperature.mirek);
+            } else if (item.color?.xy && typeof item.color.xy.x === 'number' && typeof item.color.xy.y === 'number') {
+              lightObj.xy = [item.color.xy.x, item.color.xy.y];
+              lightObj.colormode = 'xy';
+              lightObj.colorHex = xyToRgb(item.color.xy.x, item.color.xy.y, 254);
+            }
+            this._publishLightChanged(lightObj);
           }
         }
       }

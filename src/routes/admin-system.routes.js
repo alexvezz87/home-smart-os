@@ -13,6 +13,7 @@ module.exports = function registerAdminSystemRoutes(app, services) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
     const PUSH_EVENTS = new Set([
@@ -29,7 +30,15 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'smartthings:tv_state_changed',
       'smartthings:soundbar_state_changed',
       'twinkly:state_changed',
-      'modules:changed'
+      'modules:changed',
+      'hue:light_changed',
+      'meross:state_changed',
+      'bosch:state_changed',
+      'climate:setpoint_changed',
+      'appliance:state_changed',
+      'volvo:state_changed',
+      'wallbox:state_changed',
+      'spatial:layout_changed'
     ]);
 
     const onEvent = (evt) => {
