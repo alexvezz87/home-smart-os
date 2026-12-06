@@ -8,11 +8,43 @@
 class DragEditorEngine {
   constructor() {
     this.editMode = false;
+    this.editorSubMode = 'pins'; // 'pins' | 'furniture'
+    this.selectedFurnitureId = null;
+    this.catalogOpen = false;
     this.isDragging = false;
     this.dragState = null;
+    this.furnDragState = null;
 
     this.onDragMoveBind = this.onDragMove.bind(this);
     this.endDragBind = this.endDrag.bind(this);
+    this.onFurnMoveBind = this.onFurnitureDragMove.bind(this);
+    this.endFurnDragBind = this.endFurnitureDrag.bind(this);
+  }
+
+  openFurnitureEditor() {
+    this.editMode = true;
+    this.editorSubMode = 'furniture';
+    this.catalogOpen = false;
+    if (window.floorplan) window.floorplan.render();
+    this.renderFurnitureStudioHud();
+  }
+
+  setEditorSubMode(mode) {
+    this.editorSubMode = mode === 'furniture' ? 'furniture' : 'pins';
+    if (this.editorSubMode === 'pins') {
+      this.catalogOpen = false;
+      this.selectedFurnitureId = null;
+    }
+    const hud = document.getElementById('drag-pin-live-hud');
+    if (hud) {
+      if (this.editMode && this.editorSubMode === 'pins') {
+        hud.classList.remove('hidden');
+      } else {
+        hud.classList.add('hidden');
+      }
+    }
+    if (window.floorplan) window.floorplan.render();
+    this.renderFurnitureStudioHud();
   }
 
   toggleEditMode() {
@@ -23,9 +55,9 @@ class DragEditorEngine {
 
     if (this.editMode) {
       if (typeof showToast === 'function') {
-        showToast('✋ Modalità Modifica Attiva: trascina i dispositivi sulla piantina per riposizionarli!', 'info');
+        showToast('✋ Modalità Modifica Attiva: sposta Pin o Arredi 2D!', 'info');
       }
-      if (hud) {
+      if (hud && this.editorSubMode === 'pins') {
         hud.classList.remove('hidden');
         hud.innerHTML = '<i class="fa-solid fa-up-down-left-right text-amber-400 mr-1.5"></i>Modalità Modifica Attiva: tocca o trascina qualsiasi pin per spostarlo.';
       }
@@ -56,6 +88,7 @@ class DragEditorEngine {
       window.floorplan.render();
     }
     this.renderUnplacedTray();
+    this.renderFurnitureStudioHud();
   }
 
   detectRoomFromSvgCoords(sx, sy) {
@@ -323,6 +356,345 @@ class DragEditorEngine {
     } catch (e) {
       showToast('Errore collocamento: ' + e.message, 'error');
     }
+  }
+
+  _escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (m) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[m]));
+  }
+
+  _getFurnitureItems() {
+    return window.homeData?.spatial?.furniture?.items || [];
+  }
+
+  _getSelectedFurniture() {
+    if (!this.selectedFurnitureId) return null;
+    return this._getFurnitureItems().find((f) => f.id === this.selectedFurnitureId) || null;
+  }
+
+  selectFurniture(id, evt = null) {
+    if (evt) evt.stopPropagation();
+    if (!this.editMode || this.editorSubMode !== 'furniture') return;
+    this.selectedFurnitureId = id;
+    this.catalogOpen = false;
+    if (window.floorplan) window.floorplan.render();
+    this.renderFurnitureStudioHud();
+  }
+
+  toggleCatalog() {
+    this.catalogOpen = !this.catalogOpen;
+    this.renderFurnitureStudioHud();
+  }
+
+  startFurnitureDrag(id, evt) {
+    if (!this.editMode || this.editorSubMode !== 'furniture') return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    const item = this._getFurnitureItems().find((f) => f.id === id);
+    if (!item) return;
+    this.selectedFurnitureId = id;
+    this.catalogOpen = false;
+
+    const svgPt = this.clientEventToSvgCoords(evt);
+    if (!svgPt) return;
+
+    this.furnDragState = {
+      id,
+      offsetX: item.cx - svgPt.x,
+      offsetY: item.cy - svgPt.y,
+      curX: item.cx,
+      curY: item.cy,
+      moved: false
+    };
+
+    window.addEventListener('mousemove', this.onFurnMoveBind);
+    window.addEventListener('mouseup', this.endFurnDragBind);
+    window.addEventListener('touchmove', this.onFurnMoveBind, { passive: false });
+    window.addEventListener('touchend', this.endFurnDragBind);
+  }
+
+  onFurnitureDragMove(evt) {
+    if (!this.furnDragState) return;
+    if (evt.cancelable) evt.preventDefault();
+    const svgPt = this.clientEventToSvgCoords(evt);
+    if (!svgPt) return;
+
+    const nx = Math.max(40, Math.min(920, +(svgPt.x + this.furnDragState.offsetX).toFixed(1)));
+    const ny = Math.max(40, Math.min(1260, +(svgPt.y + this.furnDragState.offsetY).toFixed(1)));
+    if (Math.abs(nx - this.furnDragState.curX) > 0.5 || Math.abs(ny - this.furnDragState.curY) > 0.5) {
+      this.furnDragState.moved = true;
+    }
+    this.furnDragState.curX = nx;
+    this.furnDragState.curY = ny;
+
+    const item = this._getFurnitureItems().find((f) => f.id === this.furnDragState.id);
+    if (item) {
+      item.cx = nx;
+      item.cy = ny;
+      item.room = this.detectRoomFromSvgCoords(nx, ny) || item.room;
+      const gEl = document.getElementById(`spatial-furn-group-${item.id}`);
+      if (gEl) {
+        gEl.setAttribute('transform', `translate(${nx}, ${ny}) rotate(${item.rotation || 0})`);
+      }
+    }
+  }
+
+  async endFurnitureDrag() {
+    window.removeEventListener('mousemove', this.onFurnMoveBind);
+    window.removeEventListener('mouseup', this.endFurnDragBind);
+    window.removeEventListener('touchmove', this.onFurnMoveBind);
+    window.removeEventListener('touchend', this.endFurnDragBind);
+
+    if (!this.furnDragState) return;
+    const st = { ...this.furnDragState };
+    this.furnDragState = null;
+    const item = this._getFurnitureItems().find((f) => f.id === st.id);
+    if (item && st.moved) {
+      await this.saveFurnitureItem(item);
+    } else if (window.floorplan) {
+      window.floorplan.render();
+    }
+  }
+
+  async saveFurnitureItem(item) {
+    try {
+      const res = await fetch('/api/spatial/furniture', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item)
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore salvataggio arredo');
+      if (window.homeData?.spatial?.furniture && Array.isArray(json.items)) {
+        window.homeData.spatial.furniture.items = json.items;
+      }
+      if (json.item?.id) this.selectedFurnitureId = json.item.id;
+      if (window.floorplan) window.floorplan.render();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('Errore arredo: ' + e.message, 'error');
+    }
+  }
+
+  async addFurnitureFromCatalog(type) {
+    const catalog = window.homeData?.spatial?.furniture?.catalog || {};
+    const spec = catalog[type];
+    if (!spec) return;
+    const focusedRoom = window.floorplan?.selectedRoom || null;
+    const roomCenters = {
+      'Camera da letto': [385, 185],
+      'Bagno Alex': [315, 405],
+      'Cameretta': [615, 355],
+      'Bagno Cinzia': [705, 525],
+      'Cabina armadio': [675, 675],
+      'Corridoio': [445, 490],
+      'Ingresso': [465, 715],
+      'Salone': [390, 960],
+      'Cucina': [640, 880],
+      'Box Auto': [130, 620]
+    };
+    const [cx, cy] = (focusedRoom && roomCenters[focusedRoom]) || [390, 960];
+    this.catalogOpen = false;
+    await this.saveFurnitureItem({
+      type,
+      label: spec.label,
+      cx,
+      cy,
+      width: spec.defaultWidth,
+      height: spec.defaultHeight,
+      rotation: 0
+    });
+    if (typeof showToast === 'function') showToast(`🛋️ "${spec.label}" aggiunto!`, 'success');
+  }
+
+  previewFurniturePatch(patch = {}, persist = false) {
+    const item = this._getSelectedFurniture();
+    if (!item) return;
+    if (patch.label !== undefined) item.label = String(patch.label).slice(0, 48);
+    if (patch.rotation !== undefined) {
+      const r = Number(patch.rotation);
+      if (Number.isFinite(r)) item.rotation = ((Math.round(r) % 360) + 360) % 360;
+    }
+    if (patch.width !== undefined) {
+      const w = Number(patch.width);
+      if (Number.isFinite(w)) item.width = Math.max(12, Math.min(360, +w.toFixed(1)));
+    }
+    if (patch.height !== undefined) {
+      const h = Number(patch.height);
+      if (Number.isFinite(h)) item.height = Math.max(12, Math.min(360, +h.toFixed(1)));
+    }
+    if (window.floorplan) window.floorplan.render();
+    if (persist) {
+      clearTimeout(this._furnSaveTimer);
+      this._furnSaveTimer = setTimeout(() => {
+        this.saveFurnitureItem(item);
+      }, 120);
+    }
+  }
+
+  async duplicateSelectedFurniture() {
+    const item = this._getSelectedFurniture();
+    if (!item) return;
+    const copy = {
+      ...item,
+      id: undefined,
+      label: `${item.label} (copia)`.slice(0, 48),
+      cx: Math.min(920, item.cx + 24),
+      cy: Math.min(1260, item.cy + 24)
+    };
+    await this.saveFurnitureItem(copy);
+  }
+
+  async deleteSelectedFurniture() {
+    const item = this._getSelectedFurniture();
+    if (!item) return;
+    try {
+      const res = await fetch(`/api/spatial/furniture/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore rimozione');
+      if (window.homeData?.spatial?.furniture && Array.isArray(json.items)) {
+        window.homeData.spatial.furniture.items = json.items;
+      }
+      this.selectedFurnitureId = null;
+      if (window.floorplan) window.floorplan.render();
+      if (typeof showToast === 'function') showToast(`🗑️ "${item.label}" eliminato.`, 'info');
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('Errore eliminazione: ' + e.message, 'error');
+    }
+  }
+
+  async resetFurnitureLayout(skipConfirm = false) {
+    if (!skipConfirm && !confirm('Ripristinare tutti gli arredi ai valori originali di fabbrica?')) return;
+    try {
+      const res = await fetch('/api/spatial/furniture/reset', { method: 'POST' });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Errore reset');
+      if (window.homeData?.spatial?.furniture && Array.isArray(json.items)) {
+        window.homeData.spatial.furniture.items = json.items;
+      }
+      this.selectedFurnitureId = null;
+      if (window.floorplan) window.floorplan.render();
+      if (typeof showToast === 'function') showToast('🔄 Arredi originali ripristinati!', 'success');
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('Errore reset arredi: ' + e.message, 'error');
+    }
+  }
+
+  renderFurnitureStudioHud() {
+    const hud = document.getElementById('furniture-studio-hud');
+    if (!hud) return;
+    if (!this.editMode) {
+      hud.classList.add('hidden');
+      hud.innerHTML = '';
+      return;
+    }
+
+    hud.classList.remove('hidden');
+    const isFurn = this.editorSubMode === 'furniture';
+    const sel = isFurn ? this._getSelectedFurniture() : null;
+    const categories = window.homeData?.spatial?.furniture?.categories || [];
+    const catalog = window.homeData?.spatial?.furniture?.catalog || {};
+
+    const catalogHtml = isFurn && this.catalogOpen ? `
+      <div class="mt-2 p-3 rounded-2xl bg-slate-950/95 border border-cyan-500/40 shadow-2xl max-h-[52vh] overflow-y-auto pointer-events-auto">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold text-cyan-300"><i class="fa-solid fa-couch mr-1.5"></i>Catalogo Arredi 2D/3D</span>
+          <button onclick="window.dragEditor.toggleCatalog()" class="text-slate-400 hover:text-white text-xs"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="space-y-3">
+          ${categories.map((cat) => {
+            const entries = Object.values(catalog).filter((c) => c.category === cat.id);
+            if (!entries.length) return '';
+            return `
+              <div>
+                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <i class="fa-solid ${cat.icon} mr-1"></i>${this._escapeHtml(cat.label)}
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                  ${entries.map((entry) => `
+                    <button onclick="window.dragEditor.addFurnitureFromCatalog('${entry.type}')"
+                            class="p-2 rounded-xl bg-slate-900 hover:bg-cyan-950/50 border border-slate-800 hover:border-cyan-500/50 text-left transition-all">
+                      <div class="text-[11px] font-semibold text-slate-200 truncate"><i class="fa-solid ${entry.icon} text-cyan-400 mr-1"></i>${this._escapeHtml(entry.label)}</div>
+                      <div class="text-[9px] text-slate-500 font-mono">${entry.defaultWidth}×${entry.defaultHeight} · h${entry.height3d}</div>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    const inspectorHtml = isFurn && sel ? `
+      <div class="mt-2 p-3 rounded-2xl bg-slate-950/95 border border-cyan-500/40 shadow-2xl pointer-events-auto max-w-md space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <input type="text" value="${this._escapeHtml(sel.label)}" maxlength="48"
+                 onchange="window.dragEditor.previewFurniturePatch({ label: this.value }, true)"
+                 class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-white focus:border-cyan-400 outline-none" />
+          <span class="px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-300 shrink-0">${this._escapeHtml(sel.room || 'Casa')}</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+          <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
+            <div class="text-[10px] text-slate-400 font-semibold">Rotazione (°)</div>
+            <div class="flex items-center gap-1">
+              <button onclick="window.dragEditor.previewFurniturePatch({ rotation: ${(sel.rotation || 0) - 45} }, true)" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">-45</button>
+              <input type="number" min="0" max="359" value="${sel.rotation || 0}"
+                     onchange="window.dragEditor.previewFurniturePatch({ rotation: this.value }, true)"
+                     class="w-12 px-1 py-1 rounded bg-slate-950 border border-slate-700 text-center text-white font-mono" />
+              <button onclick="window.dragEditor.previewFurniturePatch({ rotation: ${(sel.rotation || 0) + 45} }, true)" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">+45</button>
+              <button onclick="window.dragEditor.previewFurniturePatch({ rotation: ${(sel.rotation || 0) + 90} }, true)" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300">+90</button>
+            </div>
+          </div>
+          <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
+            <div class="text-[10px] text-slate-400 font-semibold">Larghezza</div>
+            <div class="flex items-center gap-1">
+              <button onclick="window.dragEditor.previewFurniturePatch({ width: ${sel.width - 5} }, true)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">-5</button>
+              <input type="number" min="12" max="360" value="${Math.round(sel.width)}"
+                     onchange="window.dragEditor.previewFurniturePatch({ width: this.value }, true)"
+                     class="w-14 px-1 py-1 rounded bg-slate-950 border border-slate-700 text-center text-white font-mono" />
+              <button onclick="window.dragEditor.previewFurniturePatch({ width: ${sel.width + 5} }, true)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">+5</button>
+            </div>
+          </div>
+          <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
+            <div class="text-[10px] text-slate-400 font-semibold">Profondità</div>
+            <div class="flex items-center gap-1">
+              <button onclick="window.dragEditor.previewFurniturePatch({ height: ${sel.height - 5} }, true)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">-5</button>
+              <input type="number" min="12" max="360" value="${Math.round(sel.height)}"
+                     onchange="window.dragEditor.previewFurniturePatch({ height: this.value }, true)"
+                     class="w-14 px-1 py-1 rounded bg-slate-950 border border-slate-700 text-center text-white font-mono" />
+              <button onclick="window.dragEditor.previewFurniturePatch({ height: ${sel.height + 5} }, true)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">+5</button>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button onclick="window.dragEditor.duplicateSelectedFurniture()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">📋 Duplica</button>
+          <button onclick="window.dragEditor.deleteSelectedFurniture()" class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-[11px] font-semibold">🗑️ Elimina</button>
+        </div>
+      </div>
+    ` : '';
+
+    hud.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl bg-slate-950/90 border border-amber-500/40 shadow-xl backdrop-blur-md pointer-events-auto">
+        <div class="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+          <button onclick="window.dragEditor.setEditorSubMode('pins')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${!isFurn ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}">📍 Dispositivi (Pin)</button>
+          <button onclick="window.dragEditor.setEditorSubMode('furniture')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${isFurn ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'}">🛋️ Arredi Casa</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          ${isFurn ? `
+            <button onclick="window.dragEditor.toggleCatalog()" class="px-2.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold transition-all">+ Aggiungi Arredo</button>
+            <button onclick="window.dragEditor.resetFurnitureLayout()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition-all">↺ Reset Arredi</button>
+          ` : ''}
+          <button onclick="window.dragEditor.toggleEditMode()" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-all">✓ Chiudi Editor</button>
+        </div>
+      </div>
+      ${catalogHtml}
+      ${inspectorHtml}
+    `;
   }
 }
 

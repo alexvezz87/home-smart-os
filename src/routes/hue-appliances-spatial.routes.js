@@ -683,6 +683,42 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     }
   });
 
+  app.get('/api/spatial/furniture', (req, res) => {
+    try {
+      const state = services.spatialEngine.getFurnitureState();
+      res.json({ success: true, ...state });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/spatial/furniture', (req, res) => {
+    try {
+      const result = services.spatialEngine.upsertFurnitureItem(req.body || {});
+      res.json({ success: true, ...result });
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  app.delete('/api/spatial/furniture/:id', (req, res) => {
+    try {
+      const result = services.spatialEngine.removeFurnitureItem(req.params.id);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/spatial/furniture/reset', (req, res) => {
+    try {
+      const result = services.spatialEngine.resetFurnitureLayout();
+      res.json({ success: true, ...result });
+    } catch (error) {
+      res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
   // 3. Toggle singolo dispositivo (on/off - luci, prese, purificatore)
   app.post('/api/device/:id/toggle', async (req, res) => {
     try {

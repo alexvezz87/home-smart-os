@@ -320,13 +320,20 @@ class AdminManager {
             <i class="fa-solid fa-map-pin text-amber-400 text-lg"></i>
             <div>
               <h3 class="text-base font-bold text-white">Digital Twin Blueprint Editor</h3>
-              <p class="text-xs text-slate-400">Configura le coordinate percentuali (x%, y%) e l'assegnazione automatica alle stanze</p>
+              <p class="text-xs text-slate-400">Posizionamento 58 pin, Furniture Studio arredi 2D/3D e assegnazione automatica alle stanze</p>
             </div>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button id="btn-toggle-edit-mode" onclick="window.dragEditor.toggleEditMode()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all flex items-center gap-1.5 active:scale-95">
               <i class="fa-solid fa-pen-ruler"></i>
               <span>${window.dragEditor?.editMode ? 'Blocca Piantina' : 'Modifica Piantina'}</span>
+            </button>
+            <button onclick="switchArea('home'); window.dragEditor?.openFurnitureEditor?.()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 transition-all flex items-center gap-1.5 active:scale-95">
+              <i class="fa-solid fa-couch"></i>
+              <span>Modifica Arredi</span>
+            </button>
+            <button onclick="window.dragEditor.resetFurnitureLayout()" class="px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition-all active:scale-95" title="Ripristina solo arredi di fabbrica">
+              <i class="fa-solid fa-chair mr-1"></i>Reset Solo Arredi
             </button>
             <button onclick="window.dragEditor.resetLayout()" class="px-3 py-2 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-all active:scale-95" title="Ripristina coordinate di fabbrica">
               <i class="fa-solid fa-rotate-left mr-1"></i>Reset Piantina

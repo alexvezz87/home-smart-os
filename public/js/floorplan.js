@@ -1735,32 +1735,186 @@ class FloorplanEngine {
     });
   }
 
+  renderFurnitureItemSvg(item, { strokeCol, fillSoft, fillAccent, isFurnEdit, selectedId }) {
+    const w = Math.max(12, Number(item.width) || 40);
+    const h = Math.max(12, Number(item.height) || 40);
+    const hw = +(w / 2).toFixed(1);
+    const hh = +(h / 2).toFixed(1);
+    const isSel = isFurnEdit && selectedId === item.id;
+    let body = '';
+
+    switch (item.type) {
+      case 'double_bed':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="6" fill="${fillAccent}" stroke-width="2" />
+          <rect x="${-hw}" y="${-hh}" width="${Math.min(16, w * 0.12)}" height="${h}" rx="3" fill="${strokeCol}" opacity="0.4" />
+          <rect x="${-hw + 18}" y="${-hh + 10}" width="${Math.max(14, w * 0.18)}" height="${Math.max(18, h * 0.36)}" rx="5" fill="${fillSoft}" />
+          <rect x="${-hw + 18}" y="${hh - 10 - Math.max(18, h * 0.36)}" width="${Math.max(14, w * 0.18)}" height="${Math.max(18, h * 0.36)}" rx="5" fill="${fillSoft}" />
+          <line x1="${-hw + w * 0.4}" y1="${-hh + 2}" x2="${-hw + w * 0.4}" y2="${hh - 2}" stroke-dasharray="4 3" />
+        `;
+        break;
+      case 'single_bed':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="5" fill="${fillAccent}" />
+          <rect x="${-hw + 6}" y="${-hh + 6}" width="${Math.max(14, w - 12)}" height="${Math.min(24, h * 0.22)}" rx="4" fill="${fillSoft}" />
+        `;
+        break;
+      case 'nightstand':
+        body = `<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillAccent}" />`;
+        break;
+      case 'wardrobe':
+      case 'walkin_rack':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="3" fill="${fillAccent}" />
+          ${w >= h
+            ? `<line x1="${-hw + 4}" y1="0" x2="${hw - 4}" y2="0" stroke-dasharray="3 3" />`
+            : `<line x1="0" y1="${-hh + 4}" x2="0" y2="${hh - 4}" stroke-dasharray="3 3" />`}
+        `;
+        break;
+      case 'desk_l': {
+        const armW = Math.round(w * 0.36);
+        const armH = Math.round(h * 0.56);
+        body = `<path d="M ${-hw} ${-hh} L ${hw} ${-hh} L ${hw} ${-hh + armH} L ${-hw + armW} ${-hh + armH} L ${-hw + armW} ${hh} L ${-hw} ${hh} Z" fill="${fillAccent}" />`;
+        break;
+      }
+      case 'sofa_l': {
+        const arm = Math.round(Math.min(w, h) * 0.3);
+        body = `<path d="M ${-hw} ${-hh} L ${hw} ${-hh} L ${hw} ${-hh + arm} L ${-hw + arm} ${-hh + arm} L ${-hw + arm} ${hh} L ${-hw} ${hh} Z" fill="${fillAccent}" stroke-width="2" />`;
+        break;
+      }
+      case 'sofa':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="8" fill="${fillAccent}" stroke-width="1.8" />
+          <line x1="${-hw + 6}" y1="${-hh + 10}" x2="${hw - 6}" y2="${-hh + 10}" stroke-dasharray="3 3" opacity="0.6" />
+        `;
+        break;
+      case 'rug':
+        body = `<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="8" fill="${fillSoft}" stroke-dasharray="4 4" />`;
+        break;
+      case 'tv_unit':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillAccent}" stroke-width="2" />
+          <line x1="${hw - 2}" y1="${-hh + 14}" x2="${hw - 2}" y2="${hh - 14}" stroke="#a855f7" stroke-width="4" />
+        `;
+        break;
+      case 'round_pouf':
+      case 'dining_table_round':
+      case 'outdoor_table':
+        body = `<circle cx="0" cy="0" r="${Math.min(hw, hh)}" fill="${fillAccent}" />`;
+        break;
+      case 'kitchen_l': {
+        const topH = Math.round(h * 0.19);
+        const sideW = Math.round(w * 0.23);
+        body = `<path d="M ${-hw} ${-hh} L ${hw} ${-hh} L ${hw} ${hh} L ${hw - sideW} ${hh} L ${hw - sideW} ${-hh + topH} L ${-hw} ${-hh + topH} Z" fill="${fillAccent}" stroke-width="1.8" />`;
+        break;
+      }
+      case 'stove_unit':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillSoft}" />
+          <circle cx="${-hw * 0.4}" cy="${-hh * 0.4}" r="5.5" />
+          <circle cx="${hw * 0.4}" cy="${-hh * 0.4}" r="5.5" />
+          <circle cx="${-hw * 0.4}" cy="${hh * 0.4}" r="5.5" />
+          <circle cx="${hw * 0.4}" cy="${hh * 0.4}" r="5.5" />
+        `;
+        break;
+      case 'sink_unit':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillAccent}" />
+          <rect x="${-hw + 5}" y="${-hh + 5}" width="${w - 10}" height="${h - 10}" rx="3" fill="${fillSoft}" />
+        `;
+        break;
+      case 'shower':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillAccent}" />
+          <line x1="${-hw}" y1="${-hh}" x2="${hw}" y2="${hh}" stroke-opacity="0.4" />
+          <line x1="${hw}" y1="${-hh}" x2="${-hw}" y2="${hh}" stroke-opacity="0.4" />
+        `;
+        break;
+      case 'bathtub':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="10" fill="${fillAccent}" />
+          <rect x="${-hw + 8}" y="${-hh + 10}" width="${w - 16}" height="${h - 20}" rx="18" fill="${fillSoft}" />
+        `;
+        break;
+      case 'vanity_double':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillAccent}" />
+          <circle cx="${-hw * 0.45}" cy="0" r="${Math.min(10, hh * 0.65)}" />
+          <circle cx="${hw * 0.45}" cy="0" r="${Math.min(10, hh * 0.65)}" />
+        `;
+        break;
+      case 'vanity_single':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillSoft}" />
+          <ellipse cx="0" cy="0" rx="${Math.max(6, hw * 0.55)}" ry="${Math.max(8, hh * 0.58)}" />
+        `;
+        break;
+      case 'washer_dryer':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="6" fill="${fillAccent}" stroke-width="1.8" />
+          <circle cx="0" cy="0" r="${Math.min(hw, hh) * 0.62}" fill="none" stroke-dasharray="4 2" />
+        `;
+        break;
+      case 'garage_shelf':
+      case 'workbench':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="2" fill="${fillAccent}" />
+          <line x1="${-hw}" y1="${-hh * 0.35}" x2="${hw}" y2="${-hh * 0.35}" stroke-dasharray="3 2" />
+          <line x1="${-hw}" y1="${hh * 0.35}" x2="${hw}" y2="${hh * 0.35}" stroke-dasharray="3 2" />
+        `;
+        break;
+      case 'planter':
+        body = `<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="rgba(16, 185, 129, 0.25)" stroke="#10b981" />`;
+        break;
+      case 'boiler_cabinet':
+      case 'custom_box':
+        body = `
+          <rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="4" fill="${fillAccent}" stroke-width="1.8" />
+          <text x="0" y="4" text-anchor="middle" fill="${strokeCol}" font-size="10" font-weight="bold" stroke="none">${this.escapeSvgText((item.label || '').slice(0, 12))}</text>
+        `;
+        break;
+      default:
+        body = `<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="6" fill="${fillAccent}" />`;
+        break;
+    }
+
+    const interactiveAttrs = isFurnEdit
+      ? `class="cursor-move" pointer-events="all" onmousedown="window.dragEditor.startFurnitureDrag('${item.id}', event)" ontouchstart="window.dragEditor.startFurnitureDrag('${item.id}', event)" onclick="window.dragEditor.selectFurniture('${item.id}', event)"`
+      : '';
+    const selRect = isSel
+      ? `<rect x="${-hw - 4}" y="${-hh - 4}" width="${w + 8}" height="${h + 8}" rx="6" fill="none" stroke="#22d3ee" stroke-width="2" stroke-dasharray="5 3" />`
+      : '';
+
+    return `
+      <g id="spatial-furn-group-${item.id}" data-furn-id="${item.id}" transform="translate(${item.cx}, ${item.cy}) rotate(${item.rotation || 0})" ${interactiveAttrs}>
+        ${selRect}
+        ${body}
+      </g>
+    `;
+  }
+
   buildVectorFurniture(isCad, isLight, pins = []) {
     const strokeCol = isCad ? '#38bdf8' : isLight ? '#64748b' : '#94a3b8';
     const fillSoft = isCad ? 'rgba(14, 116, 144, 0.18)' : isLight ? 'rgba(226, 232, 240, 0.7)' : 'rgba(15, 23, 42, 0.55)';
     const fillAccent = isCad ? 'rgba(56, 189, 248, 0.22)' : isLight ? 'rgba(203, 213, 225, 0.85)' : 'rgba(30, 41, 59, 0.75)';
     const op = isCad ? '0.65' : '0.85';
     const showBoxAuto = this.isBoxAutoVisible(pins);
+    const isFurnEdit = Boolean(window.dragEditor?.editMode && window.dragEditor?.editorSubMode === 'furniture');
+    const selectedId = window.dragEditor?.selectedFurnitureId || null;
+
     const evPin = Array.isArray(pins) ? pins.find((p) => p.category === 'ev') : null;
     const carPresent = !evPin || evPin.isAtHome !== false || evPin.cableConnected || evPin.isCharging;
     const isCharging = Boolean(evPin && evPin.isCharging);
     const boxAutoSvg = showBoxAuto ? `
-        <!-- Pertinenza Box Auto -->
+        <!-- Pertinenza Box Auto (Stallo & Telemetria Dinamica #57/#58) -->
         <rect x="86" y="550" width="88" height="176" rx="6" fill="none" stroke="${strokeCol}" stroke-dasharray="6 5" opacity="0.45" />
-        <!-- Scaffalatura fondo sinistra -->
-        <rect x="62" y="506" width="50" height="28" rx="2" fill="${fillAccent}" />
-        <line x1="62" y1="515" x2="112" y2="515" stroke-dasharray="3 2" />
-        <line x1="62" y1="524" x2="112" y2="524" stroke-dasharray="3 2" />
-        <!-- Wallbox ABB parete fondo destra -->
         <rect x="146" y="504" width="20" height="12" rx="2.5" fill="#0f172a" stroke="${isCharging ? '#10b981' : '#38bdf8'}" stroke-width="1.6" />
         ${carPresent ? `
-          <!-- Volvo EX30 Top-Down Silhouette -->
           <g>
             <rect x="92" y="558" width="76" height="160" rx="18" fill="${isLight ? '#334155' : '#1e293b'}" stroke="${isCharging ? '#10b981' : '#38bdf8'}" stroke-width="1.8" />
             <rect x="100" y="582" width="60" height="24" rx="6" fill="rgba(56, 189, 248, 0.25)" stroke="${strokeCol}" stroke-width="1" />
             <rect x="102" y="610" width="56" height="62" rx="8" fill="rgba(15, 23, 42, 0.85)" stroke="#64748b" stroke-width="1" />
             <rect x="104" y="676" width="52" height="18" rx="5" fill="rgba(56, 189, 248, 0.2)" stroke="${strokeCol}" stroke-width="1" />
-            <!-- Fari Thor's Hammer stilizzati -->
             <line x1="97" y1="564" x2="110" y2="564" stroke="#e0f2fe" stroke-width="2.2" />
             <line x1="150" y1="564" x2="163" y2="564" stroke="#e0f2fe" stroke-width="2.2" />
           </g>
@@ -1774,76 +1928,23 @@ class FloorplanEngine {
         `}
     ` : '';
 
+    const items = (window.homeData?.spatial?.furniture?.items || [])
+      .filter((item) => item.room !== 'Box Auto' || showBoxAuto)
+      .slice()
+      .sort((a, b) => (a.zOrder ?? 1) - (b.zOrder ?? 1));
+
+    const dynamicFurnitureSvg = items.map((item) => this.renderFurnitureItemSvg(item, {
+      strokeCol,
+      fillSoft,
+      fillAccent,
+      isFurnEdit,
+      selectedId
+    })).join('');
+
     return `
-      <g opacity="${op}" pointer-events="none" stroke="${strokeCol}" stroke-width="1.5" fill="${fillSoft}">
-        <!-- Camera da Letto -->
-        <rect x="248" y="75" width="38" height="36" rx="4" fill="${fillAccent}" />
-        <rect x="248" y="118" width="142" height="122" rx="6" fill="${fillAccent}" stroke-width="2" />
-        <rect x="248" y="118" width="14" height="122" rx="3" fill="${strokeCol}" opacity="0.4" />
-        <rect x="268" y="128" width="26" height="44" rx="5" fill="${fillSoft}" />
-        <rect x="268" y="186" width="26" height="44" rx="5" fill="${fillSoft}" />
-        <line x1="305" y1="120" x2="305" y2="238" stroke-dasharray="4 3" />
-        <rect x="248" y="247" width="38" height="36" rx="4" fill="${fillAccent}" />
-        <rect x="488" y="70" width="36" height="150" rx="3" fill="${fillAccent}" />
-        <line x1="506" y1="70" x2="506" y2="220" stroke-dasharray="3 3" />
-
-        <!-- Balcone Nord -->
-        <rect x="532" y="192" width="50" height="58" fill="${fillAccent}" stroke-width="2" />
-        <text x="557" y="226" text-anchor="middle" fill="${strokeCol}" font-size="13" font-weight="bold" stroke="none">C.T.</text>
-        <rect x="716" y="72" width="14" height="155" rx="4" fill="rgba(16, 185, 129, 0.25)" stroke="#10b981" />
-
-        <!-- Bagno Alex -->
-        <rect x="246" y="326" width="68" height="62" rx="4" fill="${fillAccent}" />
-        <line x1="246" y1="326" x2="314" y2="388" stroke-opacity="0.4" />
-        <line x1="314" y1="326" x2="246" y2="388" stroke-opacity="0.4" />
-        <rect x="246" y="405" width="36" height="48" rx="4" />
-        <ellipse cx="264" cy="429" rx="10" ry="14" />
-        <rect x="318" y="424" width="58" height="58" rx="6" fill="${fillAccent}" stroke-width="1.8" />
-        <circle cx="347" cy="453" r="18" fill="none" stroke-dasharray="4 2" />
-
-        <!-- Cameretta -->
-        <path d="M 500 258 L 635 258 L 635 302 L 548 302 L 548 335 L 500 335 Z" fill="${fillAccent}" />
-        <circle cx="585" cy="316" r="14" />
-        <rect x="668" y="264" width="60" height="115" rx="5" fill="${fillAccent}" />
-        <rect x="674" y="270" width="48" height="24" rx="4" />
-
-        <!-- Bagno Cinzia -->
-        <rect x="742" y="462" width="66" height="122" rx="10" fill="${fillAccent}" />
-        <rect x="750" y="472" width="50" height="102" rx="18" />
-        <rect x="625" y="460" width="82" height="34" rx="4" fill="${fillAccent}" />
-        <circle cx="648" cy="477" r="10" /><circle cx="684" cy="477" r="10" />
-        <rect x="635" y="552" width="24" height="34" rx="6" />
-        <rect x="672" y="552" width="24" height="34" rx="6" />
-
-        <!-- Cabina Armadio & Ripostiglio -->
-        <rect x="458" y="524" width="22" height="134" rx="2" fill="${fillAccent}" />
-        <rect x="550" y="598" width="255" height="34" rx="3" fill="${fillAccent}" />
-        <rect x="550" y="718" width="255" height="34" rx="3" fill="${fillAccent}" />
-        <rect x="645" y="660" width="65" height="30" rx="8" />
-
-        <!-- Salone -->
-        <rect x="285" y="815" width="135" height="135" rx="8" fill="${fillSoft}" stroke-dasharray="4 4" />
-        <path d="M 244 785 L 405 785 L 405 832 L 292 832 L 292 945 L 244 945 Z" fill="${fillAccent}" stroke-width="2" />
-        <rect x="322" y="855" width="68" height="44" rx="6" fill="${fillAccent}" />
-        <rect x="332" y="940" width="108" height="68" rx="8" fill="${fillAccent}" stroke-width="1.8" />
-        <rect x="514" y="828" width="20" height="175" rx="4" fill="${fillAccent}" stroke-width="2" />
-        <line x1="528" y1="845" x2="528" y2="985" stroke="#a855f7" stroke-width="4" />
-        <circle cx="276" cy="1172" r="24" fill="${fillAccent}" />
-        <rect x="542" y="1090" width="92" height="18" rx="3" fill="${fillAccent}" />
-        <rect x="550" y="1022" width="42" height="42" rx="10" fill="${fillAccent}" />
-
-        <!-- Cucina -->
-        <path d="M 544 764 L 742 764 L 742 1004 L 696 1004 L 696 808 L 544 808 Z" fill="${fillAccent}" stroke-width="1.8" />
-        <rect x="702" y="865" width="34" height="54" rx="4" fill="${fillSoft}" />
-        <circle cx="712" cy="880" r="6" /><circle cx="726" cy="880" r="6" />
-        <circle cx="712" cy="904" r="6" /><circle cx="726" cy="904" r="6" />
-        <rect x="605" y="768" width="64" height="32" rx="4" />
-        <circle cx="640" cy="904" r="38" fill="${fillAccent}" />
-
-        <!-- Balcone Sud -->
-        <circle cx="692" cy="1155" r="22" fill="${fillAccent}" />
-        <rect x="550" y="1202" width="185" height="14" rx="4" fill="rgba(16, 185, 129, 0.25)" stroke="#10b981" />
-        ${boxAutoSvg}
+      <g opacity="${op}" pointer-events="${isFurnEdit ? 'auto' : 'none'}" stroke="${strokeCol}" stroke-width="1.5" fill="${fillSoft}">
+        ${dynamicFurnitureSvg}
+        <g pointer-events="none">${boxAutoSvg}</g>
       </g>
     `;
   }
@@ -2424,7 +2525,7 @@ class FloorplanEngine {
                 stroke="#22d3ee"
                 stroke-width="2" />
 
-          <g clip-path="url(#focused-room-clip)" pointer-events="none">
+          <g clip-path="url(#focused-room-clip)" pointer-events="${isEditMode && window.dragEditor?.editorSubMode === 'furniture' ? 'auto' : 'none'}">
             ${radarConesSvg}
             ${furnitureSvg}
             ${daylightSvg}
@@ -2732,9 +2833,14 @@ class FloorplanEngine {
 
         <!-- Live Drag HUD se in modalità modifica -->
         <div id="drag-pin-live-hud" class="hidden absolute top-14 left-4 right-4 z-20 p-2.5 rounded-xl bg-slate-900/90 border border-amber-500/50 text-xs text-amber-200 text-center shadow-lg backdrop-blur-md"></div>
+        <div id="furniture-studio-hud" class="hidden absolute top-3 left-3 right-3 z-30 pointer-events-none"></div>
 
-        <!-- Controlli Zoom Flottanti (In basso a destra) -->
+        <!-- Controlli Zoom & Modifica 2D Flottanti (In basso a destra) -->
         <div class="absolute bottom-3 right-3 z-20 flex items-center gap-1 bg-slate-900/80 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl">
+          <button onclick="window.dragEditor?.toggleEditMode?.()" class="px-2.5 h-8 rounded-xl ${isEditMode ? 'bg-amber-500 text-slate-950 font-bold' : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200'} flex items-center gap-1.5 text-[11px] transition-all active:scale-95" title="Modifica Pin e Arredi 2D">
+            <i class="fa-solid fa-pen-ruler text-xs"></i>
+            <span class="hidden sm:inline">${isEditMode ? 'Chiudi 2D' : 'Modifica 2D'}</span>
+          </button>
           <button onclick="window.floorplan.zoomIn()" class="w-8 h-8 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition-all active:scale-95" title="Ingrandisci Piantina">
             <i class="fa-solid fa-plus text-xs"></i>
           </button>
@@ -2849,7 +2955,7 @@ class FloorplanEngine {
             ${blueprintBodySvg}
 
             <!-- Layer 7: Pin dei Dispositivi Interattivi -->
-            <g id="svg-layer-pins">${pinsSvg}</g>
+            <g id="svg-layer-pins" pointer-events="${isEditMode && window.dragEditor?.editorSubMode === 'furniture' ? 'none' : 'auto'}" opacity="${isEditMode && window.dragEditor?.editorSubMode === 'furniture' ? '0.35' : '1'}">${pinsSvg}</g>
 
           </svg>
         </div>
@@ -2864,6 +2970,7 @@ class FloorplanEngine {
     this.syncLeftSidebarControls();
     this.renderRightDrawer();
     this.updateClockDom();
+    window.dragEditor?.renderFurnitureStudioHud?.();
   }
 
   renderRightDrawer(onlyUpdateList = false) {
