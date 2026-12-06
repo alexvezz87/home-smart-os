@@ -1053,12 +1053,9 @@ module.exports = {
         { t: 450, Th: 18.5, name: 0 },  // 07:30 -> 18.5°C
         { t: 1320, Th: 17.5, name: 0 }  // 22:00 -> 17.5°C
       ],
-      // 2: Bagni (zn4 Bagno Cinzia, zn6 Bagno Alex) - max 20.5°C
+      // 2: Bagni (zn4 Bagno Cinzia, zn6 Bagno Alex) - attenuazione ECO (stufette elettriche dedicate)
       2: [
-        { t: 390, Th: 20.5, name: 0 },  // 06:30 -> 20.5°C
-        { t: 570, Th: 18.5, name: 0 },  // 09:30 -> 18.5°C
-        { t: 1110, Th: 20.5, name: 0 }, // 18:30 -> 20.5°C
-        { t: 1230, Th: 18.5, name: 0 }, // 20:30 -> 18.5°C
+        { t: 390, Th: 18.5, name: 0 },  // 06:30 -> 18.5°C
         { t: 1350, Th: 17.5, name: 0 }  // 22:30 -> 17.5°C
       ],
       // 3: Cucina (zn9) - max 20.0°C
