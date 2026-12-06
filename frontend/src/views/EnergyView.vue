@@ -43,6 +43,9 @@ const tabs = computed(() => {
   const list = [
     { id: 'overview', label: 'Panoramica & 3 kW', icon: 'fa-gauge-high', color: 'text-amber-400' }
   ];
+  if (isModOn('meross_plugs') || isModOn('abb_wallbox')) {
+    list.push({ id: 'electricity', label: 'Elettricità & Storico', icon: 'fa-chart-column', color: 'text-cyan-400' });
+  }
   if (isModOn('bosch_climate')) {
     list.push({ id: 'gas', label: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', color: 'text-rose-400' });
   }
@@ -292,6 +295,146 @@ const plugDailyChartOptions = {
   }
 };
 
+const ELEC_PALETTE = [
+  'rgba(34, 211, 238, 0.85)',
+  'rgba(99, 102, 241, 0.85)',
+  'rgba(16, 185, 129, 0.85)',
+  'rgba(245, 158, 11, 0.85)',
+  'rgba(244, 63, 94, 0.85)',
+  'rgba(168, 85, 247, 0.85)',
+  'rgba(59, 130, 246, 0.85)',
+  'rgba(20, 184, 166, 0.85)',
+  'rgba(249, 115, 22, 0.85)',
+  'rgba(236, 72, 153, 0.85)',
+  'rgba(132, 204, 22, 0.85)'
+];
+
+const electricityRatePerKwh = computed(() => {
+  const k = store.electricityHistory?.kpis;
+  if (k && Number(k.totalKwh) > 0 && Number(k.totalCostEur) > 0) {
+    return Number(k.totalCostEur) / Number(k.totalKwh);
+  }
+  return Number(store.tariff?.priceKwh) || 0.24;
+});
+
+const electricityChartData = computed(() => {
+  const eh = store.electricityHistory;
+  const series = eh?.series;
+  if (!series || !Array.isArray(series.labels)) return { labels: [], datasets: [] };
+
+  const isEur = store.electricityUnit === 'eur';
+  const rate = electricityRatePerKwh.value;
+  const bands = store.tariff?.allBands || { F1: 0.25, F2: 0.24, F3: 0.21 };
+  const datasets = [];
+
+  if (store.electricityGroupBy === 'band') {
+    const f1 = (series.byBand?.F1 || []).map((v) => (isEur ? +(v * (Number(bands.F1) || rate)).toFixed(3) : v));
+    const f2 = (series.byBand?.F2 || []).map((v) => (isEur ? +(v * (Number(bands.F2) || rate)).toFixed(3) : v));
+    const f3 = (series.byBand?.F3 || []).map((v) => (isEur ? +(v * (Number(bands.F3) || rate)).toFixed(3) : v));
+    datasets.push(
+      { type: 'bar', label: 'Fascia F1 (Punta)', data: f1, backgroundColor: 'rgba(244, 63, 94, 0.8)', stack: 'elec', borderRadius: 2 },
+      { type: 'bar', label: 'Fascia F2 (Intermedia)', data: f2, backgroundColor: 'rgba(245, 158, 11, 0.8)', stack: 'elec', borderRadius: 2 },
+      { type: 'bar', label: 'Fascia F3 (Economica)', data: f3, backgroundColor: 'rgba(16, 185, 129, 0.8)', stack: 'elec', borderRadius: 2 }
+    );
+  } else {
+    const devs = Array.isArray(series.byDevice) ? series.byDevice : [];
+    devs.forEach((d, idx) => {
+      datasets.push({
+        type: 'bar',
+        label: d.name,
+        data: (d.data || []).map((v) => (isEur ? +(v * rate).toFixed(3) : v)),
+        backgroundColor: ELEC_PALETTE[idx % ELEC_PALETTE.length],
+        stack: 'elec',
+        borderRadius: 2
+      });
+    });
+  }
+
+  if (store.electricityIncludeWallbox && Array.isArray(series.wallboxSeries) && series.wallboxSeries.some((v) => v > 0)) {
+    datasets.push({
+      type: 'bar',
+      label: 'Wallbox EV',
+      data: series.wallboxSeries.map((v) => (isEur ? +(v * rate).toFixed(3) : v)),
+      backgroundColor: 'rgba(52, 211, 153, 0.9)',
+      stack: 'elec',
+      borderRadius: 2
+    });
+  }
+
+  if (store.electricityTimeframe === 'day' && Array.isArray(series.peakW) && series.peakW.some((v) => v > 0)) {
+    datasets.push({
+      type: 'line',
+      label: 'Picco (W)',
+      data: series.peakW,
+      yAxisID: 'yPeak',
+      borderColor: '#f59e0b',
+      backgroundColor: 'rgba(245, 158, 11, 0.15)',
+      borderWidth: 2,
+      pointRadius: 2,
+      tension: 0.3
+    });
+  }
+
+  return { labels: series.labels, datasets };
+});
+
+const electricityChartOptions = computed(() => {
+  const isDay = store.electricityTimeframe === 'day';
+  const unit = store.electricityUnit === 'eur' ? '€' : 'kWh';
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: {
+        labels: { color: '#cbd5e1', boxWidth: 10, font: { size: 10 } }
+      }
+    },
+    scales: {
+      x: { stacked: true, ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(51, 65, 85, 0.3)' } },
+      y: {
+        stacked: true,
+        title: { display: true, text: unit, color: '#94a3b8', font: { size: 10 } },
+        ticks: { color: '#94a3b8', font: { size: 10 } },
+        grid: { color: 'rgba(51, 65, 85, 0.3)' }
+      },
+      ...(isDay ? {
+        yPeak: {
+          position: 'right',
+          title: { display: true, text: 'Picco W', color: '#f59e0b', font: { size: 10 } },
+          ticks: { color: '#fbbf24', font: { size: 10 } },
+          grid: { drawOnChartArea: false }
+        }
+      } : {})
+    }
+  };
+});
+
+const electricityProfileChartData = computed(() => {
+  const hours = store.electricityHistory?.hourlyProfile?.hours || [];
+  return {
+    labels: hours.map((h) => `${String(h.hour).padStart(2, '0')}h`),
+    datasets: [
+      {
+        label: 'Media (W)',
+        data: hours.map((h) => h.avgW || 0),
+        backgroundColor: hours.map((h) => (h.hour >= 1 && h.hour <= 5 ? 'rgba(99, 102, 241, 0.8)' : 'rgba(34, 211, 238, 0.8)')),
+        borderRadius: 3
+      }
+    ]
+  };
+});
+
+const electricityProfileChartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: { legend: { display: false } },
+  scales: {
+    x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(51, 65, 85, 0.25)' } },
+    y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(51, 65, 85, 0.25)' } }
+  }
+};
+
 const boschUnitRatio = computed(() => {
   const c = store.boschChartComputed;
   return c.sumTotM3 > 0 ? (c.sumCostEur / c.sumTotM3) : c.defaultTariff;
@@ -474,9 +617,11 @@ function activePlugLive(plug) {
                     <div class="text-xs text-slate-300 font-mono">~{{ store.overviewStats.gasCostToday.toFixed(2) }} €</div>
                   </div>
                   <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
-                    <div class="text-[11px] text-slate-400">Elettricità Stimata Oggi</div>
+                    <div class="text-[11px] text-slate-400">
+                      {{ store.overviewStats.hasMeasuredElec ? 'Elettricità Misurata Oggi' : 'Elettricità Stimata Oggi' }}
+                    </div>
                     <div class="text-lg font-bold text-cyan-400 font-mono">{{ store.overviewStats.estElecKwh }} kWh</div>
-                    <div class="text-xs text-slate-300 font-mono">~{{ store.overviewStats.elecCostToday.toFixed(2) }} €</div>
+                    <div class="text-xs text-slate-300 font-mono">{{ store.overviewStats.hasMeasuredElec ? '' : '~' }}{{ store.overviewStats.elecCostToday.toFixed(2) }} €</div>
                   </div>
                   <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
                     <div class="text-[11px] text-slate-400">Mix Spesa Oggi</div>
@@ -568,6 +713,300 @@ function activePlugLive(plug) {
                       </span>
                     </div>
                   </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- 1b. ELETTRICITÀ & STORICO -->
+            <template v-else-if="tab.id === 'electricity'">
+              <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-3">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      v-for="tf in [
+                        { id: 'day', label: 'Giorno' },
+                        { id: 'week', label: 'Settimana' },
+                        { id: 'month', label: 'Mese' },
+                        { id: 'year', label: 'Anno' },
+                        { id: 'years', label: 'Anni' }
+                      ]"
+                      :key="tf.id"
+                      type="button"
+                      @click="store.setElectricityTimeframe(tf.id)"
+                      :class="store.electricityTimeframe === tf.id
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                      class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition"
+                    >
+                      {{ tf.label }}
+                    </button>
+                  </div>
+
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5">
+                      <button
+                        type="button"
+                        @click="store.setElectricityUnit('kwh')"
+                        :class="store.electricityUnit === 'kwh' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                        class="px-2.5 py-1 rounded text-xs font-semibold"
+                      >kWh</button>
+                      <button
+                        type="button"
+                        @click="store.setElectricityUnit('eur')"
+                        :class="store.electricityUnit === 'eur' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                        class="px-2.5 py-1 rounded text-xs font-semibold"
+                      >€</button>
+                    </div>
+
+                    <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5">
+                      <button
+                        type="button"
+                        @click="store.setElectricityGroupBy('device')"
+                        :class="store.electricityGroupBy === 'device' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                        class="px-2.5 py-1 rounded text-xs font-semibold"
+                      >Per Dispositivo</button>
+                      <button
+                        type="button"
+                        @click="store.setElectricityGroupBy('band')"
+                        :class="store.electricityGroupBy === 'band' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                        class="px-2.5 py-1 rounded text-xs font-semibold"
+                      >Per Fascia F1-F2-F3</button>
+                    </div>
+
+                    <button
+                      type="button"
+                      @click="store.toggleElectricityWallbox()"
+                      :class="store.electricityIncludeWallbox
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                      class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition"
+                    >
+                      🚗 Includi Wallbox EV
+                    </button>
+
+                    <div v-if="store.electricityTimeframe !== 'years'" class="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                      <button
+                        type="button"
+                        :disabled="!store.electricityHistory?.period?.prevDate"
+                        @click="store.navigateElectricityPeriod(-1)"
+                        class="text-slate-400 hover:text-white disabled:opacity-30 px-1"
+                      ><i class="fa-solid fa-chevron-left text-xs"></i></button>
+                      <span class="text-xs font-mono text-white min-w-[100px] text-center">{{ store.electricityHistory?.period?.label || '--' }}</span>
+                      <button
+                        type="button"
+                        :disabled="!store.electricityHistory?.period?.canGoNext"
+                        @click="store.navigateElectricityPeriod(1)"
+                        class="text-slate-400 hover:text-white disabled:opacity-30 px-1"
+                      ><i class="fa-solid fa-chevron-right text-xs"></i></button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Badges stato sensori & archivio JSON -->
+                <div class="flex items-center gap-2 flex-wrap text-[11px]">
+                  <span class="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-semibold">
+                    Sensori attivi nel periodo: {{ store.electricityHistory?.kpis?.activeSensorsCount ?? 0 }}
+                  </span>
+                  <span
+                    v-if="store.electricityHistory?.archiveInfo?.usedArchive"
+                    class="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold"
+                  >
+                    📦 Include Archivio JSON ({{ store.electricityHistory.archiveInfo.archivedDaysCount }} gg oltre {{ store.electricityHistory.archiveInfo.retentionDays }}gg)
+                  </span>
+                  <span v-if="store.electricityLoading" class="text-slate-400">
+                    <i class="fa-solid fa-spinner fa-spin mr-1"></i>Caricamento storico...
+                  </span>
+                  <span v-if="store.electricityError" class="text-rose-400">{{ store.electricityError }}</span>
+                </div>
+
+                <!-- Grafico Principale -->
+                <div class="h-72 relative">
+                  <Bar
+                    v-if="electricityChartData.labels.length > 0"
+                    :data="electricityChartData"
+                    :options="electricityChartOptions"
+                  />
+                  <div v-else class="h-full flex items-center justify-center text-xs text-slate-500">
+                    Nessun campione elettrico registrato per il periodo selezionato.
+                  </div>
+                </div>
+
+                <!-- KPI Strip -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Totale Periodo</div>
+                    <div class="text-sm font-bold text-cyan-300 font-mono">{{ fmtIt(store.electricityHistory?.kpis?.totalKwh || 0, 2) }} kWh</div>
+                    <div class="text-[11px] text-slate-400 font-mono">{{ fmtIt(store.electricityHistory?.kpis?.totalCostEur || 0, 2) }} €</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Media Giornaliera</div>
+                    <div class="text-sm font-bold text-white font-mono">{{ fmtIt(store.electricityHistory?.kpis?.avgDailyKwh || 0, 2) }} kWh/g</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Picco Massima Potenza</div>
+                    <div class="text-sm font-bold text-amber-300 font-mono">{{ store.electricityHistory?.kpis?.peakW || 0 }} W</div>
+                    <div class="text-[10px] text-slate-500 font-mono truncate">{{ store.electricityHistory?.kpis?.peakAt || '--' }}</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Wallbox EV (Separata)</div>
+                    <div class="text-sm font-bold text-emerald-300 font-mono">{{ fmtIt(store.electricityHistory?.kpis?.wallboxKwh || 0, 2) }} kWh</div>
+                    <div class="text-[11px] text-slate-400 font-mono">{{ fmtIt(store.electricityHistory?.kpis?.wallboxCostEur || 0, 2) }} €</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Picchi & Quiete (00-23) + Baseload Notturno -->
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div class="lg:col-span-2 glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                  <div class="flex items-center justify-between flex-wrap gap-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">📊 Profilo Orario Medio "Picchi &amp; Quiete" (00–23)</h4>
+                    <span class="text-[11px] text-slate-400 font-mono">
+                      Picchi: {{ (store.electricityHistory?.hourlyProfile?.peakHours || []).map((h) => `${String(h).padStart(2, '0')}:00`).join(', ') || '--' }}
+                    </span>
+                  </div>
+                  <div class="h-44 relative">
+                    <Bar :data="electricityProfileChartData" :options="electricityProfileChartOptions" />
+                  </div>
+                </div>
+
+                <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🌙 Baseload Notturno (01:00–05:00)</h4>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Baseload Totale</div>
+                    <div class="text-xl font-black text-white font-mono">{{ store.electricityHistory?.hourlyProfile?.baseload?.totalW || 0 }} W</div>
+                    <div class="text-[11px] text-slate-400 font-mono">~{{ fmtIt(store.electricityHistory?.hourlyProfile?.baseload?.totalAnnualEur || 0, 2) }} €/anno</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/20">
+                    <div class="text-[11px] text-cyan-300 font-semibold">❄️ Essenziale Always-ON (Frigo + Freezer)</div>
+                    <div class="text-sm font-bold text-white font-mono">{{ store.electricityHistory?.hourlyProfile?.baseload?.essentialAlwaysOnW || 0 }} W</div>
+                    <div class="text-[11px] text-slate-400 font-mono">~{{ fmtIt(store.electricityHistory?.hourlyProfile?.baseload?.essentialAnnualEur || 0, 2) }} €/anno</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-amber-950/30 border border-amber-500/20">
+                    <div class="text-[11px] text-amber-300 font-semibold">🧛 Standby Comprimibile</div>
+                    <div class="text-sm font-bold text-white font-mono">{{ store.electricityHistory?.hourlyProfile?.baseload?.compressibleStandbyW || 0 }} W</div>
+                    <div class="text-[11px] text-slate-400 font-mono">~{{ fmtIt(store.electricityHistory?.hourlyProfile?.baseload?.compressibleAnnualEur || 0, 2) }} €/anno</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Ripartizione F1/F2/F3 + Simulatore F3 & Classifica Dispositivi -->
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">⚡ Ripartizione Fasce ARERA &amp; Simulatore F3</h4>
+                  <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/20">
+                      <div class="text-[11px] text-rose-300 font-bold">F1 (Punta)</div>
+                      <div class="text-sm font-bold text-white font-mono">{{ fmtIt(store.electricityHistory?.tariffBreakdown?.F1?.kwh || 0, 2) }} kWh</div>
+                      <div class="text-[10px] text-slate-400">{{ store.electricityHistory?.tariffBreakdown?.F1?.pct || 0 }}%</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/20">
+                      <div class="text-[11px] text-amber-300 font-bold">F2 (Intermedia)</div>
+                      <div class="text-sm font-bold text-white font-mono">{{ fmtIt(store.electricityHistory?.tariffBreakdown?.F2?.kwh || 0, 2) }} kWh</div>
+                      <div class="text-[10px] text-slate-400">{{ store.electricityHistory?.tariffBreakdown?.F2?.pct || 0 }}%</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/20">
+                      <div class="text-[11px] text-emerald-300 font-bold">F3 (Economica)</div>
+                      <div class="text-sm font-bold text-white font-mono">{{ fmtIt(store.electricityHistory?.tariffBreakdown?.F3?.kwh || 0, 2) }} kWh</div>
+                      <div class="text-[10px] text-slate-400">{{ store.electricityHistory?.tariffBreakdown?.F3?.pct || 0 }}%</div>
+                    </div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30 text-xs space-y-1">
+                    <div class="font-semibold text-emerald-300">
+                      💡 Simulatore Risparmio "Sposta in F3":
+                      <span class="font-mono text-white">~{{ fmtIt(store.electricityHistory?.tariffBreakdown?.shiftToF3AnnualSavingsEur || 0, 2) }} €/anno</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400">
+                      Calcolato esclusivamente sui carichi differibili (<strong>Lavatrice, Asciugatrice, Lavastoviglie</strong>:
+                      {{ fmtIt(store.electricityHistory?.tariffBreakdown?.shiftableKwh || 0, 2) }} kWh in F1/F2 nel periodo).
+                    </p>
+                  </div>
+                </div>
+
+                <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🏆 Classifica Dispositivi nel Periodo</h4>
+                  <div v-if="(store.electricityHistory?.topDevices || []).length === 0" class="text-xs text-slate-500">
+                    Nessun dispositivo con consumi registrati nel periodo.
+                  </div>
+                  <div v-else class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                    <div
+                      v-for="dev in store.electricityHistory.topDevices"
+                      :key="`${dev.source}-${dev.deviceId}`"
+                      class="p-2 rounded-xl bg-slate-900/75 border border-slate-800 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div class="min-w-0">
+                        <div class="font-semibold text-white truncate">
+                          {{ dev.name }}
+                          <span v-if="dev.isAlwaysOn" class="ml-1 text-[10px] text-cyan-300">❄️ Always-ON</span>
+                          <span v-if="dev.isWallbox" class="ml-1 text-[10px] text-emerald-300">🚗 EV</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400">{{ dev.room || dev.source }} · Picco {{ dev.peakW }} W</div>
+                      </div>
+                      <div class="text-right font-mono shrink-0">
+                        <div class="text-cyan-300 font-bold">{{ fmtIt(dev.kwh, 2) }} kWh ({{ dev.sharePercent }}%)</div>
+                        <div class="text-[10px] text-slate-400">{{ fmtIt(dev.costEur, 2) }} €</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Controllo Incrociato Bolletta Dolomiti - Wallbox ABB = Casa Reale -->
+              <div
+                v-if="store.electricityHistory?.crossCheck"
+                class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3"
+              >
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    🧾 Controllo Incrociato: Bolletta Dolomiti − Wallbox ABB = Consumo Casa Reale
+                  </h4>
+                  <span
+                    v-if="store.electricityHistory.crossCheck.isBimonthlySplit"
+                    class="px-2 py-0.5 rounded-full text-[10px] bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-semibold"
+                  >
+                    Split bolletta bimestrale (50% / mese)
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Bolletta Dolomiti</div>
+                    <div class="text-sm font-bold text-white font-mono">{{ fmtIt(store.electricityHistory.crossCheck.billTotalKwh, 1) }} kWh</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">− Wallbox ABB</div>
+                    <div class="text-sm font-bold text-emerald-300 font-mono">{{ fmtIt(store.electricityHistory.crossCheck.wallboxKwh, 1) }} kWh</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">= Casa Reale</div>
+                    <div class="text-sm font-bold text-cyan-300 font-mono">{{ fmtIt(store.electricityHistory.crossCheck.realHouseKwh, 1) }} kWh</div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Copertura Sensori</div>
+                    <div class="text-sm font-bold text-amber-300 font-mono">{{ store.electricityHistory.crossCheck.coveragePercent }}%</div>
+                  </div>
+                </div>
+
+                <div class="space-y-1.5">
+                  <div class="h-3 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div
+                      class="bg-cyan-400 h-full"
+                      :style="{ width: store.electricityHistory.crossCheck.coveragePercent + '%' }"
+                    ></div>
+                    <div
+                      class="bg-slate-600 h-full"
+                      :style="{ width: Math.max(0, 100 - store.electricityHistory.crossCheck.coveragePercent) + '%' }"
+                    ></div>
+                  </div>
+                  <div class="flex items-center justify-between text-[11px] text-slate-400 flex-wrap gap-2">
+                    <span>Prese Monitorate: <strong class="text-cyan-300 font-mono">{{ fmtIt(store.electricityHistory.crossCheck.monitoredHouseKwh, 1) }} kWh</strong></span>
+                    <span>Quota Non Monitorata: <strong class="text-slate-200 font-mono">{{ fmtIt(store.electricityHistory.crossCheck.unmonitoredHouseKwh, 1) }} kWh</strong></span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    Quota non monitorata tipica: {{ store.electricityHistory.crossCheck.unmonitoredHint }}.
+                    <span v-if="!store.electricityHistory.crossCheck.hasBillsData" class="text-amber-300">
+                      (Nessuna bolletta Dolomiti sincronizzata per i mesi del periodo.)
+                    </span>
+                  </p>
                 </div>
               </div>
             </template>

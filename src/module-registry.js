@@ -177,7 +177,7 @@ const MODULES_CATALOG = [
     pins: [7, 19, 22, 28, 32, 47, 48, 53, 54, 55, 56],
     serviceStatusIds: ['meross'],
     aiTools: ['controlMerossPlug'],
-    serviceKeys: ['merossEnergy'],
+    serviceKeys: ['merossEnergy', 'electricityHistory', 'electricityArchiver'],
     adminTab: 'energy',
     adminCard: 'meross-plugs'
   },

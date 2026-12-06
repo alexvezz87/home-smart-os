@@ -217,7 +217,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'meross_plugs',
     targetSelector: '[data-admin-card="meross-plugs"]',
     icon: 'fa-plug',
-    keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer'
+    keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer storico consumi elettricità picchi quiete baseload archivio json retention'
   },
   {
     id: 'dolomiti-bills',

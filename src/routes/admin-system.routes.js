@@ -470,6 +470,47 @@ module.exports = function registerAdminSystemRoutes(app, services) {
     }
   });
 
+  app.get('/api/admin/electricity/archives', (req, res) => {
+    try {
+      const electricityArchiver = services.electricityArchiver || require('../electricity-archiver');
+      res.json({
+        success: true,
+        archives: electricityArchiver.listArchives(),
+        status: electricityArchiver.getStatus()
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/admin/electricity/archives/:fileName', (req, res) => {
+    try {
+      const electricityArchiver = services.electricityArchiver || require('../electricity-archiver');
+      const { fileName } = req.params;
+      const isDownload = req.query.download === '1';
+      if (isDownload) {
+        const rawRes = electricityArchiver.readArchive(fileName, { raw: true });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${rawRes.fileName}"`);
+        return res.send(rawRes.content);
+      }
+      const archive = electricityArchiver.readArchive(fileName);
+      return res.json({ success: true, archive });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/admin/electricity/archive-now', async (req, res) => {
+    try {
+      const electricityArchiver = services.electricityArchiver || require('../electricity-archiver');
+      const result = await electricityArchiver.archiveAndPrune();
+      res.json({ success: true, ...result, status: electricityArchiver.getStatus() });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
   // 2. Cronologia eventi
   app.get('/api/history', (req, res) => {
     try {

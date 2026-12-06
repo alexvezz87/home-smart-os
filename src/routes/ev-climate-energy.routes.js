@@ -609,7 +609,34 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
     try {
       const snapshot = await services.mcp.getHomeSnapshot().catch(() => ({ devices: [] }));
       const summary = services.merossEnergy.getIntelligenceSummary(snapshot.devices || []);
+      if (services.electricityHistory && typeof services.electricityHistory.getTodaySummary === 'function') {
+        summary.todayMeasured = await services.electricityHistory.getTodaySummary().catch(() => summary.todayMeasured || null);
+      }
       res.json({ success: true, data: summary });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/energy/electricity/history', async (req, res) => {
+    try {
+      const eh = services.electricityHistory || require('../electricity-history');
+      const timeframe = String(req.query.timeframe || 'day');
+      const date = req.query.date ? String(req.query.date) : null;
+      const includeWallbox = req.query.includeWallbox === '1' || req.query.includeWallbox === 'true';
+      const data = await eh.getAnalytics({ timeframe, date, includeWallbox });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/energy/electricity/backfill', async (req, res) => {
+    try {
+      const eh = services.electricityHistory || require('../electricity-history');
+      const merossRes = await eh.backfillFromConsumptionX();
+      const wallboxRes = await eh.backfillFromWallboxSync();
+      res.json({ success: true, merossRes, wallboxRes });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
     }

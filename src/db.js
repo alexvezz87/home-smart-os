@@ -22,6 +22,8 @@ class DatabaseManager {
     this.pool = null;
     this.isInitialized = false;
     this.memoryCache = new Map();
+    this.memoryElectricityHourly = new Map();
+    this.memoryElectricityDaily = new Map();
     this.forcedMode = null;
     this.activeMode = null;
     this.activeHost = null;
@@ -285,6 +287,51 @@ class DatabaseManager {
         sample_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         payload LONGTEXT NOT NULL,
         INDEX idx_room_temp_ts (ts)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+      `CREATE TABLE IF NOT EXISTS electricity_hourly_stats (
+        source VARCHAR(24) NOT NULL,
+        device_id VARCHAR(96) NOT NULL,
+        hour_key VARCHAR(16) NOT NULL,
+        date_key VARCHAR(10) NOT NULL,
+        hour_num TINYINT NOT NULL,
+        device_name VARCHAR(120) NOT NULL,
+        room VARCHAR(80) DEFAULT '',
+        kwh DOUBLE NOT NULL DEFAULT 0,
+        avg_w DOUBLE NOT NULL DEFAULT 0,
+        peak_w DOUBLE NOT NULL DEFAULT 0,
+        min_w DOUBLE NOT NULL DEFAULT 0,
+        samples_count INT NOT NULL DEFAULT 0,
+        tariff_band VARCHAR(4) NOT NULL DEFAULT 'F2',
+        cost_eur DOUBLE NOT NULL DEFAULT 0,
+        is_always_on TINYINT(1) NOT NULL DEFAULT 0,
+        include_in_house_sum TINYINT(1) NOT NULL DEFAULT 1,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (source, device_id, hour_key),
+        INDEX idx_elec_hourly_date (date_key),
+        INDEX idx_elec_hourly_src_dev_date (source, device_id, date_key)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+      `CREATE TABLE IF NOT EXISTS electricity_daily_stats (
+        source VARCHAR(24) NOT NULL,
+        device_id VARCHAR(96) NOT NULL,
+        date_key VARCHAR(10) NOT NULL,
+        device_name VARCHAR(120) NOT NULL,
+        room VARCHAR(80) DEFAULT '',
+        kwh DOUBLE NOT NULL DEFAULT 0,
+        kwh_f1 DOUBLE NOT NULL DEFAULT 0,
+        kwh_f2 DOUBLE NOT NULL DEFAULT 0,
+        kwh_f3 DOUBLE NOT NULL DEFAULT 0,
+        peak_w DOUBLE NOT NULL DEFAULT 0,
+        min_w DOUBLE NOT NULL DEFAULT 0,
+        avg_w DOUBLE NOT NULL DEFAULT 0,
+        cost_eur DOUBLE NOT NULL DEFAULT 0,
+        is_always_on TINYINT(1) NOT NULL DEFAULT 0,
+        include_in_house_sum TINYINT(1) NOT NULL DEFAULT 1,
+        reconciled_source VARCHAR(32) NOT NULL DEFAULT 'samples',
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (source, device_id, date_key),
+        INDEX idx_elec_daily_date (date_key)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
     ];
 
@@ -294,7 +341,7 @@ class DatabaseManager {
     try {
       await this.pool.query('ALTER TABLE activity_logs ADD INDEX idx_activity_created_at (created_at)');
     } catch (_) {}
-    console.log('[TiDB DB] Tabelle kv_store, energy_history_store, activity_logs e room_temp_history verificate.');
+    console.log('[TiDB DB] Tabelle kv_store, energy_history_store, activity_logs, room_temp_history ed electricity_*_stats verificate.');
   }
 
   /**
@@ -619,6 +666,322 @@ class DatabaseManager {
   }
 
   /**
+   * Upsert incrementale orario anti-perdita ai riavvii intra-ora (con fallback in-memory)
+   */
+  async upsertElectricityHourlyDelta(rows = []) {
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+    const normalized = rows
+      .filter((r) => r && r.source && r.device_id && r.hour_key && r.date_key)
+      .map((r) => ({
+        source: String(r.source).slice(0, 24),
+        device_id: String(r.device_id).slice(0, 96),
+        hour_key: String(r.hour_key).slice(0, 16),
+        date_key: String(r.date_key).slice(0, 10),
+        hour_num: Math.max(0, Math.min(23, Number(r.hour_num) || 0)),
+        device_name: String(r.device_name || r.device_id).slice(0, 120),
+        room: String(r.room || '').slice(0, 80),
+        kwh: Math.max(0, Number(r.kwh) || 0),
+        avg_w: Math.max(0, Number(r.avg_w) || 0),
+        peak_w: Math.max(0, Number(r.peak_w) || 0),
+        min_w: Math.max(0, Number(r.min_w) || 0),
+        samples_count: Math.max(0, Math.round(Number(r.samples_count) || 0)),
+        tariff_band: ['F1', 'F2', 'F3'].includes(r.tariff_band) ? r.tariff_band : 'F2',
+        cost_eur: Math.max(0, Number(r.cost_eur) || 0),
+        is_always_on: r.is_always_on ? 1 : 0,
+        include_in_house_sum: r.include_in_house_sum === false || r.include_in_house_sum === 0 ? 0 : 1
+      }));
+
+    if (normalized.length === 0) return 0;
+
+    if (!this.pool) {
+      for (const row of normalized) {
+        const key = `${row.source}|${row.device_id}|${row.hour_key}`;
+        const prev = this.memoryElectricityHourly.get(key);
+        if (!prev) {
+          this.memoryElectricityHourly.set(key, { ...row });
+        } else {
+          const totalSamples = prev.samples_count + row.samples_count;
+          const nextAvgW = totalSamples > 0
+            ? ((prev.avg_w * prev.samples_count) + (row.avg_w * row.samples_count)) / totalSamples
+            : prev.avg_w;
+          const nextMinW = prev.samples_count === 0
+            ? row.min_w
+            : Math.min(prev.min_w, row.min_w);
+          this.memoryElectricityHourly.set(key, {
+            ...prev,
+            device_name: row.device_name,
+            room: row.room,
+            kwh: prev.kwh + row.kwh,
+            avg_w: nextAvgW,
+            peak_w: Math.max(prev.peak_w, row.peak_w),
+            min_w: nextMinW,
+            samples_count: totalSamples,
+            tariff_band: row.tariff_band,
+            cost_eur: prev.cost_eur + row.cost_eur,
+            is_always_on: row.is_always_on,
+            include_in_house_sum: row.include_in_house_sum
+          });
+        }
+      }
+      return normalized.length;
+    }
+
+    const batchSize = 200;
+    let affected = 0;
+    for (let i = 0; i < normalized.length; i += batchSize) {
+      const batch = normalized.slice(i, i + batchSize);
+      const values = batch.map((r) => [
+        r.source, r.device_id, r.hour_key, r.date_key, r.hour_num,
+        r.device_name, r.room, r.kwh, r.avg_w, r.peak_w, r.min_w,
+        r.samples_count, r.tariff_band, r.cost_eur, r.is_always_on, r.include_in_house_sum
+      ]);
+      const [res] = await this.pool.query(
+        `INSERT INTO electricity_hourly_stats
+          (source, device_id, hour_key, date_key, hour_num, device_name, room, kwh, avg_w, peak_w, min_w, samples_count, tariff_band, cost_eur, is_always_on, include_in_house_sum)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE
+          device_name = VALUES(device_name),
+          room = VALUES(room),
+          kwh = kwh + VALUES(kwh),
+          avg_w = ((avg_w * samples_count) + (VALUES(avg_w) * VALUES(samples_count))) / GREATEST(1, samples_count + VALUES(samples_count)),
+          peak_w = GREATEST(peak_w, VALUES(peak_w)),
+          min_w = CASE WHEN samples_count = 0 THEN VALUES(min_w) ELSE LEAST(min_w, VALUES(min_w)) END,
+          samples_count = samples_count + VALUES(samples_count),
+          tariff_band = VALUES(tariff_band),
+          cost_eur = cost_eur + VALUES(cost_eur),
+          is_always_on = VALUES(is_always_on),
+          include_in_house_sum = VALUES(include_in_house_sum)`,
+        [values]
+      );
+      affected += Number(res?.affectedRows || batch.length);
+    }
+    return affected;
+  }
+
+  /**
+   * Upsert giornaliero non distruttivo (preserva kwh massimo e ripartizione fasce da campioni reali)
+   */
+  async upsertElectricityDaily(rows = []) {
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+    const normalized = rows
+      .filter((r) => r && r.source && r.device_id && r.date_key)
+      .map((r) => ({
+        source: String(r.source).slice(0, 24),
+        device_id: String(r.device_id).slice(0, 96),
+        date_key: String(r.date_key).slice(0, 10),
+        device_name: String(r.device_name || r.device_id).slice(0, 120),
+        room: String(r.room || '').slice(0, 80),
+        kwh: Math.max(0, Number(r.kwh) || 0),
+        kwh_f1: Math.max(0, Number(r.kwh_f1) || 0),
+        kwh_f2: Math.max(0, Number(r.kwh_f2) || 0),
+        kwh_f3: Math.max(0, Number(r.kwh_f3) || 0),
+        peak_w: Math.max(0, Number(r.peak_w) || 0),
+        min_w: Math.max(0, Number(r.min_w) || 0),
+        avg_w: Math.max(0, Number(r.avg_w) || 0),
+        cost_eur: Math.max(0, Number(r.cost_eur) || 0),
+        is_always_on: r.is_always_on ? 1 : 0,
+        include_in_house_sum: r.include_in_house_sum === false || r.include_in_house_sum === 0 ? 0 : 1,
+        reconciled_source: String(r.reconciled_source || 'samples').slice(0, 32)
+      }));
+
+    if (normalized.length === 0) return 0;
+
+    if (!this.pool) {
+      for (const row of normalized) {
+        const key = `${row.source}|${row.device_id}|${row.date_key}`;
+        const prev = this.memoryElectricityDaily.get(key);
+        if (!prev) {
+          this.memoryElectricityDaily.set(key, { ...row });
+        } else {
+          const prevHasSampleBands = prev.reconciled_source === 'samples' && (prev.kwh_f1 + prev.kwh_f2 + prev.kwh_f3) > 0;
+          const keepPrevBands = prevHasSampleBands && row.reconciled_source !== 'samples';
+          this.memoryElectricityDaily.set(key, {
+            ...prev,
+            device_name: row.device_name,
+            room: row.room,
+            kwh: Math.max(prev.kwh, row.kwh),
+            kwh_f1: keepPrevBands ? prev.kwh_f1 : row.kwh_f1,
+            kwh_f2: keepPrevBands ? prev.kwh_f2 : row.kwh_f2,
+            kwh_f3: keepPrevBands ? prev.kwh_f3 : row.kwh_f3,
+            peak_w: Math.max(prev.peak_w, row.peak_w),
+            min_w: prev.min_w <= 0 ? row.min_w : (row.min_w <= 0 ? prev.min_w : Math.min(prev.min_w, row.min_w)),
+            avg_w: row.avg_w > 0 ? row.avg_w : prev.avg_w,
+            cost_eur: Math.max(prev.cost_eur, row.cost_eur),
+            is_always_on: row.is_always_on,
+            include_in_house_sum: row.include_in_house_sum,
+            reconciled_source: keepPrevBands ? prev.reconciled_source : row.reconciled_source
+          });
+        }
+      }
+      return normalized.length;
+    }
+
+    const batchSize = 200;
+    let affected = 0;
+    for (let i = 0; i < normalized.length; i += batchSize) {
+      const batch = normalized.slice(i, i + batchSize);
+      const values = batch.map((r) => [
+        r.source, r.device_id, r.date_key, r.device_name, r.room,
+        r.kwh, r.kwh_f1, r.kwh_f2, r.kwh_f3, r.peak_w, r.min_w, r.avg_w,
+        r.cost_eur, r.is_always_on, r.include_in_house_sum, r.reconciled_source
+      ]);
+      const [res] = await this.pool.query(
+        `INSERT INTO electricity_daily_stats
+          (source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE
+          device_name = VALUES(device_name),
+          room = VALUES(room),
+          kwh = GREATEST(kwh, VALUES(kwh)),
+          kwh_f1 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f1 ELSE VALUES(kwh_f1) END,
+          kwh_f2 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f2 ELSE VALUES(kwh_f2) END,
+          kwh_f3 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f3 ELSE VALUES(kwh_f3) END,
+          peak_w = GREATEST(peak_w, VALUES(peak_w)),
+          min_w = CASE WHEN min_w <= 0 THEN VALUES(min_w) WHEN VALUES(min_w) <= 0 THEN min_w ELSE LEAST(min_w, VALUES(min_w)) END,
+          avg_w = CASE WHEN VALUES(avg_w) > 0 THEN VALUES(avg_w) ELSE avg_w END,
+          cost_eur = GREATEST(cost_eur, VALUES(cost_eur)),
+          is_always_on = VALUES(is_always_on),
+          include_in_house_sum = VALUES(include_in_house_sum),
+          reconciled_source = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN reconciled_source ELSE VALUES(reconciled_source) END`,
+        [values]
+      );
+      affected += Number(res?.affectedRows || batch.length);
+    }
+    return affected;
+  }
+
+  async queryElectricityHourly({ startDate, endDate, source = null } = {}) {
+    if (!this.pool) {
+      return Array.from(this.memoryElectricityHourly.values())
+        .filter((r) => (!startDate || r.date_key >= startDate) && (!endDate || r.date_key <= endDate) && (!source || r.source === source))
+        .sort((a, b) => a.hour_key.localeCompare(b.hour_key) || a.device_id.localeCompare(b.device_id));
+    }
+    try {
+      const clauses = [];
+      const params = [];
+      if (startDate) { clauses.push('date_key >= ?'); params.push(startDate); }
+      if (endDate) { clauses.push('date_key <= ?'); params.push(endDate); }
+      if (source) { clauses.push('source = ?'); params.push(source); }
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const [rows] = await this.pool.query(
+        `SELECT source, device_id, hour_key, date_key, hour_num, device_name, room, kwh, avg_w, peak_w, min_w, samples_count, tariff_band, cost_eur, is_always_on, include_in_house_sum
+         FROM electricity_hourly_stats ${where}
+         ORDER BY hour_key ASC, device_id ASC`,
+        params
+      );
+      return rows;
+    } catch (err) {
+      console.warn('[TiDB DB] Errore queryElectricityHourly:', err.message);
+      return [];
+    }
+  }
+
+  async queryElectricityDaily({ startDate, endDate, source = null } = {}) {
+    if (!this.pool) {
+      return Array.from(this.memoryElectricityDaily.values())
+        .filter((r) => (!startDate || r.date_key >= startDate) && (!endDate || r.date_key <= endDate) && (!source || r.source === source))
+        .sort((a, b) => a.date_key.localeCompare(b.date_key) || a.device_id.localeCompare(b.device_id));
+    }
+    try {
+      const clauses = [];
+      const params = [];
+      if (startDate) { clauses.push('date_key >= ?'); params.push(startDate); }
+      if (endDate) { clauses.push('date_key <= ?'); params.push(endDate); }
+      if (source) { clauses.push('source = ?'); params.push(source); }
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const [rows] = await this.pool.query(
+        `SELECT source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source
+         FROM electricity_daily_stats ${where}
+         ORDER BY date_key ASC, device_id ASC`,
+        params
+      );
+      return rows;
+    } catch (err) {
+      console.warn('[TiDB DB] Errore queryElectricityDaily:', err.message);
+      return [];
+    }
+  }
+
+  async getElectricityDataBefore(cutoffDateKey) {
+    if (!cutoffDateKey) return { hourlyRows: [], dailyRows: [] };
+    if (!this.pool) {
+      const hourlyRows = Array.from(this.memoryElectricityHourly.values())
+        .filter((r) => r.date_key < cutoffDateKey)
+        .sort((a, b) => a.date_key.localeCompare(b.date_key) || a.hour_key.localeCompare(b.hour_key));
+      const dailyRows = Array.from(this.memoryElectricityDaily.values())
+        .filter((r) => r.date_key < cutoffDateKey)
+        .sort((a, b) => a.date_key.localeCompare(b.date_key));
+      return { hourlyRows, dailyRows };
+    }
+    try {
+      const [hourlyRows] = await this.pool.query(
+        `SELECT source, device_id, hour_key, date_key, hour_num, device_name, room, kwh, avg_w, peak_w, min_w, samples_count, tariff_band, cost_eur, is_always_on, include_in_house_sum
+         FROM electricity_hourly_stats WHERE date_key < ?
+         ORDER BY date_key ASC, hour_key ASC, device_id ASC`,
+        [cutoffDateKey]
+      );
+      const [dailyRows] = await this.pool.query(
+        `SELECT source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source
+         FROM electricity_daily_stats WHERE date_key < ?
+         ORDER BY date_key ASC, device_id ASC`,
+        [cutoffDateKey]
+      );
+      return { hourlyRows, dailyRows };
+    } catch (err) {
+      console.warn('[TiDB DB] Errore getElectricityDataBefore:', err.message);
+      return { hourlyRows: [], dailyRows: [] };
+    }
+  }
+
+  async deleteElectricityDataByDates(dateKeys = []) {
+    if (!Array.isArray(dateKeys) || dateKeys.length === 0) {
+      return { deletedHourly: 0, deletedDaily: 0 };
+    }
+    const cleanDates = Array.from(new Set(dateKeys.map((d) => String(d || '').trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))));
+    if (cleanDates.length === 0) return { deletedHourly: 0, deletedDaily: 0 };
+
+    if (!this.pool) {
+      const set = new Set(cleanDates);
+      let deletedHourly = 0;
+      let deletedDaily = 0;
+      for (const [k, v] of this.memoryElectricityHourly.entries()) {
+        if (set.has(v.date_key)) {
+          this.memoryElectricityHourly.delete(k);
+          deletedHourly += 1;
+        }
+      }
+      for (const [k, v] of this.memoryElectricityDaily.entries()) {
+        if (set.has(v.date_key)) {
+          this.memoryElectricityDaily.delete(k);
+          deletedDaily += 1;
+        }
+      }
+      return { deletedHourly, deletedDaily };
+    }
+
+    let deletedHourly = 0;
+    let deletedDaily = 0;
+    const batchSize = 200;
+    for (let i = 0; i < cleanDates.length; i += batchSize) {
+      const batch = cleanDates.slice(i, i + batchSize);
+      const placeholders = batch.map(() => '?').join(',');
+      const [resH] = await this.pool.query(
+        `DELETE FROM electricity_hourly_stats WHERE date_key IN (${placeholders})`,
+        batch
+      );
+      const [resD] = await this.pool.query(
+        `DELETE FROM electricity_daily_stats WHERE date_key IN (${placeholders})`,
+        batch
+      );
+      deletedHourly += Number(resH?.affectedRows || 0);
+      deletedDaily += Number(resD?.affectedRows || 0);
+    }
+    return { deletedHourly, deletedDaily };
+  }
+
+  /**
    * Recupera i log recenti da activity_logs
    */
   async getRecentLogs(limit = 50) {
@@ -743,6 +1106,322 @@ class DatabaseManager {
       deleted += Number(res?.affectedRows || 0);
     }
     return deleted;
+  }
+
+  /**
+   * Upsert incrementale orario anti-perdita ai riavvii intra-ora (con fallback in-memory)
+   */
+  async upsertElectricityHourlyDelta(rows = []) {
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+    const normalized = rows
+      .filter((r) => r && r.source && r.device_id && r.hour_key && r.date_key)
+      .map((r) => ({
+        source: String(r.source).slice(0, 24),
+        device_id: String(r.device_id).slice(0, 96),
+        hour_key: String(r.hour_key).slice(0, 16),
+        date_key: String(r.date_key).slice(0, 10),
+        hour_num: Math.max(0, Math.min(23, Number(r.hour_num) || 0)),
+        device_name: String(r.device_name || r.device_id).slice(0, 120),
+        room: String(r.room || '').slice(0, 80),
+        kwh: Math.max(0, Number(r.kwh) || 0),
+        avg_w: Math.max(0, Number(r.avg_w) || 0),
+        peak_w: Math.max(0, Number(r.peak_w) || 0),
+        min_w: Math.max(0, Number(r.min_w) || 0),
+        samples_count: Math.max(0, Math.round(Number(r.samples_count) || 0)),
+        tariff_band: ['F1', 'F2', 'F3'].includes(r.tariff_band) ? r.tariff_band : 'F2',
+        cost_eur: Math.max(0, Number(r.cost_eur) || 0),
+        is_always_on: r.is_always_on ? 1 : 0,
+        include_in_house_sum: r.include_in_house_sum === false || r.include_in_house_sum === 0 ? 0 : 1
+      }));
+
+    if (normalized.length === 0) return 0;
+
+    if (!this.pool) {
+      for (const row of normalized) {
+        const key = `${row.source}|${row.device_id}|${row.hour_key}`;
+        const prev = this.memoryElectricityHourly.get(key);
+        if (!prev) {
+          this.memoryElectricityHourly.set(key, { ...row });
+        } else {
+          const totalSamples = prev.samples_count + row.samples_count;
+          const nextAvgW = totalSamples > 0
+            ? ((prev.avg_w * prev.samples_count) + (row.avg_w * row.samples_count)) / totalSamples
+            : prev.avg_w;
+          const nextMinW = prev.samples_count === 0
+            ? row.min_w
+            : Math.min(prev.min_w, row.min_w);
+          this.memoryElectricityHourly.set(key, {
+            ...prev,
+            device_name: row.device_name,
+            room: row.room,
+            kwh: prev.kwh + row.kwh,
+            avg_w: nextAvgW,
+            peak_w: Math.max(prev.peak_w, row.peak_w),
+            min_w: nextMinW,
+            samples_count: totalSamples,
+            tariff_band: row.tariff_band,
+            cost_eur: prev.cost_eur + row.cost_eur,
+            is_always_on: row.is_always_on,
+            include_in_house_sum: row.include_in_house_sum
+          });
+        }
+      }
+      return normalized.length;
+    }
+
+    const batchSize = 200;
+    let affected = 0;
+    for (let i = 0; i < normalized.length; i += batchSize) {
+      const batch = normalized.slice(i, i + batchSize);
+      const values = batch.map((r) => [
+        r.source, r.device_id, r.hour_key, r.date_key, r.hour_num,
+        r.device_name, r.room, r.kwh, r.avg_w, r.peak_w, r.min_w,
+        r.samples_count, r.tariff_band, r.cost_eur, r.is_always_on, r.include_in_house_sum
+      ]);
+      const [res] = await this.pool.query(
+        `INSERT INTO electricity_hourly_stats
+          (source, device_id, hour_key, date_key, hour_num, device_name, room, kwh, avg_w, peak_w, min_w, samples_count, tariff_band, cost_eur, is_always_on, include_in_house_sum)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE
+          device_name = VALUES(device_name),
+          room = VALUES(room),
+          kwh = kwh + VALUES(kwh),
+          avg_w = ((avg_w * samples_count) + (VALUES(avg_w) * VALUES(samples_count))) / GREATEST(1, samples_count + VALUES(samples_count)),
+          peak_w = GREATEST(peak_w, VALUES(peak_w)),
+          min_w = CASE WHEN samples_count = 0 THEN VALUES(min_w) ELSE LEAST(min_w, VALUES(min_w)) END,
+          samples_count = samples_count + VALUES(samples_count),
+          tariff_band = VALUES(tariff_band),
+          cost_eur = cost_eur + VALUES(cost_eur),
+          is_always_on = VALUES(is_always_on),
+          include_in_house_sum = VALUES(include_in_house_sum)`,
+        [values]
+      );
+      affected += Number(res?.affectedRows || batch.length);
+    }
+    return affected;
+  }
+
+  /**
+   * Upsert giornaliero non distruttivo (preserva kwh massimo e ripartizione fasce da campioni reali)
+   */
+  async upsertElectricityDaily(rows = []) {
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+    const normalized = rows
+      .filter((r) => r && r.source && r.device_id && r.date_key)
+      .map((r) => ({
+        source: String(r.source).slice(0, 24),
+        device_id: String(r.device_id).slice(0, 96),
+        date_key: String(r.date_key).slice(0, 10),
+        device_name: String(r.device_name || r.device_id).slice(0, 120),
+        room: String(r.room || '').slice(0, 80),
+        kwh: Math.max(0, Number(r.kwh) || 0),
+        kwh_f1: Math.max(0, Number(r.kwh_f1) || 0),
+        kwh_f2: Math.max(0, Number(r.kwh_f2) || 0),
+        kwh_f3: Math.max(0, Number(r.kwh_f3) || 0),
+        peak_w: Math.max(0, Number(r.peak_w) || 0),
+        min_w: Math.max(0, Number(r.min_w) || 0),
+        avg_w: Math.max(0, Number(r.avg_w) || 0),
+        cost_eur: Math.max(0, Number(r.cost_eur) || 0),
+        is_always_on: r.is_always_on ? 1 : 0,
+        include_in_house_sum: r.include_in_house_sum === false || r.include_in_house_sum === 0 ? 0 : 1,
+        reconciled_source: String(r.reconciled_source || 'samples').slice(0, 32)
+      }));
+
+    if (normalized.length === 0) return 0;
+
+    if (!this.pool) {
+      for (const row of normalized) {
+        const key = `${row.source}|${row.device_id}|${row.date_key}`;
+        const prev = this.memoryElectricityDaily.get(key);
+        if (!prev) {
+          this.memoryElectricityDaily.set(key, { ...row });
+        } else {
+          const prevHasSampleBands = prev.reconciled_source === 'samples' && (prev.kwh_f1 + prev.kwh_f2 + prev.kwh_f3) > 0;
+          const keepPrevBands = prevHasSampleBands && row.reconciled_source !== 'samples';
+          this.memoryElectricityDaily.set(key, {
+            ...prev,
+            device_name: row.device_name,
+            room: row.room,
+            kwh: Math.max(prev.kwh, row.kwh),
+            kwh_f1: keepPrevBands ? prev.kwh_f1 : row.kwh_f1,
+            kwh_f2: keepPrevBands ? prev.kwh_f2 : row.kwh_f2,
+            kwh_f3: keepPrevBands ? prev.kwh_f3 : row.kwh_f3,
+            peak_w: Math.max(prev.peak_w, row.peak_w),
+            min_w: prev.min_w <= 0 ? row.min_w : (row.min_w <= 0 ? prev.min_w : Math.min(prev.min_w, row.min_w)),
+            avg_w: row.avg_w > 0 ? row.avg_w : prev.avg_w,
+            cost_eur: Math.max(prev.cost_eur, row.cost_eur),
+            is_always_on: row.is_always_on,
+            include_in_house_sum: row.include_in_house_sum,
+            reconciled_source: keepPrevBands ? prev.reconciled_source : row.reconciled_source
+          });
+        }
+      }
+      return normalized.length;
+    }
+
+    const batchSize = 200;
+    let affected = 0;
+    for (let i = 0; i < normalized.length; i += batchSize) {
+      const batch = normalized.slice(i, i + batchSize);
+      const values = batch.map((r) => [
+        r.source, r.device_id, r.date_key, r.device_name, r.room,
+        r.kwh, r.kwh_f1, r.kwh_f2, r.kwh_f3, r.peak_w, r.min_w, r.avg_w,
+        r.cost_eur, r.is_always_on, r.include_in_house_sum, r.reconciled_source
+      ]);
+      const [res] = await this.pool.query(
+        `INSERT INTO electricity_daily_stats
+          (source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE
+          device_name = VALUES(device_name),
+          room = VALUES(room),
+          kwh = GREATEST(kwh, VALUES(kwh)),
+          kwh_f1 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f1 ELSE VALUES(kwh_f1) END,
+          kwh_f2 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f2 ELSE VALUES(kwh_f2) END,
+          kwh_f3 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f3 ELSE VALUES(kwh_f3) END,
+          peak_w = GREATEST(peak_w, VALUES(peak_w)),
+          min_w = CASE WHEN min_w <= 0 THEN VALUES(min_w) WHEN VALUES(min_w) <= 0 THEN min_w ELSE LEAST(min_w, VALUES(min_w)) END,
+          avg_w = CASE WHEN VALUES(avg_w) > 0 THEN VALUES(avg_w) ELSE avg_w END,
+          cost_eur = GREATEST(cost_eur, VALUES(cost_eur)),
+          is_always_on = VALUES(is_always_on),
+          include_in_house_sum = VALUES(include_in_house_sum),
+          reconciled_source = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN reconciled_source ELSE VALUES(reconciled_source) END`,
+        [values]
+      );
+      affected += Number(res?.affectedRows || batch.length);
+    }
+    return affected;
+  }
+
+  async queryElectricityHourly({ startDate, endDate, source = null } = {}) {
+    if (!this.pool) {
+      return Array.from(this.memoryElectricityHourly.values())
+        .filter((r) => (!startDate || r.date_key >= startDate) && (!endDate || r.date_key <= endDate) && (!source || r.source === source))
+        .sort((a, b) => a.hour_key.localeCompare(b.hour_key) || a.device_id.localeCompare(b.device_id));
+    }
+    try {
+      const clauses = [];
+      const params = [];
+      if (startDate) { clauses.push('date_key >= ?'); params.push(startDate); }
+      if (endDate) { clauses.push('date_key <= ?'); params.push(endDate); }
+      if (source) { clauses.push('source = ?'); params.push(source); }
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const [rows] = await this.pool.query(
+        `SELECT source, device_id, hour_key, date_key, hour_num, device_name, room, kwh, avg_w, peak_w, min_w, samples_count, tariff_band, cost_eur, is_always_on, include_in_house_sum
+         FROM electricity_hourly_stats ${where}
+         ORDER BY hour_key ASC, device_id ASC`,
+        params
+      );
+      return rows;
+    } catch (err) {
+      console.warn('[TiDB DB] Errore queryElectricityHourly:', err.message);
+      return [];
+    }
+  }
+
+  async queryElectricityDaily({ startDate, endDate, source = null } = {}) {
+    if (!this.pool) {
+      return Array.from(this.memoryElectricityDaily.values())
+        .filter((r) => (!startDate || r.date_key >= startDate) && (!endDate || r.date_key <= endDate) && (!source || r.source === source))
+        .sort((a, b) => a.date_key.localeCompare(b.date_key) || a.device_id.localeCompare(b.device_id));
+    }
+    try {
+      const clauses = [];
+      const params = [];
+      if (startDate) { clauses.push('date_key >= ?'); params.push(startDate); }
+      if (endDate) { clauses.push('date_key <= ?'); params.push(endDate); }
+      if (source) { clauses.push('source = ?'); params.push(source); }
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const [rows] = await this.pool.query(
+        `SELECT source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source
+         FROM electricity_daily_stats ${where}
+         ORDER BY date_key ASC, device_id ASC`,
+        params
+      );
+      return rows;
+    } catch (err) {
+      console.warn('[TiDB DB] Errore queryElectricityDaily:', err.message);
+      return [];
+    }
+  }
+
+  async getElectricityDataBefore(cutoffDateKey) {
+    if (!cutoffDateKey) return { hourlyRows: [], dailyRows: [] };
+    if (!this.pool) {
+      const hourlyRows = Array.from(this.memoryElectricityHourly.values())
+        .filter((r) => r.date_key < cutoffDateKey)
+        .sort((a, b) => a.date_key.localeCompare(b.date_key) || a.hour_key.localeCompare(b.hour_key));
+      const dailyRows = Array.from(this.memoryElectricityDaily.values())
+        .filter((r) => r.date_key < cutoffDateKey)
+        .sort((a, b) => a.date_key.localeCompare(b.date_key));
+      return { hourlyRows, dailyRows };
+    }
+    try {
+      const [hourlyRows] = await this.pool.query(
+        `SELECT source, device_id, hour_key, date_key, hour_num, device_name, room, kwh, avg_w, peak_w, min_w, samples_count, tariff_band, cost_eur, is_always_on, include_in_house_sum
+         FROM electricity_hourly_stats WHERE date_key < ?
+         ORDER BY date_key ASC, hour_key ASC, device_id ASC`,
+        [cutoffDateKey]
+      );
+      const [dailyRows] = await this.pool.query(
+        `SELECT source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source
+         FROM electricity_daily_stats WHERE date_key < ?
+         ORDER BY date_key ASC, device_id ASC`,
+        [cutoffDateKey]
+      );
+      return { hourlyRows, dailyRows };
+    } catch (err) {
+      console.warn('[TiDB DB] Errore getElectricityDataBefore:', err.message);
+      return { hourlyRows: [], dailyRows: [] };
+    }
+  }
+
+  async deleteElectricityDataByDates(dateKeys = []) {
+    if (!Array.isArray(dateKeys) || dateKeys.length === 0) {
+      return { deletedHourly: 0, deletedDaily: 0 };
+    }
+    const cleanDates = Array.from(new Set(dateKeys.map((d) => String(d || '').trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))));
+    if (cleanDates.length === 0) return { deletedHourly: 0, deletedDaily: 0 };
+
+    if (!this.pool) {
+      const set = new Set(cleanDates);
+      let deletedHourly = 0;
+      let deletedDaily = 0;
+      for (const [k, v] of this.memoryElectricityHourly.entries()) {
+        if (set.has(v.date_key)) {
+          this.memoryElectricityHourly.delete(k);
+          deletedHourly += 1;
+        }
+      }
+      for (const [k, v] of this.memoryElectricityDaily.entries()) {
+        if (set.has(v.date_key)) {
+          this.memoryElectricityDaily.delete(k);
+          deletedDaily += 1;
+        }
+      }
+      return { deletedHourly, deletedDaily };
+    }
+
+    let deletedHourly = 0;
+    let deletedDaily = 0;
+    const batchSize = 200;
+    for (let i = 0; i < cleanDates.length; i += batchSize) {
+      const batch = cleanDates.slice(i, i + batchSize);
+      const placeholders = batch.map(() => '?').join(',');
+      const [resH] = await this.pool.query(
+        `DELETE FROM electricity_hourly_stats WHERE date_key IN (${placeholders})`,
+        batch
+      );
+      const [resD] = await this.pool.query(
+        `DELETE FROM electricity_daily_stats WHERE date_key IN (${placeholders})`,
+        batch
+      );
+      deletedHourly += Number(resH?.affectedRows || 0);
+      deletedDaily += Number(resD?.affectedRows || 0);
+    }
+    return { deletedHourly, deletedDaily };
   }
 
   /**

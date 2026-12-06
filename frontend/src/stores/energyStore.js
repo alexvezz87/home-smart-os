@@ -27,6 +27,14 @@ export const useEnergyStore = defineStore('energy', {
     thermalZoneHasHaierAc: false,
     extraBillsFilter: 'all',
     extraBills: [],
+    electricityHistory: null,
+    electricityTimeframe: 'day',
+    electricityDate: null,
+    electricityUnit: 'kwh',
+    electricityGroupBy: 'device',
+    electricityIncludeWallbox: false,
+    electricityLoading: false,
+    electricityError: null,
     plugDetailModal: {
       open: false,
       loading: false,
@@ -99,8 +107,14 @@ export const useEnergyStore = defineStore('energy', {
       const gasCostToday = todayRecord ? Number(todayRecord.costEur) || 0 : +(gasM3Today * gasTariff).toFixed(2);
 
       const currentPowerW = Number(this.meterGuard.currentW) || 380;
-      const estElecKwh = +((currentPowerW * 14 / 1000) + 2.5).toFixed(1);
-      const elecCostToday = +(estElecKwh * (Number(this.tariff.priceKwh) || Number(bands.F2) || 0.24)).toFixed(2);
+      const tm = this.energyAi?.todayMeasured;
+      const hasMeasuredElec = Boolean(tm && tm.hasMeasuredData);
+      const estElecKwh = hasMeasuredElec
+        ? +(Number(tm.todayKwh) || 0).toFixed(2)
+        : +((currentPowerW * 14 / 1000) + 2.5).toFixed(1);
+      const elecCostToday = hasMeasuredElec
+        ? +(Number(tm.todayCostEur) || 0).toFixed(2)
+        : +(estElecKwh * (Number(this.tariff.priceKwh) || Number(bands.F2) || 0.24)).toFixed(2);
       const totalCostToday = +(gasCostToday + elecCostToday).toFixed(2);
       const gasPct = Math.min(100, Math.max(0, Math.round((gasCostToday / (totalCostToday || 1)) * 100)));
       const elecPct = 100 - gasPct;
@@ -110,6 +124,7 @@ export const useEnergyStore = defineStore('energy', {
         gasM3Today,
         gasCostToday,
         currentPowerW,
+        hasMeasuredElec,
         estElecKwh,
         elecCostToday,
         totalCostToday,
@@ -372,7 +387,9 @@ export const useEnergyStore = defineStore('energy', {
       if (!skipFetch || !this.energyAi) {
         await this.loadIntelligence({ silent: Boolean(this.energyAi) });
       }
-      if (this.activeTab === 'gas') {
+      if (this.activeTab === 'electricity') {
+        await this.loadElectricityHistory({ force: false });
+      } else if (this.activeTab === 'gas') {
         await this.loadBoschHistoryIfNeeded();
       } else if (this.activeTab === 'thermal') {
         await this.loadThermalAnalytics({ silent: true });
@@ -385,7 +402,9 @@ export const useEnergyStore = defineStore('energy', {
       this.busyActionKey = 'refresh-energy';
       try {
         await this.loadIntelligence({ silent: true });
-        if (this.activeTab === 'gas') {
+        if (this.activeTab === 'electricity') {
+          await this.loadElectricityHistory({ force: true });
+        } else if (this.activeTab === 'gas') {
           await this.loadBoschHistoryIfNeeded(true);
         } else if (this.activeTab === 'thermal') {
           await this.loadThermalAnalytics({ silent: true });
@@ -697,6 +716,60 @@ export const useEnergyStore = defineStore('energy', {
       } finally {
         this.busyActionKey = null;
       }
+    },
+
+    async loadElectricityHistory({ force = false } = {}) {
+      if (this.electricityLoading && !force) return;
+      this.electricityLoading = true;
+      this.electricityError = null;
+      try {
+        const params = new URLSearchParams();
+        params.set('timeframe', this.electricityTimeframe || 'day');
+        if (this.electricityDate) params.set('date', this.electricityDate);
+        params.set('includeWallbox', this.electricityIncludeWallbox ? '1' : '0');
+        const res = await fetch(`/api/energy/electricity/history?${params.toString()}`);
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.electricityError = json?.error || 'Errore caricamento storico elettrico.';
+          return;
+        }
+        this.electricityHistory = json.data || null;
+      } catch (err) {
+        this.electricityError = err?.message || 'Errore di rete storico elettrico.';
+      } finally {
+        this.electricityLoading = false;
+      }
+    },
+
+    setElectricityTimeframe(tf) {
+      this.electricityTimeframe = tf || 'day';
+      this.electricityDate = null;
+      this.loadElectricityHistory({ force: true });
+    },
+
+    navigateElectricityPeriod(delta) {
+      const p = this.electricityHistory?.period;
+      if (!p) return;
+      if (delta < 0 && p.prevDate) {
+        this.electricityDate = p.prevDate;
+        this.loadElectricityHistory({ force: true });
+      } else if (delta > 0 && p.canGoNext && p.nextDate) {
+        this.electricityDate = p.nextDate;
+        this.loadElectricityHistory({ force: true });
+      }
+    },
+
+    toggleElectricityWallbox() {
+      this.electricityIncludeWallbox = !this.electricityIncludeWallbox;
+      this.loadElectricityHistory({ force: true });
+    },
+
+    setElectricityUnit(unit) {
+      this.electricityUnit = unit === 'eur' ? 'eur' : 'kwh';
+    },
+
+    setElectricityGroupBy(groupBy) {
+      this.electricityGroupBy = groupBy === 'band' ? 'band' : 'device';
     }
   }
 });

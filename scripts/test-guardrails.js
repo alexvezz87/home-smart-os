@@ -10976,3 +10976,187 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
     merossEnergy.queryDeviceElectricity = prevQuery;
   }
 });
+
+test('Electricity History & Analytics (#243): integrazione campioni, Shelly totalCounterWh, ARERA festivi, Baseload/F3, Cross-Check, Archiver 60gg e #244', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const db = require('../src/db');
+  const { ElectricityArchiver } = require('../src/electricity-archiver');
+  const {
+    ElectricityHistoryService,
+    isItalianPublicHoliday,
+    getTariffBandForRomeDate
+  } = require('../src/electricity-history');
+  const { MODULES_CATALOG } = require('../src/module-registry');
+
+  // Pulisci tabelle in-memory prima del test
+  db.memoryElectricityHourly.clear();
+  db.memoryElectricityDaily.clear();
+
+  // 1. Calendario Festività ARERA (inclusa Pasquetta)
+  assert.equal(isItalianPublicHoliday(2026, 4, 25), true, '25 Aprile è festivo ARERA');
+  assert.equal(isItalianPublicHoliday(2026, 5, 1), true, '1 Maggio è festivo ARERA');
+  // Pasqua 2026 è 5 Aprile -> Pasquetta 6 Aprile 2026
+  assert.equal(isItalianPublicHoliday(2026, 4, 6), true, 'Pasquetta 2026 (6 Aprile) è festivo ARERA');
+  // Mercoledì feriale 2026-04-08 ore 10:00 Rome (08:00 UTC) -> F1
+  assert.equal(getTariffBandForRomeDate(new Date('2026-04-08T08:00:00Z')).band, 'F1');
+  // Mercoledì feriale 2026-04-08 ore 20:00 Rome (18:00 UTC) -> F2
+  assert.equal(getTariffBandForRomeDate(new Date('2026-04-08T18:00:00Z')).band, 'F2');
+  // Pasquetta 2026-04-06 ore 10:00 Rome (08:00 UTC) -> F3
+  assert.equal(getTariffBandForRomeDate(new Date('2026-04-06T08:00:00Z')).band, 'F3');
+
+  // 2. Integrazione campioni, anti-spike 120s, Shelly totalCounterWh e upsert atomico intra-ora
+  const tmpArchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elec-arch-243-'));
+  try {
+    const fixedNow = new Date('2026-12-06T12:00:00Z').getTime();
+    const archiver = new ElectricityArchiver({
+      db,
+      archiveDir: tmpArchDir,
+      retentionDays: 60,
+      nowFn: () => fixedNow
+    });
+
+    const mockDolomiti = {
+      getElectricityRateForMonth: () => ({ pricePerKwh: 0.25, source: 'bill' }),
+      getFullData: () => ({
+        electricityBills: [
+          {
+            id: 'luce|2026-11|2026-12',
+            monthsCovered: ['2026-11', '2026-12'],
+            quantityKwh: 600
+          }
+        ]
+      })
+    };
+    const mockWallboxSync = {
+      getHistoryData: () => ({
+        monthlySummaries: [{ year: 2026, monthIndex: 12, energyKwh: 100 }],
+        sessions: []
+      })
+    };
+
+    const svc = new ElectricityHistoryService({
+      db,
+      archiver,
+      dolomitiBillsSync: mockDolomiti,
+      wallboxSync: mockWallboxSync,
+      nowFn: () => fixedNow
+    });
+
+    // Campioni Meross ogni 10s su Lavatrice (differibile) + anti-spike 500s capped a 120s
+    const t0 = new Date('2026-12-06T09:00:00Z').getTime(); // 10:00 Rome
+    svc.recordSample({ source: 'meross', deviceId: 'm-lav', deviceName: 'Lavatrice', room: 'Bagno', powerW: 1000, ts: t0 });
+    svc.recordSample({ source: 'meross', deviceId: 'm-lav', deviceName: 'Lavatrice', room: 'Bagno', powerW: 1200, ts: t0 + 10000 });
+    const spikeRes = svc.recordSample({ source: 'meross', deviceId: 'm-lav', deviceName: 'Lavatrice', room: 'Bagno', powerW: 1800, ts: t0 + 510000 });
+    // dt capped a 120s -> 1800 * (120/3600) / 1000 = 0.06 kWh
+    assert.ok(Math.abs(spikeRes.deltaKwh - 0.06) < 1e-6, `Atteso cap 120s (0.06 kWh), got ${spikeRes.deltaKwh}`);
+
+    // Shelly Gen3 totalCounterWh
+    svc.recordSample({ source: 'shelly', deviceId: 'sh-1', deviceName: 'Shelly Induzione', room: 'Cucina', powerW: 2000, totalCounterWh: 10000, ts: t0 });
+    const shRes = svc.recordSample({ source: 'shelly', deviceId: 'sh-1', deviceName: 'Shelly Induzione', room: 'Cucina', powerW: 2000, totalCounterWh: 10500, ts: t0 + 60000 });
+    assert.ok(Math.abs(shRes.deltaKwh - 0.5) < 1e-6, `Shelly totalCounterWh delta atteso 0.5 kWh, got ${shRes.deltaKwh}`);
+
+    await svc.flushPending();
+    // Secondo flush intra-ora (simula riavvio con nuovo campione): deve sommare e non sovrascrivere
+    svc.recordSample({ source: 'shelly', deviceId: 'sh-1', deviceName: 'Shelly Induzione', room: 'Cucina', powerW: 2500, totalCounterWh: 10750, ts: t0 + 120000 });
+    await svc.flushPending();
+
+    const hourlyShelly = await db.queryElectricityHourly({ startDate: '2026-12-06', endDate: '2026-12-06', source: 'shelly' });
+    assert.equal(hourlyShelly.length, 1);
+    assert.ok(Math.abs(hourlyShelly[0].kwh - 0.75) < 1e-5, `Upsert atomico atteso 0.75 kWh, got ${hourlyShelly[0].kwh}`);
+    assert.equal(hourlyShelly[0].peak_w, 2500);
+
+    // 3. Baseload notturno (01:00-05:00) Frigo+Freezer vs Standby + Simulatore F3 solo su differibili
+    const tNight1 = new Date('2026-12-06T01:00:00Z').getTime(); // 02:00 Rome
+    svc.recordSample({ source: 'meross', deviceId: 'm-frigo', deviceName: 'Spina Frigo', room: 'Cucina', powerW: 60, isAlwaysOn: true, ts: tNight1 });
+    svc.recordSample({ source: 'meross', deviceId: 'm-freezer', deviceName: 'Spina Freezer', room: 'Cucina', powerW: 40, isAlwaysOn: true, ts: tNight1 });
+    svc.recordSample({ source: 'meross', deviceId: 'm-tv', deviceName: 'Presa TV Salone', room: 'Salone', powerW: 25, isAlwaysOn: false, ts: tNight1 });
+
+    // Giorno feriale in F1 per Lavatrice (differibile) e Forno (non differibile)
+    await db.upsertElectricityDaily([
+      {
+        source: 'meross', device_id: 'm-lav', date_key: '2026-12-03', device_name: 'Lavatrice',
+        kwh: 2.0, kwh_f1: 2.0, kwh_f2: 0, kwh_f3: 0, peak_w: 2000, min_w: 0, avg_w: 500, cost_eur: 0.5,
+        is_always_on: 0, include_in_house_sum: 1, reconciled_source: 'samples'
+      },
+      {
+        source: 'meross', device_id: 'm-tv', date_key: '2026-12-03', device_name: 'Presa TV Salone',
+        kwh: 5.0, kwh_f1: 5.0, kwh_f2: 0, kwh_f3: 0, peak_w: 200, min_w: 20, avg_w: 100, cost_eur: 1.25,
+        is_always_on: 0, include_in_house_sum: 1, reconciled_source: 'samples'
+      },
+      {
+        source: 'wallbox', device_id: 'abb-wallbox', date_key: '2026-12-03', device_name: 'Wallbox ABB Terra AC',
+        kwh: 20.0, kwh_f1: 0, kwh_f2: 0, kwh_f3: 20.0, peak_w: 7000, min_w: 0, avg_w: 3000, cost_eur: 4.2,
+        is_always_on: 0, include_in_house_sum: 0, reconciled_source: 'wallbox_sync'
+      }
+    ]);
+    // Riconciliazione ConsumptionX non distruttiva: valore più basso (1.5 < 2.0) non riduce kwh e preserva kwh_f1
+    await db.upsertElectricityDaily([
+      {
+        source: 'meross', device_id: 'm-lav', date_key: '2026-12-03', device_name: 'Lavatrice',
+        kwh: 1.5, kwh_f1: 0, kwh_f2: 1.5, kwh_f3: 0, peak_w: 0, min_w: 0, avg_w: 0, cost_eur: 0.36,
+        is_always_on: 0, include_in_house_sum: 1, reconciled_source: 'consumptionx'
+      }
+    ]);
+    const lavCheck = (await db.queryElectricityDaily({ startDate: '2026-12-03', endDate: '2026-12-03' })).find((r) => r.device_id === 'm-lav');
+    assert.equal(lavCheck.kwh, 2.0, 'ConsumptionX non deve ridurre kwh maggiore');
+    assert.equal(lavCheck.kwh_f1, 2.0, 'ConsumptionX non deve sovrascrivere fasce reali da campioni');
+
+    // 4. Analytics mese: Baseload, Simulatore F3, Cross-Check Bolletta - Wallbox e Anti-Doppio Conteggio
+    const monthAnalytics = await svc.getAnalytics({ timeframe: 'month', date: '2026-12-06', includeWallbox: true });
+    assert.equal(monthAnalytics.hourlyProfile.baseload.essentialAlwaysOnW, 100);
+    assert.equal(monthAnalytics.hourlyProfile.baseload.compressibleStandbyW, 25);
+    assert.equal(monthAnalytics.tariffBreakdown.shiftableKwh, 2, 'Simulatore F3 deve includere solo Lavatrice (2 kWh), non TV');
+    assert.ok(monthAnalytics.tariffBreakdown.shiftToF3AnnualSavingsEur > 0);
+    // Cross-Check: 600 kWh bimestrale -> 300 kWh Dicembre; Wallbox 100 kWh -> Casa Reale = 200 kWh
+    assert.equal(monthAnalytics.crossCheck.isBimonthlySplit, true);
+    assert.equal(monthAnalytics.crossCheck.billTotalKwh, 300);
+    assert.equal(monthAnalytics.crossCheck.wallboxKwh, 100);
+    assert.equal(monthAnalytics.crossCheck.realHouseKwh, 200);
+    assert.ok(monthAnalytics.crossCheck.monitoredHouseKwh < 10, 'Wallbox non deve entrare in monitoredHouseKwh nemmeno con includeWallbox: true');
+
+    // 5. Archiver 60gg Write -> Verify -> Delete + lettura trasparente oltre 60gg
+    await db.upsertElectricityHourlyDelta([
+      {
+        source: 'meross', device_id: 'm-old', hour_key: '2026-09-01 10:00', date_key: '2026-09-01', hour_num: 10,
+        device_name: 'Presa Old', room: 'Sala', kwh: 1.2, avg_w: 1200, peak_w: 1400, min_w: 800, samples_count: 5,
+        tariff_band: 'F1', cost_eur: 0.3, is_always_on: 0, include_in_house_sum: 1
+      }
+    ]);
+    await db.upsertElectricityDaily([
+      {
+        source: 'meross', device_id: 'm-old', date_key: '2026-09-01', device_name: 'Presa Old', room: 'Sala',
+        kwh: 1.2, kwh_f1: 1.2, kwh_f2: 0, kwh_f3: 0, peak_w: 1400, min_w: 800, avg_w: 1200, cost_eur: 0.3,
+        is_always_on: 0, include_in_house_sum: 1, reconciled_source: 'samples'
+      }
+    ]);
+
+    const archRes = await archiver.archiveAndPrune({ retentionDays: 60 });
+    assert.equal(archRes.archivedDays, 1);
+    assert.equal(archRes.deletedHourly, 1);
+    assert.equal(archRes.deletedDaily, 1);
+    const dbAfterPrune = await db.queryElectricityDaily({ startDate: '2026-09-01', endDate: '2026-09-01' });
+    assert.equal(dbAfterPrune.length, 0, 'Dopo verifica JSON, i dati >60gg devono essere eliminati dal DB');
+
+    // Lettura trasparente da getAnalytics() su data archiviata
+    const oldAnalytics = await svc.getAnalytics({ timeframe: 'day', date: '2026-09-01' });
+    assert.equal(oldAnalytics.archiveInfo.usedArchive, true);
+    assert.equal(oldAnalytics.archiveInfo.archivedDaysCount, 1);
+    assert.equal(oldAnalytics.kpis.totalKwh, 1.2);
+
+    // 6. Modularità #244: serviceKeys in meross_plugs, nessun nuovo aiTool, pause() non distruttivo
+    const merossMod = MODULES_CATALOG.find((m) => m.id === 'meross_plugs');
+    assert.ok(merossMod.serviceKeys.includes('electricityHistory'));
+    assert.ok(merossMod.serviceKeys.includes('electricityArchiver'));
+    assert.deepEqual(merossMod.aiTools, ['controlMerossPlug']);
+    svc.pause();
+    archiver.pause();
+    assert.equal(svc._paused, true);
+    assert.equal(archiver.getStatus().paused, true);
+  } finally {
+    fs.rmSync(tmpArchDir, { recursive: true, force: true });
+    db.memoryElectricityHourly.clear();
+    db.memoryElectricityDaily.clear();
+  }
+});
