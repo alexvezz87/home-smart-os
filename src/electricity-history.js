@@ -222,6 +222,7 @@ class ElectricityHistoryService {
         console.warn('[ElectricityHistory] Errore flush periodico:', err.message);
       });
     }, 5 * 60 * 1000);
+    if (typeof this.flushInterval?.unref === 'function') this.flushInterval.unref();
 
     // Backfill + Archiviazione dopo ~60s dal boot e poi ogni 24h
     this.bootTimeout = setTimeout(() => {
@@ -230,6 +231,7 @@ class ElectricityHistoryService {
         console.warn('[ElectricityHistory] Errore maintenance boot:', err.message);
       });
     }, 60 * 1000);
+    if (typeof this.bootTimeout?.unref === 'function') this.bootTimeout.unref();
 
     this.dailyTimer = setInterval(() => {
       if (this._paused) return;
@@ -237,6 +239,7 @@ class ElectricityHistoryService {
         console.warn('[ElectricityHistory] Errore maintenance giornaliero:', err.message);
       });
     }, 24 * 60 * 60 * 1000);
+    if (typeof this.dailyTimer?.unref === 'function') this.dailyTimer.unref();
   }
 
   _clearTimers() {
@@ -513,12 +516,13 @@ class ElectricityHistoryService {
 
   async backfillFromConsumptionX() {
     this._ensureDeps();
-    if (!this.merossEnergy || !this.merossEnergy.deviceMap || typeof this.merossEnergy.fetchDeviceDailyConsumption !== 'function') {
+    const devMap = this.merossEnergy?.devicesMap || this.merossEnergy?.deviceMap;
+    if (!this.merossEnergy || !devMap || typeof this.merossEnergy.fetchDeviceDailyConsumption !== 'function') {
       return { upserted: 0 };
     }
 
     const dailyRows = [];
-    for (const [deviceId, item] of this.merossEnergy.deviceMap.entries()) {
+    for (const [deviceId, item] of devMap.entries()) {
       const name = item?.def?.devName || deviceId;
       const room = typeof this.merossEnergy.getPlugRoomName === 'function' ? this.merossEnergy.getPlugRoomName(name) : '';
       const isAlwaysOn = typeof this.merossEnergy.isAlwaysOnProtectedPlug === 'function' ? this.merossEnergy.isAlwaysOnProtectedPlug(name) : false;
@@ -998,7 +1002,7 @@ class ElectricityHistoryService {
     ]);
 
     let archRes = { dailyRows: [], hourlyRows: [], archivedDatesUsed: [] };
-    if (this.archiver && typeof this.archiver.queryArchivedRange === 'function' && period.startDate < cutoffDateKey) {
+    if (this.archiver && typeof this.archiver.queryArchivedRange === 'function' && period.startDate <= cutoffDateKey) {
       archRes = this.archiver.queryArchivedRange({
         startDate: period.startDate,
         endDate: period.endDate,

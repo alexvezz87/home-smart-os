@@ -11145,7 +11145,30 @@ test('Electricity History & Analytics (#243): integrazione campioni, Shelly tota
     assert.equal(oldAnalytics.archiveInfo.archivedDaysCount, 1);
     assert.equal(oldAnalytics.kpis.totalKwh, 1.2);
 
-    // 6. Modularità #244: serviceKeys in meross_plugs, nessun nuovo aiTool, pause() non distruttivo
+    // 6. Backfill ConsumptionX su merossEnergy.devicesMap (plurale) con Frigo alwaysOn e festivo ARERA -> F3
+    const mockMerossBackfill = {
+      devicesMap: new Map([['uuid-test', { def: { devName: 'Spina Frigo' } }]]),
+      getPlugRoomName: () => 'Cucina',
+      isAlwaysOnProtectedPlug: (n) => String(n).toLowerCase().includes('frigo'),
+      fetchDeviceDailyConsumption: async () => ([{ date: '2026-12-06', value: 1450 }]) // Domenica -> F3
+    };
+    const svcBackfill = new ElectricityHistoryService({
+      db,
+      archiver,
+      merossEnergy: mockMerossBackfill,
+      dolomitiBillsSync: mockDolomiti,
+      wallboxSync: mockWallboxSync,
+      nowFn: () => fixedNow
+    });
+    const bfRes = await svcBackfill.backfillFromConsumptionX();
+    assert.ok(bfRes.upserted >= 1, 'backfillFromConsumptionX deve leggere devicesMap (plurale)');
+    const bfRow = (await db.queryElectricityDaily({ startDate: '2026-12-06', endDate: '2026-12-06', source: 'meross' }))
+      .find((r) => r.device_id === 'uuid-test');
+    assert.ok(bfRow, 'Riga backfill Spina Frigo deve essere presente');
+    assert.equal(bfRow.is_always_on, 1);
+    assert.equal(bfRow.kwh_f3, 1.45);
+
+    // 7. Modularità #244: serviceKeys in meross_plugs, nessun nuovo aiTool, pause() non distruttivo
     const merossMod = MODULES_CATALOG.find((m) => m.id === 'meross_plugs');
     assert.ok(merossMod.serviceKeys.includes('electricityHistory'));
     assert.ok(merossMod.serviceKeys.includes('electricityArchiver'));
