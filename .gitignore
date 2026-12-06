@@ -40,6 +40,7 @@ appliance-cycles.json
 local-states-cache.json
 resources-cache.json
 spatial-custom-layout.json
+spatial-furniture-layout.json
 
 # Dati personali, CSV bollette/consumi e archivi storici locali
 data/

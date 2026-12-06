@@ -11462,3 +11462,78 @@ test('#224 Fase 1 — SSE Real-Time Extended & Pertinenza Box Auto (Pin #57 Volv
     assert.ok(sseRouteSrc.includes(`'${evtName}'`), `PUSH_EVENTS deve includere ${evtName}`);
   }
 });
+
+test('#224 Fase 2 — Furniture Studio 2D (Catalogo Isotropo, CRUD TiDB, Reset & Guardrail #244)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const {
+    FURNITURE_CATEGORIES,
+    FURNITURE_CATALOG,
+    DEFAULT_FURNITURE_ITEMS
+  } = require('../src/furniture-catalog');
+  const spatialEngine = require('../src/spatial-engine');
+  const db = require('../src/db');
+  const eventBus = require('../src/event-bus');
+
+  // 1. Almeno 24 tipologie con height3d > 0 e DEFAULT_FURNITURE_ITEMS valido (inclusa garage_shelf in Box Auto)
+  assert.equal(FURNITURE_CATEGORIES.length, 5);
+  const catalogEntries = Object.values(FURNITURE_CATALOG);
+  assert.ok(catalogEntries.length >= 24, `FURNITURE_CATALOG deve avere >= 24 tipologie (trovate ${catalogEntries.length})`);
+  for (const spec of catalogEntries) {
+    assert.ok(Number(spec.height3d) > 0, `Tipologia ${spec.type} deve avere height3d > 0`);
+  }
+  assert.ok(
+    DEFAULT_FURNITURE_ITEMS.some((i) => i.type === 'garage_shelf' && i.room === 'Box Auto'),
+    'DEFAULT_FURNITURE_ITEMS deve includere garage_shelf in Box Auto'
+  );
+
+  // 2. upsertFurnitureItem con rilevamento stanza, persistenza TiDB e SSE spatial:layout_changed
+  const origDbSet = db.set;
+  const origDbDelete = db.delete;
+  const dbWrites = [];
+  const emitted = [];
+  const onEvt = (evt) => emitted.push(evt);
+  eventBus.on('spatial:layout_changed', onEvt);
+  db.set = async (k, v) => { dbWrites.push({ k, v }); };
+  db.delete = async () => {};
+
+  try {
+    const resUpsert = spatialEngine.upsertFurnitureItem({
+      type: 'sofa',
+      label: 'Divano Test',
+      cx: 380,
+      cy: 950,
+      width: 500,
+      height: 6,
+      rotation: 450
+    });
+    assert.equal(resUpsert.item.room, 'Salone');
+    assert.equal(resUpsert.item.rotation, 90, '450 gradi deve normalizzarsi a 90');
+    assert.equal(resUpsert.item.width, 360, 'width deve essere clampato a 360');
+    assert.equal(resUpsert.item.height, 12, 'height deve essere clampato a 12');
+    assert.ok(dbWrites.some((w) => w.k === 'spatial-furniture-layout'), 'Deve persistere su spatial-furniture-layout');
+    assert.ok(emitted.some((e) => e.data?.action === 'furniture_upsert'), 'Deve emettere spatial:layout_changed');
+
+    // 3. removeFurnitureItem
+    const rem = spatialEngine.removeFurnitureItem(resUpsert.item.id);
+    assert.equal(rem.deletedId, resUpsert.item.id);
+    assert.ok(!spatialEngine.furnitureItems.some((i) => i.id === resUpsert.item.id));
+
+    // 4. resetFurnitureLayout
+    const resetRes = spatialEngine.resetFurnitureLayout();
+    assert.equal(resetRes.items.length, DEFAULT_FURNITURE_ITEMS.length);
+  } finally {
+    db.set = origDbSet;
+    db.delete = origDbDelete;
+    eventBus.off('spatial:layout_changed', onEvt);
+    spatialEngine.resetFurnitureLayout();
+  }
+
+  // 5. .gitignore e getEnrichedMapState().furniture
+  const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  assert.ok(gitignore.includes('spatial-furniture-layout.json'), '.gitignore deve escludere spatial-furniture-layout.json');
+  const enriched = spatialEngine.getEnrichedMapState({ devices: [], energySummary: { plugs: [] }, security: { cameras: [] } });
+  assert.ok(enriched.furniture && Array.isArray(enriched.furniture.items) && enriched.furniture.items.length >= 30);
+});

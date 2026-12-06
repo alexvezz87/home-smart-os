@@ -200,13 +200,13 @@ export const ADMIN_SEARCH_CATALOG = [
   {
     id: 'floorplan-editor',
     title: 'Editor Piantina Drag & Drop',
-    subtitle: 'Posizionamento 52 pin e reset coordinate',
+    subtitle: 'Posizionamento 58 pin, Furniture Studio arredi 2D/3D e reset layout',
     tab: 'floorplan',
     tabLabel: 'Editor Piantina',
     moduleId: 'core_system',
     targetSelector: '[data-admin-card="floorplan-editor"]',
     icon: 'fa-map-pin',
-    keywords: 'piantina pin drag drop coordinate reset stanze floorplan'
+    keywords: 'piantina pin drag drop coordinate reset stanze floorplan arredi mobili furniture studio divano letto tavolo cucina scaffale rotazione dimensioni'
   },
   {
     id: 'meross-plugs',

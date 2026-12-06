@@ -12,6 +12,12 @@ const twinklyLocal = require('./twinkly-local');
 const smartthings = require('./smartthings');
 const samsungTvLocal = require('./samsung-tv-local');
 const moduleRegistry = require('./module-registry');
+const {
+  FURNITURE_CATEGORIES,
+  FURNITURE_CATALOG,
+  DEFAULT_FURNITURE_ITEMS,
+  validateAndNormalizeFurnitureItem
+} = require('./furniture-catalog');
 
 let eventBus = null;
 try {
@@ -19,6 +25,7 @@ try {
 } catch (_) {}
 
 const CUSTOM_LAYOUT_FILE = path.join(__dirname, '..', 'spatial-custom-layout.json');
+const CUSTOM_FURNITURE_FILE = path.join(__dirname, '..', 'spatial-furniture-layout.json');
 const AREA_CINEMA_PINS = new Set([18, 20, 23, 25, 26, 27]);
 const TV_PLUG_POWERED_PINS = new Set([23, 24, 25, 49, 50, 52]);
 
@@ -879,8 +886,11 @@ class SpatialEngine {
 
     this.hiddenPins = [];
     this.defaultPins = JSON.parse(JSON.stringify(this.pins));
+    this.furnitureItems = JSON.parse(JSON.stringify(DEFAULT_FURNITURE_ITEMS));
     this.loadCustomLayout();
+    this.loadCustomFurniture();
     this.initDbCustomLayout();
+    this.initDbCustomFurniture();
     this.startProximityReflexLoop();
   }
 
@@ -1068,11 +1078,157 @@ class SpatialEngine {
       const map = this.buildCustomLayoutMap();
       fs.writeFileSync(CUSTOM_LAYOUT_FILE, JSON.stringify(map, null, 2), 'utf8');
       try {
-        db.set('spatial-custom-layout', map, false).catch(() => {});
+        Promise.resolve(db.set('spatial-custom-layout', map, false)).catch(() => {});
       } catch (_) {}
     } catch (e) {
       console.warn('[SpatialEngine] Errore salvataggio layout:', e.message);
     }
+  }
+
+  async initDbCustomFurniture() {
+    try {
+      const saved = await db.get('spatial-furniture-layout');
+      if (saved && Array.isArray(saved.items) && saved.items.length > 0) {
+        const normalized = [];
+        for (const raw of saved.items) {
+          try {
+            const item = validateAndNormalizeFurnitureItem(raw, (cx, cy) => this.detectRoomFromSvgPoint(cx, cy));
+            if (item.id) normalized.push(item);
+          } catch (_) {}
+        }
+        if (normalized.length > 0) {
+          this.furnitureItems = normalized;
+        }
+      }
+    } catch (_) {}
+  }
+
+  loadCustomFurniture() {
+    try {
+      if (fs.existsSync(CUSTOM_FURNITURE_FILE)) {
+        const saved = JSON.parse(fs.readFileSync(CUSTOM_FURNITURE_FILE, 'utf8'));
+        const list = Array.isArray(saved) ? saved : saved?.items;
+        if (Array.isArray(list) && list.length > 0) {
+          const normalized = [];
+          for (const raw of list) {
+            try {
+              const item = validateAndNormalizeFurnitureItem(raw, (cx, cy) => this.detectRoomFromSvgPoint(cx, cy));
+              if (item.id) normalized.push(item);
+            } catch (_) {}
+          }
+          if (normalized.length > 0) {
+            this.furnitureItems = normalized;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[SpatialEngine] Impossibile caricare spatial-furniture-layout.json:', e.message);
+    }
+  }
+
+  saveCustomFurniture() {
+    try {
+      const payload = { items: this.furnitureItems };
+      fs.writeFileSync(CUSTOM_FURNITURE_FILE, JSON.stringify(payload, null, 2), 'utf8');
+      try {
+        Promise.resolve(db.set('spatial-furniture-layout', payload, false)).catch(() => {});
+      } catch (_) {}
+    } catch (e) {
+      console.warn('[SpatialEngine] Errore salvataggio arredi:', e.message);
+    }
+  }
+
+  getFurnitureState() {
+    return {
+      items: this.furnitureItems,
+      catalog: FURNITURE_CATALOG,
+      categories: FURNITURE_CATEGORIES
+    };
+  }
+
+  upsertFurnitureItem(payload = {}) {
+    const item = validateAndNormalizeFurnitureItem(payload, (cx, cy) => this.detectRoomFromSvgPoint(cx, cy));
+    if (!item.id) {
+      item.id = `furn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    }
+    const idx = this.furnitureItems.findIndex((f) => f.id === item.id);
+    if (idx >= 0) {
+      this.furnitureItems[idx] = item;
+    } else {
+      this.furnitureItems.push(item);
+    }
+    this.saveCustomFurniture();
+    eventLogger.log('spatial_furniture', `🛋️ Arredo "${item.label}" (${item.type}) salvato in ${item.room}`);
+    try {
+      eventBus?.publish?.('spatial:layout_changed', { source: 'spatial-engine', action: 'furniture_upsert', id: item.id });
+    } catch (_) {}
+    return { item, items: this.furnitureItems };
+  }
+
+  removeFurnitureItem(id) {
+    const targetId = String(id || '').trim();
+    const idx = this.furnitureItems.findIndex((f) => f.id === targetId);
+    if (idx < 0) {
+      throw new Error(`Arredo "${targetId}" non trovato`);
+    }
+    const [removed] = this.furnitureItems.splice(idx, 1);
+    this.saveCustomFurniture();
+    eventLogger.log('spatial_furniture', `🗑️ Arredo "${removed.label}" rimosso dalla planimetria`);
+    try {
+      eventBus?.publish?.('spatial:layout_changed', { source: 'spatial-engine', action: 'furniture_remove', id: targetId });
+    } catch (_) {}
+    return { deletedId: targetId, items: this.furnitureItems };
+  }
+
+  resetFurnitureLayout() {
+    this.furnitureItems = JSON.parse(JSON.stringify(DEFAULT_FURNITURE_ITEMS));
+    try {
+      if (fs.existsSync(CUSTOM_FURNITURE_FILE)) {
+        fs.unlinkSync(CUSTOM_FURNITURE_FILE);
+      }
+    } catch (_) {}
+    try {
+      Promise.resolve(db.delete('spatial-furniture-layout')).catch(() => {});
+    } catch (_) {}
+    eventLogger.log('spatial_furniture', '🔄 Ripristinati arredi originali di fabbrica sulla planimetria 2D.');
+    try {
+      eventBus?.publish?.('spatial:layout_changed', { source: 'spatial-engine', action: 'furniture_reset', id: null });
+    } catch (_) {}
+    return { items: this.furnitureItems };
+  }
+
+  /**
+   * Determina in quale stanza architettonica cade una coordinata SVG isotropa (0..1000, 0..1300)
+   */
+  detectRoomFromSvgPoint(sx, sy) {
+    const x = Number(sx);
+    const y = Number(sy);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+    if (x >= 55 && x <= 205 && y >= 500 && y <= 755) return 'Box Auto';
+    if (x >= 492 && x <= 735 && y >= 252 && y <= 455) return 'Cameretta';
+    if (x >= 240 && x <= 530 && y >= 55 && y <= 320) return 'Camera da letto';
+    if (x > 530 && x <= 735 && y >= 55 && y < 252) return 'Balcone Nord';
+    if (x >= 240 && x <= 390 && y > 320 && y <= 492) return 'Bagno Alex';
+    if (x >= 600 && x <= 815 && y > 455 && y <= 592) return 'Bagno Cinzia';
+    if (x >= 452 && x <= 538 && y >= 518 && y <= 665) return 'Ripostiglio';
+    if (x >= 538 && x <= 815 && y > 592 && y <= 758) return 'Cabina armadio';
+    if (
+      (x >= 235 && x <= 538 && y >= 768 && y <= 1222) ||
+      (x > 538 && x <= 640 && y >= 1010 && y <= 1112)
+    ) {
+      return 'Salone';
+    }
+    if (x > 538 && x <= 748 && y >= 758 && y <= 1010) return 'Cucina';
+    if (
+      (x > 640 && x <= 748 && y > 1010 && y <= 1222) ||
+      (x >= 538 && x <= 748 && y > 1112 && y <= 1222)
+    ) {
+      return 'Balcone Sud';
+    }
+    if (x >= 390 && x <= 538 && y > 665 && y <= 768) return 'Ingresso';
+    if (x >= 385 && x <= 600 && y >= 320 && y <= 665) return 'Corridoio';
+    return null;
   }
 
   /**
@@ -1080,33 +1236,7 @@ class SpatialEngine {
    * (ViewBox SVG: xSvg = x * 10, ySvg = y * 13.37)
    */
   detectRoomFromCoords(xPct, yPct) {
-    const sx = xPct * 10;
-    const sy = yPct * 13.37;
-
-    if (sx >= 55 && sx <= 205 && sy >= 500 && sy <= 755) return 'Box Auto';
-    if (sx >= 492 && sx <= 735 && sy >= 252 && sy <= 455) return 'Cameretta';
-    if (sx >= 240 && sx <= 530 && sy >= 55 && sy <= 320) return 'Camera da letto';
-    if (sx > 530 && sx <= 735 && sy >= 55 && sy < 252) return 'Balcone Nord';
-    if (sx >= 240 && sx <= 390 && sy > 320 && sy <= 492) return 'Bagno Alex';
-    if (sx >= 600 && sx <= 815 && sy > 455 && sy <= 592) return 'Bagno Cinzia';
-    if (sx >= 452 && sx <= 538 && sy >= 518 && sy <= 665) return 'Ripostiglio';
-    if (sx >= 538 && sx <= 815 && sy > 592 && sy <= 758) return 'Cabina armadio';
-    if (
-      (sx >= 235 && sx <= 538 && sy >= 768 && sy <= 1222) ||
-      (sx > 538 && sx <= 640 && sy >= 1010 && sy <= 1112)
-    ) {
-      return 'Salone';
-    }
-    if (sx > 538 && sx <= 748 && sy >= 758 && sy <= 1010) return 'Cucina';
-    if (
-      (sx > 640 && sx <= 748 && sy > 1010 && sy <= 1222) ||
-      (sx >= 538 && sx <= 748 && sy > 1112 && sy <= 1222)
-    ) {
-      return 'Balcone Sud';
-    }
-    if (sx >= 390 && sx <= 538 && sy > 665 && sy <= 768) return 'Ingresso';
-    if (sx >= 385 && sx <= 600 && sy >= 320 && sy <= 665) return 'Corridoio';
-    return null;
+    return this.detectRoomFromSvgPoint(Number(xPct) * 10, Number(yPct) * 13.37);
   }
 
   /**
@@ -1702,7 +1832,8 @@ class SpatialEngine {
     return {
       pins: enrichedPins,
       microZones: filteredMicroZones,
-      autoCinemaEnabled: this.autoCinemaEnabled
+      autoCinemaEnabled: this.autoCinemaEnabled,
+      furniture: this.getFurnitureState()
     };
   }
 
