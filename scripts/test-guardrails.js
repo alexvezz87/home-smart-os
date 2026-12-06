@@ -11183,3 +11183,182 @@ test('Electricity History & Analytics (#243): integrazione campioni, Shelly tota
     db.memoryElectricityDaily.clear();
   }
 });
+
+test('Panoramica Consumi Unificata (#275): getUnifiedOverview (Oggi/Mese/Anno, lag Bosch, Wallbox, delta%, grafico €) e EnergyView #244', async () => {
+  const { ElectricityHistoryService } = require('../src/electricity-history');
+  const db = require('../src/db');
+
+  db.memoryElectricityHourly.clear();
+  db.memoryElectricityDaily.clear();
+
+  const fixedNowDate = new Date('2026-12-06T12:00:00+01:00');
+  const mockWallboxSync = {
+    getHistoryData: () => ({
+      monthlySummaries: [
+        { year: 2026, monthIndex: 12, energyKwh: 40, sessionsCount: 2 }
+      ],
+      sessions: [
+        { year: 2026, month: 12, date_key: '2026-12-06', energyKwh: 20 },
+        { year: 2026, month: 12, date_key: '2026-12-04', energyKwh: 20 }
+      ]
+    })
+  };
+  const mockDolomiti = {
+    getElectricityRateForMonth: () => ({ pricePerKwh: 0.25, source: 'bill', billLabel: 'Dic 2026' }),
+    getFullData: () => ({
+      electricityBills: [
+        { monthsCovered: ['2026-12'], quantityKwh: 150 }
+      ]
+    })
+  };
+  const mockMeross = {
+    getEffectiveTariffs: () => ({ F1: 0.28, F2: 0.25, F3: 0.20, baseRate: 0.25 })
+  };
+
+  try {
+    // Popola DB daily per dicembre (05 e 06) + novembre (per delta % mese)
+    await db.upsertElectricityDaily([
+      {
+        source: 'meross',
+        device_id: 'plug-frigo',
+        date_key: '2026-12-06',
+        device_name: 'Frigo',
+        room: 'Cucina',
+        kwh: 2.0,
+        kwh_f1: 0.5,
+        kwh_f2: 0.5,
+        kwh_f3: 1.0,
+        peak_w: 180,
+        cost_eur: 0.50,
+        include_in_house_sum: 1
+      },
+      {
+        source: 'meross',
+        device_id: 'plug-frigo',
+        date_key: '2026-12-05',
+        device_name: 'Frigo',
+        room: 'Cucina',
+        kwh: 2.0,
+        kwh_f1: 0.5,
+        kwh_f2: 0.5,
+        kwh_f3: 1.0,
+        peak_w: 160,
+        cost_eur: 0.50,
+        include_in_house_sum: 1
+      },
+      {
+        source: 'wallbox',
+        device_id: 'abb-wallbox',
+        date_key: '2026-12-06',
+        device_name: 'Wallbox ABB',
+        room: 'Garage',
+        kwh: 20.0,
+        kwh_f3: 20.0,
+        peak_w: 7200,
+        cost_eur: 4.00,
+        include_in_house_sum: 0
+      },
+      {
+        source: 'meross',
+        device_id: 'plug-frigo',
+        date_key: '2026-11-15',
+        device_name: 'Frigo',
+        room: 'Cucina',
+        kwh: 4.0,
+        kwh_f2: 4.0,
+        peak_w: 200,
+        cost_eur: 1.00,
+        include_in_house_sum: 1
+      }
+    ]);
+
+    const svc = new ElectricityHistoryService({
+      db,
+      merossEnergy: mockMeross,
+      dolomitiBillsSync: mockDolomiti,
+      wallboxSync: mockWallboxSync,
+      nowFn: () => fixedNowDate.getTime()
+    });
+
+    // Bosch mock con lag: manca 06-12-2026, ultimo disponibile 05-12-2026
+    const mockBoschLag = {
+      totals: { dolomitiTariffEurPerSmc: 0.90 },
+      daily: [
+        { date: '04-12-2026', gasTotal: 2.0, costEur: 1.80 },
+        { date: '05-12-2026', gasTotal: 3.0, costEur: 2.70 }
+      ],
+      monthly: [
+        { yearMonth: '2026-11', year: 2026, month: 11, gasTotal: 10.0, costEur: 9.00 },
+        { yearMonth: '2026-12', year: 2026, month: 12, gasTotal: 5.0, costEur: 4.50 }
+      ],
+      yearly: [
+        { year: 2026, gasTotal: 15.0, costEur: 13.50 }
+      ]
+    };
+
+    // 1. Today senza Wallbox + lag Bosch
+    const ovTodayNoWb = await svc.getUnifiedOverview({
+      period: 'today',
+      includeWallbox: false,
+      boschHistory: mockBoschLag,
+      nowDate: fixedNowDate
+    });
+    assert.equal(ovTodayNoWb.gas.isFallbackDate, true);
+    assert.equal(ovTodayNoWb.gas.dateLabel, 'Ultimo giorno Bosch: 05/12');
+    assert.equal(ovTodayNoWb.gas.costEur, 2.70);
+    assert.equal(ovTodayNoWb.electricityHouse.costEur, 0.50);
+    assert.equal(ovTodayNoWb.totals.totalCostEur, 3.20);
+    assert.equal(ovTodayNoWb.totals.wallboxPct, 0);
+    assert.equal(ovTodayNoWb.chart.labels.length, 7);
+    assert.ok(ovTodayNoWb.chart.wallboxEur.every((v) => v === 0));
+
+    // 2. Today con Wallbox inclusa
+    const ovTodayWb = await svc.getUnifiedOverview({
+      period: 'today',
+      includeWallbox: true,
+      boschHistory: mockBoschLag,
+      nowDate: fixedNowDate
+    });
+    assert.equal(ovTodayWb.wallbox.costEur, 4.00);
+    assert.equal(ovTodayWb.wallbox.sessionsCount, 1);
+    assert.equal(ovTodayWb.totals.totalCostEur, 7.20);
+    assert.ok(ovTodayWb.totals.wallboxPct > 0);
+    assert.equal(ovTodayWb.chart.wallboxEur[6], 4.00);
+
+    // 3. Month con deltaPercent vs Novembre
+    const ovMonth = await svc.getUnifiedOverview({
+      period: 'month',
+      includeWallbox: false,
+      boschHistory: mockBoschLag,
+      nowDate: fixedNowDate
+    });
+    // Dicembre: gas 4.50 + luce 1.00 = 5.50; Novembre: gas 9.00 + luce 1.00 = 10.00 => -45.0%
+    assert.equal(ovMonth.totals.totalCostEur, 5.50);
+    assert.equal(ovMonth.totals.prevTotalCostEur, 10.00);
+    assert.equal(ovMonth.totals.deltaPercent, -45.0);
+    assert.ok(ovMonth.crossCheck && ovMonth.crossCheck.hasBillsData === true);
+
+    // 4. Year: 12 mesi e deltaPercent === null quando anno precedente = 0
+    const ovYear = await svc.getUnifiedOverview({
+      period: 'year',
+      includeWallbox: false,
+      boschHistory: mockBoschLag,
+      nowDate: fixedNowDate
+    });
+    assert.equal(ovYear.chart.labels.length, 12);
+    assert.equal(ovYear.totals.prevTotalCostEur, 0);
+    assert.equal(ovYear.totals.deltaPercent, null);
+
+    // 5. Verifica statica EnergyView.vue & energyStore.js (#244 + #275)
+    const fs = require('fs');
+    const path = require('path');
+    const viewSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend/src/views/EnergyView.vue'), 'utf8');
+    const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend/src/stores/energyStore.js'), 'utf8');
+    assert.ok(viewSrc.includes('Panoramica Consumi'), 'EnergyView.vue deve esporre la scheda Panoramica Consumi');
+    assert.ok(storeSrc.includes('/api/energy/overview'), 'energyStore.js deve integrare /api/energy/overview');
+    assert.ok(viewSrc.includes("isModOn('bosch_climate')") && viewSrc.includes("isModOn('abb_wallbox')") && viewSrc.includes("isModOn('dolomiti_bills')"), 'EnergyView.vue deve rispettare i moduli #244');
+  } finally {
+    db.memoryElectricityHourly.clear();
+    db.memoryElectricityDaily.clear();
+  }
+});

@@ -534,7 +534,7 @@ class EnergyManager {
     }
 
     const sections = [
-      { id: 'overview', name: 'Panoramica & 3 kW', icon: 'fa-bolt-lightning', badge: `${mg.currentW || 0} W`, badgeClass: mg.status === 'CRITICAL' ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-amber-500/15 text-amber-400 border border-amber-500/30' },
+      { id: 'overview', name: 'Panoramica Consumi', icon: 'fa-bolt-lightning', badge: `${mg.currentW || 0} W`, badgeClass: mg.status === 'CRITICAL' ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-amber-500/15 text-amber-400 border border-amber-500/30' },
       { id: 'electricity', name: 'Elettricità & Storico', icon: 'fa-chart-column', badge: 'Storico', badgeClass: 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' },
       { id: 'gas', name: 'Caldaia Gas Bosch', icon: 'fa-fire-flame-curved', badge: 'Metano', badgeClass: 'bg-rose-500/15 text-rose-400 border border-rose-500/30' },
       { id: 'ev', name: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', badge: '-72%', badgeClass: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' },

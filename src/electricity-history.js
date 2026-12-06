@@ -160,6 +160,16 @@ function isRowIncludedInHouseSum(row) {
   return row.include_in_house_sum !== 0 && row.include_in_house_sum !== false;
 }
 
+function normalizeBoschDateKey(dateStr) {
+  const s = String(dateStr || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{2}-\d{2}-\d{4}$/.test(s)) {
+    const [dd, mm, yyyy] = s.split('-');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return null;
+}
+
 class ElectricityHistoryService {
   constructor(deps = {}) {
     this.db = deps.db || null;
@@ -1343,6 +1353,376 @@ class ElectricityHistoryService {
       },
       topDevices,
       crossCheck
+    };
+  }
+
+  async _queryMergedDailyRange(startDate, endDate) {
+    const retentionDays = this.archiver?.retentionDays || 60;
+    const cutoffDateKey = this.archiver && typeof this.archiver.getCutoffDateKey === 'function'
+      ? this.archiver.getCutoffDateKey(retentionDays)
+      : '1970-01-01';
+
+    const dbDaily = await this.db.queryElectricityDaily({ startDate, endDate });
+    let archDaily = [];
+    if (this.archiver && typeof this.archiver.queryArchivedRange === 'function' && startDate <= cutoffDateKey) {
+      const archRes = this.archiver.queryArchivedRange({ startDate, endDate, needHourly: false });
+      archDaily = archRes?.dailyRows || [];
+    }
+    return this._mergeDailyWithArchiveAndPending(dbDaily, archDaily, [], startDate, endDate);
+  }
+
+  _buildBoschGasMaps(boschHistory = null) {
+    const hist = boschHistory && typeof boschHistory === 'object' ? boschHistory : {};
+    const defaultTariff = Number(hist?.totals?.dolomitiTariffEurPerSmc) || 0.87;
+
+    const byDate = new Map();
+    const dailyArr = Array.isArray(hist.daily) ? hist.daily : [];
+    for (const d of dailyArr) {
+      const dk = normalizeBoschDateKey(d?.date);
+      if (!dk) continue;
+      const m3 = Number(d.gasTotal ?? ((Number(d.gasHeating) || 0) + (Number(d.gasDhw) || 0))) || 0;
+      const tariff = Number(d.tariffEurPerSmc) || defaultTariff;
+      const costEur = d.costEur !== undefined && d.costEur !== null
+        ? (Number(d.costEur) || 0)
+        : +(m3 * tariff).toFixed(2);
+      byDate.set(dk, { dateKey: dk, m3, costEur, tariffEurPerSmc: tariff });
+    }
+
+    const byMonth = new Map();
+    const monthlyArr = Array.isArray(hist.monthly) ? hist.monthly : [];
+    for (const m of monthlyArr) {
+      const ym = m?.yearMonth || (m?.year && m?.month ? `${m.year}-${String(m.month).padStart(2, '0')}` : null);
+      if (!ym) continue;
+      const m3 = Number(m.gasTotal ?? ((Number(m.gasHeating) || 0) + (Number(m.gasDhw) || 0))) || 0;
+      const tariff = Number(m.tariffEurPerSmc) || defaultTariff;
+      const costEur = m.costEur !== undefined && m.costEur !== null
+        ? (Number(m.costEur) || 0)
+        : +(m3 * tariff).toFixed(2);
+      byMonth.set(ym, { yearMonth: ym, m3, costEur, tariffEurPerSmc: tariff });
+    }
+    if (byMonth.size === 0 && byDate.size > 0) {
+      for (const d of byDate.values()) {
+        const ym = d.dateKey.slice(0, 7);
+        const prev = byMonth.get(ym) || { yearMonth: ym, m3: 0, costEur: 0, tariffEurPerSmc: d.tariffEurPerSmc };
+        prev.m3 += d.m3;
+        prev.costEur += d.costEur;
+        byMonth.set(ym, prev);
+      }
+    }
+
+    const byYear = new Map();
+    const yearlyArr = Array.isArray(hist.yearly) ? hist.yearly : [];
+    for (const y of yearlyArr) {
+      const yr = y?.year ? String(y.year) : null;
+      if (!yr) continue;
+      const m3 = Number(y.gasTotal ?? ((Number(y.gasHeating) || 0) + (Number(y.gasDhw) || 0))) || 0;
+      const costEur = y.costEur !== undefined && y.costEur !== null
+        ? (Number(y.costEur) || 0)
+        : +(m3 * defaultTariff).toFixed(2);
+      byYear.set(yr, { year: yr, m3, costEur });
+    }
+    if (byYear.size === 0 && byMonth.size > 0) {
+      for (const m of byMonth.values()) {
+        const yr = m.yearMonth.slice(0, 4);
+        const prev = byYear.get(yr) || { year: yr, m3: 0, costEur: 0 };
+        prev.m3 += m.m3;
+        prev.costEur += m.costEur;
+        byYear.set(yr, prev);
+      }
+    }
+
+    return { defaultTariff, byDate, byMonth, byYear };
+  }
+
+  _countWallboxSessions(period, { todayKey, year, month }) {
+    if (!this.wallboxSync || typeof this.wallboxSync.getHistoryData !== 'function') return 0;
+    const wbHist = this.wallboxSync.getHistoryData({ year: 'all', month: 'all', limit: 300 });
+    const sessions = Array.isArray(wbHist?.sessions) ? wbHist.sessions : [];
+    const monthly = Array.isArray(wbHist?.monthlySummaries) ? wbHist.monthlySummaries : [];
+
+    if (period === 'today') {
+      return sessions.filter((s) => {
+        const dk = normalizeBoschDateKey(s.date_key || s.date) || String(s.startTime || s.startedAt || '').slice(0, 10);
+        return dk === todayKey;
+      }).length;
+    }
+    if (period === 'month') {
+      const mRow = monthly.find((m) => Number(m.year) === year && Number(m.monthIndex) === month);
+      if (mRow && typeof mRow.sessionsCount === 'number') return mRow.sessionsCount;
+      return sessions.filter((s) => Number(s.year) === year && Number(s.month) === month).length;
+    }
+    const ySum = monthly
+      .filter((m) => Number(m.year) === year)
+      .reduce((acc, m) => acc + (Number(m.sessionsCount) || 0), 0);
+    if (ySum > 0) return ySum;
+    return sessions.filter((s) => Number(s.year) === year).length;
+  }
+
+  /**
+   * Aggregatore unificato per Panoramica Consumi (#275):
+   * unisce Gas Bosch, Elettricità Casa (#243), Wallbox EV e Cross-Check Bollette.
+   */
+  async getUnifiedOverview({
+    period = 'today',
+    includeWallbox = false,
+    boschHistory = null,
+    nowDate = new Date()
+  } = {}) {
+    this._ensureDeps();
+    const safePeriod = ['today', 'month', 'year'].includes(period) ? period : 'today';
+    const refNow = nowDate instanceof Date ? nowDate : new Date(nowDate);
+    const rome = getRomeDateTimeParts(refNow);
+    const todayKey = rome.dateKey;
+    const curYear = rome.year;
+    const curMonth = rome.month;
+    const curYm = todayKey.slice(0, 7);
+    const curY = String(curYear);
+
+    const gasMaps = this._buildBoschGasMaps(boschHistory);
+    const timeframeMap = { today: 'day', month: 'month', year: 'year' };
+    const curAnalytics = await this.getAnalytics({
+      timeframe: timeframeMap[safePeriod],
+      date: todayKey,
+      includeWallbox: Boolean(includeWallbox)
+    });
+
+    // Periodo precedente per delta %
+    let prevDateKey;
+    if (safePeriod === 'today') {
+      prevDateKey = addDaysToDateKey(todayKey, -1);
+    } else if (safePeriod === 'month') {
+      const prevM = curMonth === 1 ? 12 : curMonth - 1;
+      const prevY = curMonth === 1 ? curYear - 1 : curYear;
+      prevDateKey = `${prevY}-${String(prevM).padStart(2, '0')}-01`;
+    } else {
+      prevDateKey = `${curYear - 1}-01-01`;
+    }
+    const prevAnalytics = await this.getAnalytics({
+      timeframe: timeframeMap[safePeriod],
+      date: prevDateKey,
+      includeWallbox: Boolean(includeWallbox)
+    });
+
+    // Gas del periodo corrente & precedente
+    let gas = {
+      m3: 0,
+      costEur: 0,
+      tariffEurPerSmc: gasMaps.defaultTariff,
+      dateLabel: 'Nessun dato Bosch',
+      isFallbackDate: false
+    };
+    let prevGasCostEur = 0;
+
+    if (safePeriod === 'today') {
+      const exact = gasMaps.byDate.get(todayKey);
+      if (exact) {
+        gas = {
+          m3: +exact.m3.toFixed(2),
+          costEur: +exact.costEur.toFixed(2),
+          tariffEurPerSmc: exact.tariffEurPerSmc,
+          dateLabel: 'Oggi',
+          isFallbackDate: false
+        };
+      } else if (gasMaps.byDate.size > 0) {
+        const sortedKeys = Array.from(gasMaps.byDate.keys()).sort();
+        const pastOrEq = sortedKeys.filter((k) => k <= todayKey);
+        const fbKey = pastOrEq.length > 0 ? pastOrEq[pastOrEq.length - 1] : sortedKeys[sortedKeys.length - 1];
+        const fb = gasMaps.byDate.get(fbKey);
+        const [, mm, dd] = fbKey.split('-');
+        gas = {
+          m3: +fb.m3.toFixed(2),
+          costEur: +fb.costEur.toFixed(2),
+          tariffEurPerSmc: fb.tariffEurPerSmc,
+          dateLabel: `Ultimo giorno Bosch: ${dd}/${mm}`,
+          isFallbackDate: true
+        };
+      }
+      prevGasCostEur = gasMaps.byDate.get(prevDateKey)?.costEur || 0;
+    } else if (safePeriod === 'month') {
+      let sumM3 = 0;
+      let sumCost = 0;
+      let hasDaily = false;
+      for (const [dk, rec] of gasMaps.byDate.entries()) {
+        if (dk.startsWith(curYm)) {
+          sumM3 += rec.m3;
+          sumCost += rec.costEur;
+          hasDaily = true;
+        }
+      }
+      const mRec = hasDaily ? { m3: sumM3, costEur: sumCost } : gasMaps.byMonth.get(curYm);
+      if (mRec) {
+        gas = {
+          m3: +mRec.m3.toFixed(2),
+          costEur: +mRec.costEur.toFixed(2),
+          tariffEurPerSmc: gasMaps.defaultTariff,
+          dateLabel: `${MONTH_NAMES_IT[curMonth - 1]} ${curYear}`,
+          isFallbackDate: false
+        };
+      }
+      const prevYm = prevDateKey.slice(0, 7);
+      prevGasCostEur = gasMaps.byMonth.get(prevYm)?.costEur || 0;
+    } else {
+      let sumM3 = 0;
+      let sumCost = 0;
+      let hasMonthly = false;
+      for (const [ym, rec] of gasMaps.byMonth.entries()) {
+        if (ym.startsWith(curY)) {
+          sumM3 += rec.m3;
+          sumCost += rec.costEur;
+          hasMonthly = true;
+        }
+      }
+      const yRec = hasMonthly ? { m3: sumM3, costEur: sumCost } : gasMaps.byYear.get(curY);
+      if (yRec) {
+        gas = {
+          m3: +yRec.m3.toFixed(2),
+          costEur: +yRec.costEur.toFixed(2),
+          tariffEurPerSmc: gasMaps.defaultTariff,
+          dateLabel: curY,
+          isFallbackDate: false
+        };
+      }
+      prevGasCostEur = gasMaps.byYear.get(String(curYear - 1))?.costEur || 0;
+    }
+
+    // Elettricità Casa + Wallbox separati
+    const wbKwh = Number(curAnalytics.kpis.wallboxKwh) || 0;
+    const wbCostEur = Number(curAnalytics.kpis.wallboxCostEur) || 0;
+    const houseKwh = includeWallbox
+      ? Math.max(0, +(curAnalytics.kpis.totalKwh - wbKwh).toFixed(3))
+      : Number(curAnalytics.kpis.totalKwh) || 0;
+    const houseCostEur = includeWallbox
+      ? Math.max(0, +(curAnalytics.kpis.totalCostEur - wbCostEur).toFixed(2))
+      : Number(curAnalytics.kpis.totalCostEur) || 0;
+
+    const tb = curAnalytics.tariffBreakdown || {};
+    const bandEntries = ['F1', 'F2', 'F3'].map((b) => ({ band: b, kwh: Number(tb[b]?.kwh) || 0 }));
+    bandEntries.sort((a, b) => b.kwh - a.kwh);
+    const dominantBand = bandEntries[0]?.kwh > 0 ? bandEntries[0].band : 'F2';
+
+    const electricityHouse = {
+      kwh: +houseKwh.toFixed(3),
+      costEur: +houseCostEur.toFixed(2),
+      dominantBand,
+      peakW: Number(curAnalytics.kpis.peakW) || 0,
+      baseloadW: Number(curAnalytics.hourlyProfile?.baseload?.totalW) || 0,
+      baseloadAnnualEur: Number(curAnalytics.hourlyProfile?.baseload?.totalAnnualEur) || 0,
+      shiftToF3AnnualSavingsEur: Number(tb.shiftToF3AnnualSavingsEur) || 0,
+      topDevices: (curAnalytics.topDevices || []).filter((d) => !d.isWallbox).slice(0, 3)
+    };
+
+    const wallbox = {
+      kwh: +wbKwh.toFixed(3),
+      costEur: +wbCostEur.toFixed(2),
+      sessionsCount: this._countWallboxSessions(safePeriod, { todayKey, year: curYear, month: curMonth })
+    };
+
+    // Totali & Delta %
+    const activeWbCost = includeWallbox ? wallbox.costEur : 0;
+    const totalCostEur = +(gas.costEur + electricityHouse.costEur + activeWbCost).toFixed(2);
+    const prevElecAndWbCost = Number(prevAnalytics.kpis.totalCostEur) || 0;
+    const prevTotalCostEur = +(prevGasCostEur + prevElecAndWbCost).toFixed(2);
+    const deltaPercent = prevTotalCostEur > 0
+      ? +(((totalCostEur - prevTotalCostEur) / prevTotalCostEur) * 100).toFixed(1)
+      : null;
+
+    let gasPct = 0;
+    let elecPct = 0;
+    let wallboxPct = 0;
+    if (totalCostEur > 0) {
+      gasPct = Math.round((gas.costEur / totalCostEur) * 100);
+      wallboxPct = includeWallbox ? Math.round((activeWbCost / totalCostEur) * 100) : 0;
+      elecPct = Math.max(0, 100 - gasPct - wallboxPct);
+    }
+
+    // Grafico allineato in Euro (€)
+    const chart = { labels: [], gasEur: [], elecEur: [], wallboxEur: [], subtitle: '' };
+
+    if (safePeriod === 'today') {
+      const start7 = addDaysToDateKey(todayKey, -6);
+      const rows7 = await this._queryMergedDailyRange(start7, todayKey);
+      const elecByDay = new Map();
+      const wbByDay = new Map();
+      for (const r of rows7) {
+        if (r.source === 'wallbox') {
+          wbByDay.set(r.date_key, (wbByDay.get(r.date_key) || 0) + (Number(r.cost_eur) || 0));
+        } else if (isRowIncludedInHouseSum(r)) {
+          elecByDay.set(r.date_key, (elecByDay.get(r.date_key) || 0) + (Number(r.cost_eur) || 0));
+        }
+      }
+      for (let i = 0; i < 7; i++) {
+        const dk = addDaysToDateKey(start7, i);
+        const [, mm, dd] = dk.split('-');
+        chart.labels.push(`${dd}/${mm}`);
+        chart.gasEur.push(+(gasMaps.byDate.get(dk)?.costEur || 0).toFixed(2));
+        chart.elecEur.push(+(elecByDay.get(dk) || 0).toFixed(2));
+        chart.wallboxEur.push(includeWallbox ? +(wbByDay.get(dk) || 0).toFixed(2) : 0);
+      }
+      chart.subtitle = 'Andamento ultimi 7 giorni (€)';
+    } else if (safePeriod === 'month') {
+      const dim = getDaysInMonth(curYear, curMonth);
+      const startM = `${curYm}-01`;
+      const endM = `${curYm}-${String(dim).padStart(2, '0')}`;
+      const rowsM = await this._queryMergedDailyRange(startM, endM);
+      const elecByDay = new Map();
+      const wbByDay = new Map();
+      for (const r of rowsM) {
+        if (r.source === 'wallbox') {
+          wbByDay.set(r.date_key, (wbByDay.get(r.date_key) || 0) + (Number(r.cost_eur) || 0));
+        } else if (isRowIncludedInHouseSum(r)) {
+          elecByDay.set(r.date_key, (elecByDay.get(r.date_key) || 0) + (Number(r.cost_eur) || 0));
+        }
+      }
+      for (let d = 1; d <= dim; d++) {
+        const dd = String(d).padStart(2, '0');
+        const dk = `${curYm}-${dd}`;
+        chart.labels.push(dd);
+        chart.gasEur.push(+(gasMaps.byDate.get(dk)?.costEur || 0).toFixed(2));
+        chart.elecEur.push(+(elecByDay.get(dk) || 0).toFixed(2));
+        chart.wallboxEur.push(includeWallbox ? +(wbByDay.get(dk) || 0).toFixed(2) : 0);
+      }
+      chart.subtitle = `Andamento ${MONTH_NAMES_IT[curMonth - 1]} ${curYear} (€)`;
+    } else {
+      const startY = `${curY}-01-01`;
+      const endY = `${curY}-12-31`;
+      const rowsY = await this._queryMergedDailyRange(startY, endY);
+      const elecByYm = new Map();
+      const wbByYm = new Map();
+      for (const r of rowsY) {
+        const ym = String(r.date_key || '').slice(0, 7);
+        if (r.source === 'wallbox') {
+          wbByYm.set(ym, (wbByYm.get(ym) || 0) + (Number(r.cost_eur) || 0));
+        } else if (isRowIncludedInHouseSum(r)) {
+          elecByYm.set(ym, (elecByYm.get(ym) || 0) + (Number(r.cost_eur) || 0));
+        }
+      }
+      for (let m = 1; m <= 12; m++) {
+        const ym = `${curY}-${String(m).padStart(2, '0')}`;
+        chart.labels.push(MONTH_SHORT_IT[m - 1]);
+        chart.gasEur.push(+(gasMaps.byMonth.get(ym)?.costEur || 0).toFixed(2));
+        chart.elecEur.push(+(elecByYm.get(ym) || 0).toFixed(2));
+        chart.wallboxEur.push(includeWallbox ? +(wbByYm.get(ym) || 0).toFixed(2) : 0);
+      }
+      chart.subtitle = `Andamento ${curY} (€)`;
+    }
+
+    return {
+      period: safePeriod,
+      includeWallbox: Boolean(includeWallbox),
+      gas,
+      electricityHouse,
+      wallbox,
+      totals: {
+        totalCostEur,
+        prevTotalCostEur,
+        deltaPercent,
+        gasPct,
+        elecPct,
+        wallboxPct
+      },
+      chart,
+      tariffBreakdown: tb,
+      crossCheck: safePeriod === 'today' ? null : curAnalytics.crossCheck
     };
   }
 }

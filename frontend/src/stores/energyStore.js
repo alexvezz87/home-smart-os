@@ -35,6 +35,13 @@ export const useEnergyStore = defineStore('energy', {
     electricityIncludeWallbox: false,
     electricityLoading: false,
     electricityError: null,
+    overviewPeriod: typeof localStorage !== 'undefined' && ['today', 'month', 'year'].includes(localStorage.getItem('energy_overview_period'))
+      ? localStorage.getItem('energy_overview_period')
+      : 'today',
+    overviewIncludeWallbox: false,
+    unifiedOverview: null,
+    overviewLoading: false,
+    overviewError: null,
     plugDetailModal: {
       open: false,
       loading: false,
@@ -382,12 +389,50 @@ export const useEnergyStore = defineStore('energy', {
       }
     },
 
+    async loadUnifiedOverview({ force = false } = {}) {
+      if (!force && this.overviewLoading) return;
+      this.overviewLoading = !this.unifiedOverview || force;
+      this.overviewError = null;
+      try {
+        const p = ['today', 'month', 'year'].includes(this.overviewPeriod) ? this.overviewPeriod : 'today';
+        const wb = this.overviewIncludeWallbox ? '1' : '0';
+        const res = await fetch(`/api/energy/overview?period=${encodeURIComponent(p)}&includeWallbox=${wb}`);
+        const json = await res.json();
+        if (res.ok && json?.success && json.data) {
+          this.unifiedOverview = json.data;
+        } else {
+          this.overviewError = json?.error || 'Errore caricamento Panoramica Consumi.';
+        }
+      } catch (err) {
+        this.overviewError = err?.message || 'Errore di rete Panoramica Consumi.';
+      } finally {
+        this.overviewLoading = false;
+      }
+    },
+
+    async setOverviewPeriod(period) {
+      const next = ['today', 'month', 'year'].includes(period) ? period : 'today';
+      if (this.overviewPeriod === next && this.unifiedOverview) return;
+      this.overviewPeriod = next;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('energy_overview_period', next);
+      }
+      await this.loadUnifiedOverview({ force: true });
+    },
+
+    async toggleOverviewWallbox() {
+      this.overviewIncludeWallbox = !this.overviewIncludeWallbox;
+      await this.loadUnifiedOverview({ force: true });
+    },
+
     async renderView(skipFetch = false) {
       this.syncViewportWidth();
       if (!skipFetch || !this.energyAi) {
         await this.loadIntelligence({ silent: Boolean(this.energyAi) });
       }
-      if (this.activeTab === 'electricity') {
+      if (this.activeTab === 'overview') {
+        await this.loadUnifiedOverview({ force: false });
+      } else if (this.activeTab === 'electricity') {
         await this.loadElectricityHistory({ force: false });
       } else if (this.activeTab === 'gas') {
         await this.loadBoschHistoryIfNeeded();
@@ -402,7 +447,9 @@ export const useEnergyStore = defineStore('energy', {
       this.busyActionKey = 'refresh-energy';
       try {
         await this.loadIntelligence({ silent: true });
-        if (this.activeTab === 'electricity') {
+        if (this.activeTab === 'overview') {
+          await this.loadUnifiedOverview({ force: true });
+        } else if (this.activeTab === 'electricity') {
           await this.loadElectricityHistory({ force: true });
         } else if (this.activeTab === 'gas') {
           await this.loadBoschHistoryIfNeeded(true);

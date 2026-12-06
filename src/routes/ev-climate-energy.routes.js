@@ -618,6 +618,30 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
     }
   });
 
+  app.get('/api/energy/overview', async (req, res) => {
+    try {
+      const eh = services.electricityHistory || require('../electricity-history');
+      const rawPeriod = String(req.query.period || 'today');
+      const period = ['today', 'month', 'year'].includes(rawPeriod) ? rawPeriod : 'today';
+      const includeWallbox = req.query.includeWallbox === '1' || req.query.includeWallbox === 'true';
+
+      let boschHistory = services.evClimateHub?.getUnifiedStatus?.()?.bosch?.energyHistory || null;
+      if ((!boschHistory || !Array.isArray(boschHistory.daily) || boschHistory.daily.length === 0)
+        && services.evClimateHub && typeof services.evClimateHub.fetchBoschFullEnergyHistory === 'function') {
+        boschHistory = await services.evClimateHub.fetchBoschFullEnergyHistory(false).catch(() => ({}));
+      }
+
+      const data = await eh.getUnifiedOverview({
+        period,
+        includeWallbox,
+        boschHistory: boschHistory || {}
+      });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
   app.get('/api/energy/electricity/history', async (req, res) => {
     try {
       const eh = services.electricityHistory || require('../electricity-history');
