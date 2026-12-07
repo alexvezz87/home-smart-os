@@ -11722,3 +11722,24 @@ test('#283 Ripristino Room Focus & Zoom 2D (nessun TDZ su isEditMode in Floorpla
   assert.ok(containerEl.innerHTML.includes('Tutta la Casa'), 'Deve mostrare il tasto Tutta la Casa in focus stanza');
   assert.deepEqual([...engine._currentViewBox], [175, 710, 525, 570], 'Deve applicare lo zoom viewBoxZoom di Salone');
 });
+
+test('#285 Icone custom Mobile Bottom Dock & semplificazione Header mobile', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const iconNames = ['ico_home.png', 'ico_mappa.png', 'ico_energia.png', 'ico_garage.png', 'ico_menu.png'];
+  for (const name of iconNames) {
+    const iconPath = path.join(root, 'public/assets/icons', name);
+    assert.ok(fs.existsSync(iconPath), `Icona ${name} deve esistere in public/assets/icons/`);
+    const stat = fs.statSync(iconPath);
+    assert.ok(stat.size > 0 && stat.size < 100 * 1024, `Icona ${name} deve essere ottimizzata (< 100 KB), attuale: ${stat.size} byte`);
+  }
+
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  for (const name of iconNames) {
+    assert.ok(indexHtml.includes(`/assets/icons/${name}?v=1`), `index.html deve referenziare /assets/icons/${name}?v=1 nella Mobile Dock`);
+  }
+  assert.ok(/id="btn-left-menu"[^>]*class="[^"]*hidden md:flex/.test(indexHtml), '#btn-left-menu deve essere nascosto su mobile (hidden md:flex)');
+  assert.ok(/id="btn-header-admin"[^>]*class="[^"]*hidden md:flex/.test(indexHtml), '#btn-header-admin deve essere nascosto su mobile (hidden md:flex)');
+});
