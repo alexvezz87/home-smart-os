@@ -398,18 +398,81 @@ async function loadDashboard() {
 }
 
 /**
+ * Formatta la potenza Wallbox in forma compatta (es. "3,6 kW" oppure "850 W")
+ */
+function formatWallboxPowerShort(watts) {
+  const w = Math.max(0, Math.round(Number(watts) || 0));
+  if (w >= 1000) {
+    return `${(w / 1000).toFixed(1).replace('.', ',')} kW`;
+  }
+  return `${w} W`;
+}
+
+/**
+ * Apre direttamente la tab "Ricarica EV & Risparmio" dentro Consumi & Energy
+ */
+function openEnergyEvTab() {
+  try {
+    localStorage.setItem('energy_active_tab', 'ev');
+  } catch (_) {}
+  if (window.energyManager && typeof window.energyManager.selectTab === 'function') {
+    window.energyManager.selectTab('ev');
+  }
+  switchArea('energy');
+}
+
+/**
  * Aggiorna le metriche rapide nella topbar
  */
 function updateHeaderMetrics(data) {
   const stats = data.stats || {};
   const elPower = document.getElementById('stat-power');
+  const elEnergyBadge = document.getElementById('energy-badge');
+  const elWallboxBadge = document.getElementById('wallbox-header-badge');
+  const elWallboxPower = document.getElementById('stat-wallbox-power');
+  const elWallboxInline = document.getElementById('stat-wallbox-inline');
   const elTemp = document.getElementById('stat-temp');
   const elLights = document.getElementById('stat-lights-on');
   const elPlugs = document.getElementById('stat-plugs-on');
   const elOnline = document.getElementById('stat-online');
 
-  const livePowerW = data.energySummary?.meterGuard?.currentW ?? stats.totalPowerW ?? 0;
-  if (elPower) elPower.innerText = `${Math.round(Number(livePowerW) || 0)} W`;
+  const livePowerW = Math.round(Number(data.energySummary?.meterGuard?.currentW ?? stats.totalPowerW ?? 0) || 0);
+  if (elPower) elPower.innerText = `${livePowerW} W`;
+
+  const wb = data?.evClimate?.wallbox;
+  const wbAllowed = typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled('abb_wallbox') : true;
+  const wbPowerW = Math.max(0, Math.round(Number(wb?.powerW) || 0));
+  const wbActive = Boolean(wbAllowed && wb && (wb.isCharging || wbPowerW > 50));
+
+  if (wbActive) {
+    const shortLabel = formatWallboxPowerShort(wbPowerW);
+    const totalMeterW = livePowerW + wbPowerW;
+    const tooltip = `Casa: ${livePowerW} W · Wallbox ABB: ${wbPowerW} W · Totale contatore: ${totalMeterW} W (clicca per aprire Ricarica EV)`;
+    if (elWallboxBadge) {
+      elWallboxBadge.classList.remove('hidden', 'sm:flex');
+      elWallboxBadge.classList.add('hidden', 'sm:flex');
+      elWallboxBadge.title = tooltip;
+    }
+    if (elWallboxPower) elWallboxPower.innerText = shortLabel;
+    if (elWallboxInline) {
+      elWallboxInline.innerText = `🚗 ${shortLabel}`;
+      elWallboxInline.classList.remove('hidden');
+    }
+    if (elEnergyBadge) elEnergyBadge.title = tooltip;
+  } else {
+    if (elWallboxBadge) {
+      elWallboxBadge.classList.remove('sm:flex');
+      elWallboxBadge.classList.add('hidden');
+    }
+    if (elWallboxInline) {
+      elWallboxInline.innerText = '';
+      elWallboxInline.classList.add('hidden');
+    }
+    if (elEnergyBadge) {
+      elEnergyBadge.title = 'Potenza istantanea prese Meross (clicca per aprire Consumi & Energia)';
+    }
+  }
+
   if (elTemp) elTemp.innerText = `${stats.temperature || '--'}°C`;
   if (elLights) elLights.innerText = stats.lightsOn || 0;
   if (elPlugs) elPlugs.innerText = stats.plugsOn || 0;
@@ -941,6 +1004,8 @@ async function logoutNow() {
 window.switchArea = switchArea;
 window.loadDashboard = loadDashboard;
 window.updateHeaderMetrics = updateHeaderMetrics;
+window.openEnergyEvTab = openEnergyEvTab;
+window.formatWallboxPowerShort = formatWallboxPowerShort;
 window.showToast = showToast;
 window.handlePinDigit = handlePinDigit;
 window.handlePinClear = handlePinClear;

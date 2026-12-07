@@ -11743,3 +11743,91 @@ test('#285 Icone custom Mobile Bottom Dock & semplificazione Header mobile', asy
   assert.ok(/id="btn-left-menu"[^>]*class="[^"]*hidden md:flex/.test(indexHtml), '#btn-left-menu deve essere nascosto su mobile (hidden md:flex)');
   assert.ok(/id="btn-header-admin"[^>]*class="[^"]*hidden md:flex/.test(indexHtml), '#btn-header-admin deve essere nascosto su mobile (hidden md:flex)');
 });
+
+test('#287 Badge Live Potenza Wallbox nell Header & Pannello Ricarica EV Real-Time (Stop Ricarica)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const root = path.resolve(__dirname, '..');
+
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="wallbox-header-badge"'), 'index.html deve contenere #wallbox-header-badge');
+  assert.ok(indexHtml.includes('id="stat-wallbox-power"'), 'index.html deve contenere #stat-wallbox-power');
+  assert.ok(indexHtml.includes('id="stat-wallbox-inline"'), 'index.html deve contenere #stat-wallbox-inline per mobile');
+  assert.ok(indexHtml.includes('openEnergyEvTab()'), 'index.html deve collegare #wallbox-header-badge a openEnergyEvTab()');
+
+  const energyView = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+  assert.ok(energyView.includes('Wallbox ABB Terra AC'), 'EnergyView.vue deve mostrare la card live Wallbox ABB');
+  assert.ok(energyView.includes('Interrompi Ricarica'), 'EnergyView.vue deve esporre il pulsante Interrompi Ricarica');
+  assert.ok(energyView.includes('confirmStopWallbox'), 'EnergyView.vue deve confermare prima di fermare la Wallbox');
+
+  const energyStore = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+  assert.ok(energyStore.includes("controlWallbox(action"), 'energyStore.js deve implementare controlWallbox');
+  assert.ok(energyStore.includes("/api/ev-climate/wallbox"), 'energyStore.js deve chiamare POST /api/ev-climate/wallbox');
+
+  // Verifica comportamento updateHeaderMetrics su VM con Wallbox attiva vs inattiva
+  const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...cls) => cls.forEach((c) => set.add(c)),
+      remove: (...cls) => cls.forEach((c) => set.delete(c)),
+      contains: (c) => set.has(c)
+    };
+  };
+  const els = {
+    'stat-power': { innerText: '' },
+    'energy-badge': { title: '' },
+    'wallbox-header-badge': { classList: makeClassList(['hidden']), title: '' },
+    'stat-wallbox-power': { innerText: '' },
+    'stat-wallbox-inline': { innerText: '', classList: makeClassList(['hidden', 'sm:hidden']) },
+    'stat-temp': { innerText: '' },
+    'stat-lights-on': { innerText: '' },
+    'stat-plugs-on': { innerText: '' },
+    'stat-online': { innerText: '' }
+  };
+  const sandbox = {
+    console,
+    Math,
+    Number,
+    String,
+    Boolean,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    document: {
+      getElementById: (id) => els[id] || null,
+      querySelectorAll: () => [],
+      addEventListener: () => {}
+    },
+    window: {
+      isModuleEnabled: () => true,
+      addEventListener: () => {}
+    }
+  };
+  sandbox.window.window = sandbox.window;
+  vm.createContext(sandbox);
+  vm.runInContext(appJs, sandbox, { filename: 'public/js/app.js' });
+
+  // 1. Wallbox in carica a 3600 W + Casa 61 W
+  sandbox.window.updateHeaderMetrics({
+    energySummary: { meterGuard: { currentW: 61 } },
+    evClimate: { wallbox: { isCharging: true, powerW: 3600 } },
+    stats: { temperature: 20, lightsOn: 1, plugsOn: 2, onlineDevices: 10 }
+  });
+  assert.equal(els['stat-power'].innerText, '61 W');
+  assert.equal(els['stat-wallbox-power'].innerText, '3,6 kW');
+  assert.equal(els['wallbox-header-badge'].classList.contains('sm:flex'), true);
+  assert.equal(els['wallbox-header-badge'].classList.contains('hidden'), true);
+  assert.equal(els['stat-wallbox-inline'].innerText, '🚗 3,6 kW');
+  assert.equal(els['stat-wallbox-inline'].classList.contains('hidden'), false);
+
+  // 2. Wallbox ferma -> badge nascosti
+  sandbox.window.updateHeaderMetrics({
+    energySummary: { meterGuard: { currentW: 61 } },
+    evClimate: { wallbox: { isCharging: false, powerW: 0 } },
+    stats: { temperature: 20, lightsOn: 1, plugsOn: 2, onlineDevices: 10 }
+  });
+  assert.equal(els['wallbox-header-badge'].classList.contains('sm:flex'), false);
+  assert.equal(els['wallbox-header-badge'].classList.contains('hidden'), true);
+  assert.equal(els['stat-wallbox-inline'].classList.contains('hidden'), true);
+});
+
