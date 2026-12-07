@@ -2481,6 +2481,8 @@ class FloorplanEngine {
     const wallsSvg = this.buildWallsAndOpenings(isCad, isLight, showBoxAuto);
     const daylightSvg = useDayPhase ? this.buildDaylightOverlaySvg(dayPhase) : '';
 
+    const isEditMode = Boolean(window.dragEditor?.editMode);
+
     // Layer Architettonico: Contesto Sfocato + Stanza Focus oppure Casa Intera
     let blueprintBodySvg = '';
     if (isRoomFocused) {
@@ -2598,7 +2600,6 @@ class FloorplanEngine {
     }
 
     // Rendering Pin Dispositivi (ordinati mettendo quello selezionato sopra gli altri)
-    const isEditMode = window.dragEditor?.editMode;
     const hoveredStorePin = isRoomFocused ? window.homeVueBridge?.floorplanStore?.hoveredPin : null;
     const renderPinsList = [...visiblePinsScope].sort((a, b) => {
       if (hoveredStorePin && a.pin === hoveredStorePin) return 1;

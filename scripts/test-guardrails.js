@@ -11625,3 +11625,100 @@ test('#224 Fase 4 — Nuova Home Bento Dashboard NEXORA, Card Showroom EV, Ricer
   assert.ok(bundleJs.includes('GARAGE · ELECTRIC'), 'Bundle home-vue.js deve contenere GARAGE · ELECTRIC');
   assert.ok(bundleJs.includes('isModuleEnabled'), 'Bundle home-vue.js deve rispettare isModuleEnabled (#244)');
 });
+
+test('#283 Ripristino Room Focus & Zoom 2D (nessun TDZ su isEditMode in FloorplanEngine.render)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const root = path.resolve(__dirname, '..');
+  const fpSource = fs.readFileSync(path.join(root, 'public/js/floorplan.js'), 'utf8');
+
+  // 1. Verifica statica ordine dichiarazione isEditMode dentro render()
+  const renderIdx = fpSource.indexOf('render() {');
+  assert.ok(renderIdx > 0, 'FloorplanEngine.render deve esistere');
+  const renderBody = fpSource.slice(renderIdx, fpSource.indexOf('renderRightDrawer(', renderIdx));
+  const declIdx = renderBody.indexOf('const isEditMode =');
+  const firstUseIdx = renderBody.indexOf('isEditMode');
+  assert.ok(declIdx >= 0, 'const isEditMode deve essere dichiarato in render()');
+  assert.ok(declIdx <= firstUseIdx, 'const isEditMode deve precedere il suo primo utilizzo in render() (no TDZ)');
+
+  // 2. Verifica runtime in sandbox VM con Room Focus attivo su Salone
+  const containerEl = { innerHTML: '', classList: { toggle() {} }, dataset: {} };
+  const svgEl = {
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k] || ''; }
+  };
+  const noopEl = {
+    innerHTML: '',
+    textContent: '',
+    className: '',
+    value: '',
+    style: {},
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => true },
+    addEventListener() {},
+    appendChild() {},
+    setAttribute() {}
+  };
+  const sandbox = {
+    console,
+    Math,
+    Date,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Map,
+    Set,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    localStorage: { getItem: () => null, setItem: () => {} },
+    document: {
+      getElementById(id) {
+        if (id === 'floorplan-container') return containerEl;
+        if (id === 'casetta-blueprint-svg') return svgEl;
+        return noopEl;
+      },
+      createElement: () => ({ ...noopEl }),
+      head: { appendChild() {} },
+      addEventListener() {}
+    },
+    window: {
+      homeData: {
+        spatial: {
+          pins: [
+            { pin: 1, name: 'Luce Salone', room: 'Salone', category: 'light', x: 35, y: 72, isOn: true }
+          ],
+          furniture: { items: [] }
+        },
+        presence: {},
+        avatars: {}
+      },
+      dragEditor: { editMode: false, editorSubMode: 'pins' },
+      isModuleEnabled: () => true,
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {}
+    }
+  };
+  sandbox.window.window = sandbox.window;
+  vm.createContext(sandbox);
+  vm.runInContext(fpSource, sandbox);
+
+  const engine = sandbox.window.floorplan;
+  assert.ok(engine, 'window.floorplan deve essere istanziato');
+  engine.selectedRoom = 'Salone';
+  engine.render();
+
+  assert.ok(containerEl.innerHTML.includes('id="svg-layer-focused-room"'), 'Deve renderizzare svg-layer-focused-room');
+  assert.ok(containerEl.innerHTML.includes('Tutta la Casa'), 'Deve mostrare il tasto Tutta la Casa in focus stanza');
+  assert.deepEqual([...engine._currentViewBox], [175, 710, 525, 570], 'Deve applicare lo zoom viewBoxZoom di Salone');
+});
