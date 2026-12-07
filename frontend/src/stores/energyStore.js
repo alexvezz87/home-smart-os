@@ -56,7 +56,10 @@ export const useEnergyStore = defineStore('energy', {
     loading: false,
     busyActionKey: null,
     error: null,
-    actionFeedback: null
+    actionFeedback: null,
+    evStatus: null,
+    evLoading: false,
+    evError: null
   }),
 
   getters: {
@@ -93,6 +96,18 @@ export const useEnergyStore = defineStore('energy', {
     ),
 
     washerTracker: (state) => state.energyAi?.washerTracker || null,
+
+    liveWallbox: (state) => (
+      state.evStatus?.wallbox
+      || (typeof window !== 'undefined' ? window.homeData?.evClimate?.wallbox : null)
+      || null
+    ),
+
+    liveVolvo: (state) => (
+      state.evStatus?.volvo
+      || (typeof window !== 'undefined' ? window.homeData?.evClimate?.volvo : null)
+      || null
+    ),
 
     effectiveBoschHistory: (state) => {
       if (state.boschHistory && (state.boschHistory.daily || Array.isArray(state.boschHistory))) {
@@ -436,6 +451,8 @@ export const useEnergyStore = defineStore('energy', {
         await this.loadElectricityHistory({ force: false });
       } else if (this.activeTab === 'gas') {
         await this.loadBoschHistoryIfNeeded();
+      } else if (this.activeTab === 'ev') {
+        await this.loadEvLiveStatus({ silent: true });
       } else if (this.activeTab === 'thermal') {
         await this.loadThermalAnalytics({ silent: true });
       } else if (this.activeTab === 'bills') {
@@ -453,6 +470,8 @@ export const useEnergyStore = defineStore('energy', {
           await this.loadElectricityHistory({ force: true });
         } else if (this.activeTab === 'gas') {
           await this.loadBoschHistoryIfNeeded(true);
+        } else if (this.activeTab === 'ev') {
+          await this.loadEvLiveStatus({ silent: true });
         } else if (this.activeTab === 'thermal') {
           await this.loadThermalAnalytics({ silent: true });
         } else if (this.activeTab === 'bills') {
@@ -817,6 +836,80 @@ export const useEnergyStore = defineStore('energy', {
 
     setElectricityGroupBy(groupBy) {
       this.electricityGroupBy = groupBy === 'band' ? 'band' : 'device';
+    },
+
+    async loadEvLiveStatus({ silent = false } = {}) {
+      if (!silent) {
+        this.evLoading = true;
+        this.evError = null;
+      }
+      try {
+        const res = await fetch('/api/ev-climate/status');
+        const json = await res.json();
+        if (res.ok && json?.success && json.data) {
+          this.evStatus = json.data;
+          if (typeof window !== 'undefined' && window.homeData) {
+            window.homeData.evClimate = json.data;
+            if (typeof window.updateHeaderMetrics === 'function') {
+              window.updateHeaderMetrics(window.homeData);
+            }
+          }
+          return json.data;
+        }
+        if (!silent) {
+          this.evError = json?.error || 'Impossibile leggere lo stato Wallbox ABB.';
+        }
+      } catch (err) {
+        if (!silent) {
+          this.evError = err?.message || 'Errore di rete stato Wallbox ABB.';
+        }
+      } finally {
+        if (!silent) {
+          this.evLoading = false;
+        }
+      }
+      return null;
+    },
+
+    async controlWallbox(action, value = null) {
+      this.busyActionKey = `wb:${action}`;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/ev-climate/wallbox', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, value })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || `Errore comando Wallbox (${action}).`);
+          return null;
+        }
+        if (json.wallbox) {
+          this.evStatus = { ...(this.evStatus || {}), wallbox: json.wallbox };
+          if (typeof window !== 'undefined' && window.homeData) {
+            window.homeData.evClimate = { ...(window.homeData.evClimate || {}), wallbox: json.wallbox };
+            if (typeof window.updateHeaderMetrics === 'function') {
+              window.updateHeaderMetrics(window.homeData);
+            }
+          }
+        }
+        const msgMap = {
+          stop: '⏹️ Ricarica Wallbox ABB interrotta con successo.',
+          start: '▶️ Ricarica Wallbox ABB avviata.',
+          set_current: `⚡ Limite corrente Wallbox impostato a ${value}A.`,
+          toggle_load_balance: json.wallbox?.autoLoadBalance
+            ? '⚖️ Load Balancing dinamico attivato.'
+            : '⚖️ Load Balancing dinamico disattivato.'
+        };
+        this.setFeedback('success', msgMap[action] || 'Comando Wallbox eseguito.');
+        return json;
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete comando Wallbox.');
+        return null;
+      } finally {
+        this.busyActionKey = null;
+      }
     }
   }
 });

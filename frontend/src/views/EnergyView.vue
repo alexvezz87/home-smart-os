@@ -90,6 +90,33 @@ const evF3Rate = computed(() => (
 
 const evCost100Km = computed(() => (17 * evF3Rate.value).toFixed(2));
 
+const wallboxPowerW = computed(() => Math.max(0, Math.round(Number(store.liveWallbox?.powerW) || 0)));
+
+const wallboxPowerDisplay = computed(() => {
+  const w = wallboxPowerW.value;
+  return w >= 1000 ? `${(w / 1000).toFixed(2).replace('.', ',')} kW` : `${w} W`;
+});
+
+const totalMeterLoadW = computed(() => (
+  Math.max(0, Math.round(Number(store.meterGuard?.currentW) || 0)) + wallboxPowerW.value
+));
+
+const totalMeterPct = computed(() => Math.min(100, Math.round((totalMeterLoadW.value / 6000) * 100)));
+
+const wallboxSessionCostEur = computed(() => {
+  const kwh = Number(store.liveWallbox?.sessionEnergyKwh) || 0;
+  const rate = Number(store.tariff?.priceKwh) || 0.24;
+  return +(kwh * rate).toFixed(2);
+});
+
+async function confirmStopWallbox() {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    const ok = window.confirm('Vuoi interrompere la ricarica della Volvo sulla Wallbox ABB?');
+    if (!ok) return;
+  }
+  await store.controlWallbox('stop');
+}
+
 const ov = computed(() => store.unifiedOverview || null);
 const ovWbActive = computed(() => store.overviewIncludeWallbox && isModOn('abb_wallbox'));
 const ovGasCost = computed(() => (
@@ -1454,6 +1481,160 @@ function activePlugLive(plug) {
 
             <!-- 3. EV CHARGING -->
             <template v-else-if="tab.id === 'ev'">
+              <!-- Card Live Wallbox ABB Terra AC & Controllo Ricarica -->
+              <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h3 class="text-base font-bold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-charging-station text-emerald-400"></i>
+                        <span>Wallbox ABB Terra AC — Live &amp; Controllo</span>
+                      </h3>
+                      <span
+                        class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                        :class="store.liveWallbox?.isCharging
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : store.liveWallbox?.isConnected
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                            : store.liveWallbox?.connected
+                              ? 'bg-slate-800 text-slate-300 border-slate-700'
+                              : 'bg-rose-500/15 text-rose-300 border-rose-500/30'"
+                      >
+                        {{ store.liveWallbox?.isCharging
+                          ? '⚡ In Ricarica'
+                          : store.liveWallbox?.isConnected
+                            ? '🔌 Cavo Collegato'
+                            : store.liveWallbox?.connected
+                              ? '⚪ Disponibile'
+                              : '⚠️ Offline' }}
+                      </span>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                      {{ store.liveWallbox?.connectorStatusLabel || 'Telemetria ChargerSync in tempo reale' }}
+                    </p>
+                  </div>
+
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span
+                      v-if="store.liveVolvo?.batteryChargeLevel != null"
+                      class="px-2.5 py-1 rounded-xl bg-slate-900/90 border border-slate-700 text-xs font-semibold text-slate-200 font-mono"
+                    >
+                      🔋 Volvo {{ store.liveVolvo.batteryChargeLevel }}% · {{ store.liveVolvo.electricRangeKm ?? '--' }} km
+                      <template v-if="store.liveWallbox?.isCharging && store.liveVolvo?.estimatedChargingTimeMin != null">
+                        · ~{{ store.liveVolvo.estimatedChargingTimeMin }} min
+                      </template>
+                    </span>
+                    <button
+                      type="button"
+                      :disabled="store.evLoading"
+                      @click="store.loadEvLiveStatus({ silent: false })"
+                      class="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold disabled:opacity-50"
+                    >
+                      <i class="fa-solid fa-rotate" :class="{ 'fa-spin': store.evLoading }"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 4 KPI Live Wallbox -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Potenza Live</div>
+                    <div class="text-lg font-black font-mono" :class="store.liveWallbox?.isCharging ? 'text-emerald-400' : 'text-white'">
+                      {{ wallboxPowerDisplay }}
+                    </div>
+                    <div class="text-[10px] text-slate-500 font-mono">{{ wallboxPowerW }} W</div>
+                  </div>
+                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Corrente / Tensione</div>
+                    <div class="text-lg font-black text-sky-300 font-mono">
+                      {{ store.liveWallbox?.currentA ?? 0 }}A <span class="text-xs font-normal text-slate-400">/ {{ store.liveWallbox?.voltageV ?? 230 }}V</span>
+                    </div>
+                    <div class="text-[10px] text-slate-500 font-mono">Limite: {{ store.liveWallbox?.currentLimitA ?? 16 }}A</div>
+                  </div>
+                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Energia Sessione</div>
+                    <div class="text-lg font-black text-emerald-300 font-mono">{{ store.liveWallbox?.sessionEnergyKwh ?? 0 }} kWh</div>
+                    <div class="text-[10px] text-slate-500 font-mono">~{{ wallboxSessionCostEur.toFixed(2) }} € ({{ store.tariff.band }})</div>
+                  </div>
+                  <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800">
+                    <div class="text-[11px] text-slate-400">Durata Sessione</div>
+                    <div class="text-lg font-black text-white font-mono">{{ store.liveWallbox?.sessionDurationMin ?? 0 }} min</div>
+                    <div class="text-[10px] text-slate-500 font-mono">{{ store.liveWallbox?.phases ?? 1 }}F · Max {{ store.liveWallbox?.ratedCurrentA ?? 16 }}A</div>
+                  </div>
+                </div>
+
+                <!-- Carico Totale Contatore 6 kW (Casa + Wallbox) -->
+                <div class="bg-slate-900/60 p-3 rounded-xl border border-slate-800 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px] flex-wrap gap-2">
+                    <span class="text-slate-300 font-semibold">Carico Contatore Totale (Casa + Wallbox)</span>
+                    <span class="font-mono text-slate-300">
+                      Casa {{ Math.round(store.meterGuard.currentW || 0) }} W + Wallbox {{ wallboxPowerW }} W =
+                      <strong class="text-white">{{ totalMeterLoadW }} W</strong> / 6000 W ({{ totalMeterPct }}%)
+                    </span>
+                  </div>
+                  <div class="h-2 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div class="bg-amber-400 h-full" :style="{ width: Math.min(100, Math.round(((Number(store.meterGuard.currentW) || 0) / 6000) * 100)) + '%' }"></div>
+                    <div class="bg-emerald-400 h-full" :style="{ width: Math.min(100, Math.round((wallboxPowerW / 6000) * 100)) + '%' }"></div>
+                  </div>
+                </div>
+
+                <!-- Controlli Rapidi Wallbox -->
+                <div class="flex items-center justify-between flex-wrap gap-3 pt-1">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <button
+                      v-if="store.liveWallbox?.isCharging"
+                      type="button"
+                      :disabled="store.busyActionKey === 'wb:stop'"
+                      @click="confirmStopWallbox()"
+                      class="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-500/20 flex items-center gap-2 disabled:opacity-60 transition"
+                    >
+                      <i class="fa-solid" :class="store.busyActionKey === 'wb:stop' ? 'fa-spinner fa-spin' : 'fa-stop'"></i>
+                      <span>Interrompi Ricarica</span>
+                    </button>
+                    <button
+                      v-else-if="store.liveWallbox?.isConnected"
+                      type="button"
+                      :disabled="store.busyActionKey === 'wb:start'"
+                      @click="store.controlWallbox('start')"
+                      class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 flex items-center gap-2 disabled:opacity-60 transition"
+                    >
+                      <i class="fa-solid" :class="store.busyActionKey === 'wb:start' ? 'fa-spinner fa-spin' : 'fa-play'"></i>
+                      <span>Avvia Ricarica</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      :disabled="store.busyActionKey === 'wb:toggle_load_balance'"
+                      @click="store.controlWallbox('toggle_load_balance')"
+                      :class="store.liveWallbox?.autoLoadBalance
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                      class="px-3 py-2 rounded-xl text-xs font-semibold border transition disabled:opacity-50"
+                    >
+                      ⚖️ Load Balance: {{ store.liveWallbox?.autoLoadBalance ? 'ON' : 'OFF' }}
+                    </button>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[11px] text-slate-400 mr-1">Limite:</span>
+                    <button
+                      v-for="amp in [6, 10, 13, 16]"
+                      :key="amp"
+                      type="button"
+                      :disabled="store.busyActionKey === 'wb:set_current'"
+                      @click="store.controlWallbox('set_current', amp)"
+                      :class="Number(store.liveWallbox?.currentLimitA) === amp
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                      class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border transition disabled:opacity-50"
+                    >
+                      {{ amp }}A
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Calcolatore Risparmio EV -->
               <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
                 <div class="flex items-center justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
                   <div>
