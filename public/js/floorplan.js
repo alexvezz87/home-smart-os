@@ -2752,9 +2752,10 @@ class FloorplanEngine {
         <!-- Su mobile (< sm): barra esterna sopra la piantina. Su sm+: HUD flottante in alto -->
         <div class="sm:absolute sm:top-2.5 sm:left-2.5 sm:right-2.5 sm:z-20 flex flex-wrap items-start justify-between gap-1.5 sm:gap-2 sm:pointer-events-none">
 
-          <!-- Sinistra HUD: Switch 3D/2D + Tasto rapido Tutta la Casa (se focus) + Chip Layer Rapidi -->
+          <!-- Sinistra HUD: Switch Bento/3D/2D + Tasto rapido Tutta la Casa (se focus) + Chip Layer Rapidi -->
           <div class="pointer-events-auto flex flex-wrap items-center gap-1.5">
             <div class="flex items-center gap-0.5 bg-slate-900/85 backdrop-blur-md p-0.5 rounded-xl border border-slate-700/60 shadow-lg">
+              <button type="button" onclick="window.floorplan?.setViewMode?.('bento')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition-all">🎛️ Bento</button>
               <button type="button" onclick="window.floorplan?.setViewMode?.('3d')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition-all">🧊 Vista 3D</button>
               <button type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 transition-all">📐 Piantina 2D</button>
             </div>

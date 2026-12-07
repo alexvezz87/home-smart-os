@@ -16,6 +16,7 @@ import MobilityView from './views/MobilityView.vue';
 import AdminView from './views/AdminView.vue';
 import FloorplanDrawerView from './views/FloorplanDrawerView.vue';
 import Floorplan3DView from './views/Floorplan3DView.vue';
+import DashboardView from './views/DashboardView.vue';
 import RoomFocusOverlay from './views/RoomFocusOverlay.vue';
 
 function mountHomeVue() {
@@ -76,6 +77,13 @@ function mountHomeVue() {
     drawerApp.use(pinia);
     drawerApp.mount(rightDrawerEl);
     window.__vueFloorplanDrawerMounted = true;
+  }
+
+  const dashboardEl = document.getElementById('dashboard-bento-root');
+  if (dashboardEl) {
+    const dashApp = createApp(DashboardView);
+    dashApp.use(pinia);
+    dashApp.mount(dashboardEl);
   }
 
   const floorplan3dEl = document.getElementById('floorplan-3d-root');
@@ -341,6 +349,7 @@ function mountHomeVue() {
     Object.defineProperties(legacyFp, propDefs);
 
     legacyFp.setViewMode = (mode) => floorplanStore.setViewMode(mode);
+    legacyFp.openRoomFromBento = (roomId) => floorplanStore.openRoomFromBento(roomId);
     floorplanStore.setViewMode(floorplanStore.viewMode);
 
     legacyFp.render = () => {
@@ -373,6 +382,7 @@ if (document.readyState !== 'loading') {
   || document.getElementById('area-mobility')
   || document.getElementById('area-admin')
   || document.getElementById('right-sidebar-content')
+  || document.getElementById('dashboard-bento-root')
   || document.getElementById('floorplan-3d-root')
   || document.getElementById('room-focus-overlay-root')
 ) {

@@ -257,7 +257,7 @@ function switchArea(area) {
   // Renderizza modulo di destinazione
   if (area === 'home' && window.floorplan) {
     if (typeof window.floorplan.setViewMode === 'function') {
-      window.floorplan.setViewMode(window.floorplan.viewMode || '3d');
+      window.floorplan.setViewMode(window.floorplan.viewMode || 'bento');
     } else {
       window.floorplan.render();
     }

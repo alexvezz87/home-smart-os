@@ -19,6 +19,7 @@ import { Bar, Doughnut } from 'vue-chartjs';
 import { useMobilityStore } from '../stores/mobilityStore';
 import { useAdminStore } from '../stores/adminStore';
 import EvDailyTimeline from '../components/EvDailyTimeline.vue';
+import EvShowroomHeroCard from '../components/EvShowroomHeroCard.vue';
 
 ChartJS.register(
   CategoryScale,
@@ -290,6 +291,7 @@ function tabSubtitle(id) {
 
           <!-- TAB 1: LIVE -->
           <div v-if="store.activeTab === tab.id && tab.id === 'live'" class="space-y-5">
+            <EvShowroomHeroCard variant="mobility" />
             <!-- Hero Header Volvo EX30 -->
             <div class="glass-panel rounded-3xl p-5 md:p-6 border border-slate-700/60 bg-gradient-to-br from-slate-900/95 via-slate-900/85 to-slate-950/95 space-y-4">
               <div class="flex flex-wrap items-start justify-between gap-4">
