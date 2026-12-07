@@ -6,6 +6,8 @@ const props = defineProps({
   variant: { type: String, default: 'bento' }
 });
 
+const carImageSrc = '/assets/volvo-ex30-plus-vapour-grey.jpg?v=1';
+
 const floorplanStore = useFloorplanStore();
 const busyAction = ref(null);
 
@@ -190,43 +192,23 @@ function openMobility() {
         </div>
       </div>
 
-      <div class="col-span-7 flex flex-col items-center">
-        <!-- SVG Vettoriale Showroom 3/4 SUV Compatta -->
-        <svg viewBox="0 0 220 110" class="w-full max-w-[210px] h-24 drop-shadow-[0_10px_18px_rgba(0,0,0,0.75)]">
-          <defs>
-            <linearGradient id="evShowroomFloor" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0" />
-              <stop offset="50%" stop-color="#22d3ee" stop-opacity="0.35" />
-              <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
-            </linearGradient>
-            <linearGradient id="evBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#334155" />
-              <stop offset="55%" stop-color="#1e293b" />
-              <stop offset="100%" stop-color="#0f172a" />
-            </linearGradient>
-          </defs>
-          <ellipse cx="112" cy="92" rx="88" ry="8" fill="url(#evShowroomFloor)" />
-          <!-- Carrozzeria profilo 3/4 SUV compatta -->
-          <path
-            d="M 28 74 L 34 52 Q 44 38 72 34 L 118 26 Q 146 25 168 38 L 194 49 Q 202 54 202 68 L 198 76 L 28 76 Z"
-            fill="url(#evBodyGrad)"
-            stroke="#475569"
-            stroke-width="1.4"
+      <div class="col-span-7 flex flex-col items-center justify-center relative">
+        <div
+          class="relative w-full max-w-[260px] rounded-xl overflow-hidden"
+          :class="evData.isCharging ? 'ring-1 ring-emerald-500/30 shadow-[0_8px_24px_rgba(16,185,129,0.22)]' : ''"
+        >
+          <img
+            :src="carImageSrc"
+            alt="Volvo EX30 Plus Extended Range Vapour Grey"
+            loading="lazy"
+            class="w-full h-auto object-cover block scale-[1.04]"
+            style="mask-image: radial-gradient(ellipse 88% 84% at 50% 52%, black 62%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 88% 84% at 50% 52%, black 62%, transparent 100%);"
           />
-          <!-- Tetto panoramico scuro -->
-          <path d="M 74 35 L 118 27 Q 142 27 160 38 L 138 44 L 74 44 Z" fill="#020617" stroke="#38bdf8" stroke-width="0.7" opacity="0.9" />
-          <!-- Firma luminosa Thor's Hammer -->
-          <path d="M 186 54 L 199 54 M 193 50 L 193 58" stroke="#e0f2fe" stroke-width="2" stroke-linecap="round" />
-          <!-- Fanale posteriore -->
-          <line x1="30" y1="56" x2="36" y2="66" stroke="#f43f5e" stroke-width="2.2" stroke-linecap="round" />
-          <!-- Ruote -->
-          <g>
-            <circle cx="66" cy="77" r="14" fill="#020617" stroke="#64748b" stroke-width="2.5" />
-            <circle cx="66" cy="77" r="6" fill="#334155" />
-            <circle cx="166" cy="77" r="14" fill="#020617" stroke="#64748b" stroke-width="2.5" />
-            <circle cx="166" cy="77" r="6" fill="#334155" />
-          </g>
-        </svg>
+          <div
+            v-if="evData.isCharging"
+            class="pointer-events-none absolute inset-x-6 bottom-1 h-2 rounded-full bg-emerald-400/40 blur-md animate-pulse"
+          ></div>
+        </div>
       </div>
     </div>
 

@@ -11744,6 +11744,23 @@ test('#285 Icone custom Mobile Bottom Dock & semplificazione Header mobile', asy
   assert.ok(/id="btn-header-admin"[^>]*class="[^"]*hidden md:flex/.test(indexHtml), '#btn-header-admin deve essere nascosto su mobile (hidden md:flex)');
 });
 
+test('#289 Immagine showroom Volvo EX30 Plus Extended Range in EvShowroomHeroCard', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const imgPath = path.join(root, 'public/assets/volvo-ex30-plus-vapour-grey.jpg');
+  assert.ok(fs.existsSync(imgPath), 'volvo-ex30-plus-vapour-grey.jpg deve esistere in public/assets/');
+  const stat = fs.statSync(imgPath);
+  assert.ok(stat.size > 0 && stat.size < 150 * 1024, `Immagine EX30 deve essere ottimizzata (< 150 KB), attuale: ${stat.size} byte`);
+
+  const evCard = fs.readFileSync(path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue'), 'utf8');
+  assert.ok(evCard.includes('/assets/volvo-ex30-plus-vapour-grey.jpg'), 'EvShowroomHeroCard.vue deve usare volvo-ex30-plus-vapour-grey.jpg');
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('/assets/volvo-ex30-plus-vapour-grey.jpg'), 'Bundle home-vue.js deve contenere volvo-ex30-plus-vapour-grey.jpg');
+});
+
 test('#287 Badge Live Potenza Wallbox nell Header & Pannello Ricarica EV Real-Time (Stop Ricarica)', async () => {
   const fs = require('fs');
   const path = require('path');
