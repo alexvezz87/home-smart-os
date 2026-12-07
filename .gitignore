@@ -58,6 +58,7 @@ public/planimetria-hd.png
 
 # Bacheca incarichi locale Orchestratore (Cervello -> Braccio)
 tasks/
+icone/
 
 # Sistema Operativo & IDE
 .DS_Store
