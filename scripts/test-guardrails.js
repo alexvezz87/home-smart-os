@@ -11584,3 +11584,44 @@ test('#224 Fase 3 — Motore 3D Isometrico Sincronizzato (Geometria 1:1, Isolame
   assert.ok(bundleJs.includes('setViewMode'), 'Bundle home-vue.js deve contenere setViewMode');
   assert.ok(bundleJs.includes('Vista 3D'), 'Bundle home-vue.js deve contenere Floorplan3DView (Vista 3D)');
 });
+
+test('#224 Fase 4 — Nuova Home Bento Dashboard NEXORA, Card Showroom EV, Ricerca Universale & Mobile Dock', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Esistenza componenti e isolamento Docker frontend/src/
+  const dashPath = path.join(root, 'frontend/src/views/DashboardView.vue');
+  const evCardPath = path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue');
+  assert.ok(fs.existsSync(dashPath), 'DashboardView.vue deve esistere');
+  assert.ok(fs.existsSync(evCardPath), 'EvShowroomHeroCard.vue deve esistere');
+
+  const walkFiles = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkFiles(full));
+      else if (/\.(js|vue|ts)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkFiles(path.join(root, 'frontend/src'))) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !/from\s+['"](?:\.\.\/)+src\//.test(content) && !/from\s+['"](?:\.\.\/)+public\//.test(content),
+      `Violazione vincolo Docker frontend-builder in ${path.relative(root, file)}`
+    );
+  }
+
+  // 2. Presenza #dashboard-bento-root e Mobile Dock in public/index.html
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="dashboard-bento-root"'), 'public/index.html deve contenere #dashboard-bento-root');
+  assert.ok(indexHtml.includes('id="mobile-floating-dock"'), 'public/index.html deve contenere #mobile-floating-dock');
+
+  // 3. Simboli Bento, Showroom EV e controlli modulari #244 nel bundle Vite
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('bento'), 'Bundle home-vue.js deve contenere modalita bento');
+  assert.ok(bundleJs.includes('openRoomFromBento'), 'Bundle home-vue.js deve contenere openRoomFromBento');
+  assert.ok(bundleJs.includes('GARAGE · ELECTRIC'), 'Bundle home-vue.js deve contenere GARAGE · ELECTRIC');
+  assert.ok(bundleJs.includes('isModuleEnabled'), 'Bundle home-vue.js deve rispettare isModuleEnabled (#244)');
+});

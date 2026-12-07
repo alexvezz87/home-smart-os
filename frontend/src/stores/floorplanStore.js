@@ -68,7 +68,11 @@ export const useFloorplanStore = defineStore('floorplan', {
     hueSceneSearch: '',
     hueDynamicMode: false,
     dayPhaseOverride: (typeof localStorage !== 'undefined' && localStorage.getItem('fp_day_phase_override')) || 'auto',
-    viewMode: (typeof localStorage !== 'undefined' && localStorage.getItem('fp_view_mode') === '2d') ? '2d' : '3d',
+    viewMode: (typeof localStorage !== 'undefined' && ['bento', '3d', '2d'].includes(localStorage.getItem('fp_view_mode')))
+      ? localStorage.getItem('fp_view_mode')
+      : 'bento',
+    returnToBentoOnExit: false,
+    homeReactiveTick: 0,
     showAllPins3d: false,
     pins: [],
     furnitureItems: [],
@@ -283,26 +287,38 @@ export const useFloorplanStore = defineStore('floorplan', {
           byRoom: window.hueScenesData.byRoom || {}
         };
       }
+      this.homeReactiveTick += 1;
     },
 
     setViewMode(mode) {
-      const nextMode = mode === '2d' ? '2d' : '3d';
-      if (nextMode === '3d' && typeof window !== 'undefined' && window.dragEditor?.editMode) {
+      const nextMode = ['bento', '3d', '2d'].includes(mode) ? mode : 'bento';
+      if (nextMode !== '2d' && typeof window !== 'undefined' && window.dragEditor?.editMode) {
         window.dragEditor.toggleEditMode();
+      }
+      if (nextMode === 'bento') {
+        this.returnToBentoOnExit = false;
       }
       this.viewMode = nextMode;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('fp_view_mode', nextMode);
       }
       if (typeof document !== 'undefined') {
+        const elBento = document.getElementById('dashboard-bento-root');
         const el3d = document.getElementById('floorplan-3d-root');
         const el2d = document.getElementById('floorplan-container');
+        if (elBento) elBento.classList.toggle('hidden', nextMode !== 'bento');
         if (el3d) el3d.classList.toggle('hidden', nextMode !== '3d');
         if (el2d) el2d.classList.toggle('hidden', nextMode !== '2d');
       }
       if (nextMode === '2d') {
         this.triggerFloorplanRender();
       }
+    },
+
+    openRoomFromBento(roomId) {
+      this.returnToBentoOnExit = true;
+      this.setViewMode('3d');
+      this.selectRoom(roomId, false);
     },
 
     triggerFloorplanRender() {
@@ -353,6 +369,12 @@ export const useFloorplanStore = defineStore('floorplan', {
     },
 
     exitRoomFocus() {
+      if (this.returnToBentoOnExit) {
+        this.returnToBentoOnExit = false;
+        this.selectRoom(null, false);
+        this.setViewMode('bento');
+        return;
+      }
       this.selectRoom(null, false);
     },
 

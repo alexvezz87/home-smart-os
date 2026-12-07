@@ -206,7 +206,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'core_system',
     targetSelector: '[data-admin-card="floorplan-editor"]',
     icon: 'fa-map-pin',
-    keywords: 'piantina pin drag drop coordinate reset stanze floorplan arredi mobili furniture studio divano letto tavolo cucina scaffale rotazione dimensioni 3d isometrico dollhouse vista 3d switch 2d 3d'
+    keywords: 'piantina pin drag drop coordinate reset stanze floorplan arredi mobili furniture studio divano letto tavolo cucina scaffale rotazione dimensioni 3d isometrico dollhouse vista 3d switch 2d 3d bento dashboard home nexora'
   },
   {
     id: 'meross-plugs',

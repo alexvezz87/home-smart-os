@@ -146,10 +146,15 @@ function updateProjectedOverlays() {
   projectedPins.value = nextPins;
 }
 
+function isRenderActive() {
+  if (props.embedMode) return store.viewMode === 'bento';
+  return store.viewMode === '3d';
+}
+
 function renderOneFrame() {
   renderPending = false;
   if (!renderer || !scene || !camera) return;
-  if (store.viewMode !== '3d') return;
+  if (!isRenderActive()) return;
   if (typeof window !== 'undefined' && window.currentArea && window.currentArea !== 'home') return;
   if (typeof document !== 'undefined' && document.hidden) return;
 
@@ -259,7 +264,15 @@ function resetCamera() {
 }
 
 function openRoom(roomId) {
+  if (props.embedMode) {
+    store.openRoomFromBento(roomId);
+    return;
+  }
   store.selectRoom(roomId, false);
+}
+
+function switchToBento() {
+  store.setViewMode('bento');
 }
 
 function switchTo2D() {
@@ -370,7 +383,7 @@ function onKeyDown(e) {
 }
 
 function onVisibilityChange() {
-  if (!document.hidden && store.viewMode === '3d') {
+  if (!document.hidden && isRenderActive()) {
     scheduleRender();
   }
 }
@@ -485,6 +498,21 @@ const showPinsBar = computed(() => !store.selectedRoom && !props.embedMode);
     <!-- Top HUD Controls -->
     <div v-if="!embedMode" class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
       <div class="flex items-center gap-1 bg-slate-900/85 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <button
+          v-if="store.returnToBentoOnExit"
+          type="button"
+          @click="store.exitRoomFocus()"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all bg-amber-500/20 text-amber-200 border border-amber-400/50 hover:bg-amber-500/30"
+        >
+          ← Torna alla Bento
+        </button>
+        <button
+          type="button"
+          @click="switchToBento"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all text-slate-300 hover:text-white hover:bg-slate-800/70"
+        >
+          🎛️ Bento
+        </button>
         <button
           type="button"
           class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all bg-cyan-500/20 text-cyan-200 border border-cyan-400/50"
