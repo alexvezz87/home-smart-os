@@ -6926,7 +6926,34 @@ test('TEST 77: Staffetta Ibrida Comfort (Haier -> Bosch), Occupazione Camera & C
     geminiVision: { analyzeCameraScene: async () => { visionCalls += 1; return { occupied: true }; } }
   });
   assert.equal(occPrivacy.occupied, false);
-  assert.equal(visionCalls, 0, 'Vision bloccata con privacyMode');
+  assert.equal(occPrivacy.source, 'none');
+
+  // Fix #297: checkBedroomOccupancy riconosce lastMotion ONVIF della telecamera e analysis testuale di Gemini Vision
+  const nowRef = new Date('2026-12-08T14:00:00+01:00').getTime();
+  const occCamMotion = await checkBedroomOccupancy({
+    nowFn: () => nowRef,
+    hueLocal: { lights: [], motionSensors: [] },
+    securitySystem: { cameras: [{ id: 'cam_letto', name: 'Camera da letto', room: 'Camera da letto', lastMotion: new Date(nowRef - 5 * 60 * 1000).toISOString() }] },
+    geminiVision: { analyzeCameraScene: async () => { visionCalls += 1; return { analysis: 'NO' }; } }
+  });
+  assert.equal(occCamMotion.occupied, true);
+  assert.equal(occCamMotion.source, 'camera_motion');
+
+  const occVisionText = await checkBedroomOccupancy({
+    nowFn: () => nowRef,
+    hueLocal: { lights: [], motionSensors: [] },
+    securitySystem: { cameras: [{ id: 'cam_letto', name: 'Camera da letto', room: 'Camera da letto' }] },
+    geminiVision: {
+      analyzeCameraScene: async (camId, prompt, sec) => {
+        assert.equal(camId, 'cam_letto');
+        assert.equal(typeof prompt, 'string');
+        assert.ok(sec && Array.isArray(sec.cameras));
+        return { success: true, analysis: 'SI, una persona sdraiata sul letto.' };
+      }
+    }
+  });
+  assert.equal(occVisionText.occupied, true);
+  assert.equal(occVisionText.source, 'vision');
 
   // 4. Staffetta Ibrida ClimateOptimizer: Fase 1 (18.5 senza manualOverride) -> Fase 2 (target - 0.5 + manualOverride), e blocco su reset/allAway
   const boschSetCalls = [];

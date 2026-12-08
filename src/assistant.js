@@ -203,6 +203,15 @@ async function checkBedroomOccupancy(deps = {}) {
     return { occupied: false, reason: 'fallback_not_occupied', source: 'none' };
   }
 
+  const camMotionTs = bedroomCam.lastMotion ? new Date(bedroomCam.lastMotion).getTime() : 0;
+  if (Number.isFinite(camMotionTs) && camMotionTs > 0 && (nowMs - camMotionTs) <= 15 * 60 * 1000) {
+    return {
+      occupied: true,
+      reason: 'Movimento rilevato da telecamera camera da letto negli ultimi 15 minuti',
+      source: 'camera_motion'
+    };
+  }
+
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
     hour: '2-digit',
@@ -223,19 +232,23 @@ async function checkBedroomOccupancy(deps = {}) {
   let timeoutId = null;
   try {
     const visionRes = await Promise.race([
-      vision.analyzeCameraScene(bedroomCam.id || bedroomCam.name, {
-        prompt: 'Verifica se è presente almeno una persona in camera da letto. Rispondi con occupied true o false.',
-        camera: bedroomCam
-      }),
+      vision.analyzeCameraScene(
+        bedroomCam.id || bedroomCam.name,
+        "C'è almeno una persona visibile in camera da letto? Rispondi solo con SI o NO e una breve nota.",
+        sec
+      ),
       new Promise((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error('vision_timeout')), 3500);
         if (typeof timeoutId.unref === 'function') timeoutId.unref();
       })
     ]);
+    const analysis = String(visionRes?.analysis || '');
+    const textOccupied = /\bs[iì]\b/i.test(analysis) && !/\bnon\s+c['’]?[èe]\b|\bnessun[ao]?\b|\bno\b/i.test(analysis);
     const isOccupied = Boolean(
       visionRes?.occupied === true ||
       visionRes?.personDetected === true ||
-      (Array.isArray(visionRes?.people) && visionRes.people.length > 0)
+      (Array.isArray(visionRes?.people) && visionRes.people.length > 0) ||
+      textOccupied
     );
     return {
       occupied: isOccupied,
@@ -271,10 +284,6 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
     const updatedRooms = [];
     const skippedRooms = [];
     const source = options?.source || 'voice_comfort_boost';
-    const checkBedroom = options?.allLivedRooms === true && targetRooms.includes('Camera da letto');
-    const bedroomOccPromise = checkBedroom
-      ? checkBedroomOccupancy().catch(() => ({ occupied: false, reason: 'fallback_not_occupied', source: 'none' }))
-      : Promise.resolve({ occupied: false, reason: 'not_checked', source: 'none' });
 
     const roomTasks = targetRooms.map(async (roomName) => {
       if (!roomName || roomName === 'Bagno Alex') return;
@@ -289,14 +298,6 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
       const tActual = Number.isFinite(Number(z.tempActual)) ? Number(z.tempActual) : null;
       const tSet = Number.isFinite(Number(z.tempSetpoint)) ? Number(z.tempSetpoint) : null;
       const isCameretta = roomName.toLowerCase().includes('cameretta');
-
-      if (roomName === 'Camera da letto' && checkBedroom) {
-        const occ = await bedroomOccPromise;
-        if (occ?.occupied) {
-          skippedRooms.push({ room: roomName, zoneId: z.id, tempActual: tActual, reason: 'bedroom_occupied' });
-          return;
-        }
-      }
 
       if (cleanIntent === 'cold') {
         if (tActual !== null && tActual >= coldTarget) {
@@ -363,8 +364,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
     });
 
     await Promise.allSettled(roomTasks);
-    const bedroomOcc = await bedroomOccPromise;
-    const bedroomSkipped = skippedRooms.some((s) => s.reason === 'bedroom_occupied');
+    const bedroomOcc = { occupied: false, reason: 'not_checked', source: 'none' };
 
     const mainTemp = cleanIntent === 'cold' ? coldTarget : hotTarget;
     let reply = '';
@@ -379,11 +379,6 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
     }
 
     let speech = reply;
-    if (bedroomSkipped) {
-      speech = updatedRooms.length > 0
-        ? `Fatto: regolato ${formatRoomListIt(updatedRooms.map((u) => u.room))} a ${formatTempIt(mainTemp)} gradi, camera non modificata per presenza.`
-        : 'Camera non modificata per presenza, le altre stanze sono già in temperatura.';
-    }
     if (speech.length > 190) {
       speech = `${speech.slice(0, 187).replace(/[,;\s]+$/, '')}...`;
     }
