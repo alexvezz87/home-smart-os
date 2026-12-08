@@ -3,6 +3,8 @@
  * Dashboard Home, Domotica Spaziale, Controlli Dispositivi/Stanze e Assistente AI.
  */
 module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
+  const getPowerDeps = () => services.powerDependencies || require('../power-dependencies');
+
   // API Philips Hue Bridge Locale & CLIP v2
   app.get('/api/hue/status', (req, res) => {
     res.json({ success: true, data: services.hueLocal.getStatus() });
@@ -91,7 +93,27 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/hue/effect', async (req, res) => {
     try {
       const { lightId, lightName, roomName, effect } = req.body || {};
-      const result = await services.hueLocal.setEffect({ lightId, lightName, roomName, effect });
+      const isPowerOn = Boolean(effect && effect !== 'no_effect');
+      const runEffect = () => services.hueLocal.setEffect({ lightId, lightName, roomName, effect });
+      if (isPowerOn && (lightName || lightId)) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          name: lightName || lightId,
+          source: 'app',
+          isReadyFn: () => {
+            const st = services.hueLocal?.getLightStateByName?.(lightName || lightId);
+            return Boolean(st && st.reachable !== false);
+          },
+          actionFn: runEffect
+        });
+        return res.json({
+          success: true,
+          data: depRes.result ?? null,
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const result = await runEffect();
       res.json({ success: true, data: result });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
@@ -112,9 +134,30 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const body = req.body || {};
       const { lightId, lightName, roomName, targetName, kelvin, hex, xy, colorName, brightness } = body;
-      const result = (colorName || brightness !== undefined || targetName)
-        ? await services.hueLocal.setColorOrBrightness(body)
-        : await services.hueLocal.setColorOrTemperature({ lightId, lightName, roomName, kelvin, hex, xy });
+      const runColor = () => (colorName || brightness !== undefined || targetName)
+        ? services.hueLocal.setColorOrBrightness(body)
+        : services.hueLocal.setColorOrTemperature({ lightId, lightName, roomName, kelvin, hex, xy });
+      const isPowerOn = brightness === undefined || Number(brightness) > 0;
+      const lookupName = lightName || targetName || lightId;
+      if (isPowerOn && lookupName) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          name: lookupName,
+          source: 'app',
+          isReadyFn: () => {
+            const st = services.hueLocal?.getLightStateByName?.(lookupName);
+            return Boolean(st && st.reachable !== false);
+          },
+          actionFn: runColor
+        });
+        return res.json({
+          success: true,
+          data: depRes.result ?? null,
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const result = await runColor();
       res.json({ success: true, data: result });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
@@ -207,15 +250,38 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/dyson/control', async (req, res) => {
     try {
       const body = req.body || {};
-      if (!services.dysonPurifier.getStatus().mqttConnected && typeof body.power === 'boolean') {
-        const snap = await services.mcp.getHomeSnapshot();
-        const pur = snap.devices.find((d) => d.name.toLowerCase().includes('purificatore'));
-        if (pur) {
-          const mcpRes = await services.mcp.toggleDevice(pur.id, body.power);
-          return res.json({ success: true, data: { ok: true, via: 'google_home', isOn: body.power, mcpRes } });
+      const isPowerOn = body.power === true || body.on === true || body.action === 'on' || body.heatMode === true;
+      const runDyson = async () => {
+        if (!services.dysonPurifier.getStatus().mqttConnected && typeof body.power === 'boolean') {
+          const snap = await services.mcp.getHomeSnapshot();
+          const pur = snap.devices.find((d) => d.name.toLowerCase().includes('purificatore'));
+          if (pur) {
+            const mcpRes = await services.mcp.toggleDevice(pur.id, body.power);
+            return { ok: true, via: 'google_home', isOn: body.power, mcpRes };
+          }
         }
+        return services.dysonPurifier.sendControl(body);
+      };
+      if (isPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 13,
+          targetKey: 'dyson',
+          source: 'app',
+          isReadyFn: () => {
+            const st = services.dysonPurifier?.getStatus?.();
+            return Boolean(st?.mqttConnected || st?.online);
+          },
+          actionFn: runDyson
+        });
+        return res.json({
+          success: true,
+          data: depRes.result ?? null,
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
       }
-      const result = await services.dysonPurifier.sendControl(body);
+      const result = await runDyson();
       res.json({ success: true, data: result });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
@@ -259,7 +325,31 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       if (!services.haierAc) return res.status(503).json({ success: false, error: 'Modulo Haier AC non inizializzato' });
       const { unitId, ...params } = req.body || {};
-      const result = await services.haierAc.controlUnit(unitId || 'salone', params);
+      const targetUnit = unitId || 'salone';
+      const isCamerettaPowerOn = String(targetUnit).toLowerCase() === 'cameretta'
+        && (params.power === true || params.on === true || params.isOn === true);
+      if (isCamerettaPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 46,
+          targetKey: 'haier_cameretta',
+          source: 'app',
+          // Solo lettura stato in memoria: mai aprire socket TCP extra su :56800
+          isReadyFn: () => {
+            const units = services.haierAc?.getStatus?.()?.units || [];
+            const cam = units.find((u) => u.id === 'cameretta');
+            return Boolean(cam?.online || cam?.connected);
+          },
+          actionFn: () => services.haierAc.controlUnit(targetUnit, params)
+        });
+        return res.json({
+          success: true,
+          data: depRes.result ?? null,
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const result = await services.haierAc.controlUnit(targetUnit, params);
       res.json({ success: true, data: result });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
@@ -328,7 +418,28 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         return res.status(503).json({ success: false, error: 'Hue Sync Box non configurata' });
       }
       const { syncActive, mode, intensity, brightness, hdmiSource } = req.body || {};
-      const result = await box.control({ syncActive, mode, intensity, brightness, hdmiSource });
+      const isPowerOn = syncActive === true || (syncActive === undefined && Boolean(mode || intensity || brightness !== undefined || hdmiSource));
+      const runSync = () => box.control({ syncActive, mode, intensity, brightness, hdmiSource });
+      if (isPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 49,
+          targetKey: 'hue_sync',
+          source: 'app',
+          isReadyFn: async () => {
+            const st = typeof box.refreshState === 'function' ? await box.refreshState().catch(() => null) : box.getState();
+            return Boolean(st?.online);
+          },
+          actionFn: runSync
+        });
+        return res.json({
+          success: true,
+          ...(depRes.result || {}),
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const result = await runSync();
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
@@ -365,11 +476,33 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
         cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
       } = req.body || {};
-      const result = await sb.control({
+      const isPowerOn = power === true || power === 'on'
+        || (power !== false && power !== 'off' && (profile === 'cinema' || profile === 'standard' || profile === 'night' || volumePct !== undefined || soundMode !== undefined || inputSource !== undefined));
+      const runSoundbar = () => sb.control({
         volumePct, muted, stopCast,
         power, soundMode, inputSource, nightMode, voiceEnhancement, wooferLevel, profile,
         cinemaSoundMode, cinemaVolumePct, autoNightModeEnabled
       });
+      if (isPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 50,
+          targetKey: 'soundbar',
+          source: 'app',
+          isReadyFn: async () => {
+            const st = typeof sb.refreshState === 'function' ? await sb.refreshState().catch(() => null) : sb.getState();
+            return Boolean(st?.online || st?.smartthingsOnline);
+          },
+          actionFn: runSoundbar
+        });
+        return res.json({
+          success: true,
+          ...(depRes.result || {}),
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const result = await runSoundbar();
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
@@ -440,7 +573,28 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/samsung-tv/control', async (req, res) => {
     try {
       const tv = services.samsungTvLocal || require('../samsung-tv-local');
-      const result = await tv.control(req.body || {});
+      const body = req.body || {};
+      const isPowerOn = body.power === true || body.on === true || body.action === 'on' || body.switchToGoogleTv === true;
+      if (isPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 52,
+          targetKey: 'samsung_tv',
+          source: 'app',
+          isReadyFn: async () => {
+            const st = typeof tv.refreshState === 'function' ? await tv.refreshState().catch(() => null) : tv.getState();
+            return Boolean(st?.online);
+          },
+          actionFn: () => tv.control(body)
+        });
+        return res.json({
+          success: true,
+          ...(depRes.result || {}),
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const result = await tv.control(body);
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
@@ -454,14 +608,36 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       const body = req.body || {};
       const stPub = st.getPublicStatus?.() || {};
       const tvLocal = services.samsungTvLocal || require('../samsung-tv-local');
-      if ((!stPub.authMode || stPub.authMode === 'none') && tvLocal?.getState?.()?.configured && (typeof body.power === 'boolean' || body.inputSource === 'HDMI1')) {
-        const result = await tvLocal.control({
-          ...(typeof body.power === 'boolean' ? { power: body.power } : {}),
-          ...(body.inputSource === 'HDMI1' ? { switchToGoogleTv: true } : {})
+      const runTv = async () => {
+        if ((!stPub.authMode || stPub.authMode === 'none') && tvLocal?.getState?.()?.configured && (typeof body.power === 'boolean' || body.inputSource === 'HDMI1')) {
+          return tvLocal.control({
+            ...(typeof body.power === 'boolean' ? { power: body.power } : {}),
+            ...(body.inputSource === 'HDMI1' ? { switchToGoogleTv: true } : {})
+          });
+        }
+        return st.controlTv(body);
+      };
+      const isPowerOn = body.power === true || body.on === true || body.action === 'on' || body.inputSource === 'HDMI1';
+      if (isPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 52,
+          targetKey: 'samsung_tv',
+          source: 'app',
+          isReadyFn: async () => {
+            const localSt = typeof tvLocal?.refreshState === 'function' ? await tvLocal.refreshState().catch(() => null) : tvLocal?.getState?.();
+            return Boolean(localSt?.online || st.getPublicStatus?.()?.tvOnline);
+          },
+          actionFn: runTv
         });
-        return res.json({ success: true, ...result });
+        return res.json({
+          success: true,
+          ...(depRes.result || {}),
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
       }
-      const result = await st.controlTv(body);
+      const result = await runTv();
       return res.json({ success: true, ...result });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
@@ -497,7 +673,35 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/twinkly/control', async (req, res) => {
     try {
       const tw = services.twinklyLocal || require('../twinkly-local');
-      const state = await tw.control(req.body || {});
+      const body = req.body || {};
+      const isPowerOff = body.action === 'off' || body.power === false || body.on === false;
+      const isPowerOn = !isPowerOff && (
+        body.action === 'on' || body.power === true || body.on === true
+        || (body.brightness !== undefined && Number(body.brightness) > 0)
+        || Boolean(body.effect || body.mode || body.colorHex || body.hex)
+      );
+      if (isPowerOn) {
+        const depRes = await getPowerDeps().ensurePoweredAndRun({
+          pin: 51,
+          targetKey: 'albero_natale',
+          source: 'app',
+          isReadyFn: async () => {
+            const st = typeof tw.refreshState === 'function' ? await tw.refreshState().catch(() => null) : tw.getState();
+            return Boolean(st?.online);
+          },
+          actionFn: () => tw.control(body)
+        });
+        const state = depRes.result || tw.getState();
+        return res.json({
+          success: true,
+          state,
+          ...state,
+          autoPoweredPlug: depRes.autoPoweredPlug || null,
+          queued: Boolean(depRes.queued),
+          ...(depRes.message ? { message: depRes.message } : {})
+        });
+      }
+      const state = await tw.control(body);
       return res.json({ success: true, state, ...state });
     } catch (error) {
       const code = Number(error?.statusCode) || 503;
@@ -728,6 +932,39 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         : req.body.on !== undefined
         ? Boolean(req.body.on)
         : Boolean(req.body.state);
+      if (targetState === true) {
+        const snap = await services.mcp.getHomeSnapshot().catch(() => ({ devices: [] }));
+        const dev = (snap.devices || []).find((d) => d.id === id || String(d.name || '').toLowerCase() === String(id).toLowerCase());
+        const depName = req.body?.name || dev?.name || id;
+        const dep = getPowerDeps().getDependencyForTarget({ targetKey: id, pin: req.body?.pin, name: depName });
+        if (dep) {
+          const depRes = await getPowerDeps().ensurePoweredAndRun({
+            targetKey: dep.targetKey,
+            pin: dep.pin,
+            name: dep.name,
+            source: 'app',
+            isReadyFn: () => {
+              if (dep.pin === 23 || dep.pin === 25) {
+                const st = services.hueLocal?.getLightStateByName?.(dep.name);
+                return Boolean(st && st.reachable !== false);
+              }
+              return true;
+            },
+            actionFn: async () => {
+              if (dev) return services.mcp.toggleDevice(dev.id, true);
+              if (!dep.powerPlugOnly) return services.mcp.toggleDevice(id, true);
+              return { powerPlugOnly: true };
+            }
+          });
+          return res.json({
+            success: true,
+            isOn: true,
+            autoPoweredPlug: depRes.autoPoweredPlug || null,
+            queued: Boolean(depRes.queued),
+            message: depRes.message || 'Dispositivo impostato a acceso'
+          });
+        }
+      }
       await services.mcp.toggleDevice(id, targetState);
       res.json({ success: true, isOn: targetState, message: `Dispositivo impostato a ${targetState ? 'acceso' : 'spento'}` });
     } catch (error) {
@@ -741,6 +978,30 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     try {
       const { id } = req.params;
       const { brightness } = req.body;
+      if (Number(brightness) > 0) {
+        const snap = await services.mcp.getHomeSnapshot().catch(() => ({ devices: [] }));
+        const dev = (snap.devices || []).find((d) => d.id === id || String(d.name || '').toLowerCase() === String(id).toLowerCase());
+        const dep = getPowerDeps().getDependencyForTarget({ targetKey: id, name: dev?.name || id });
+        if (dep) {
+          const depRes = await getPowerDeps().ensurePoweredAndRun({
+            targetKey: dep.targetKey,
+            pin: dep.pin,
+            name: dep.name,
+            source: 'app',
+            isReadyFn: () => {
+              const st = services.hueLocal?.getLightStateByName?.(dep.name);
+              return Boolean(st && st.reachable !== false);
+            },
+            actionFn: () => services.mcp.setDeviceBrightness(id, brightness)
+          });
+          return res.json({
+            success: true,
+            autoPoweredPlug: depRes.autoPoweredPlug || null,
+            queued: Boolean(depRes.queued),
+            message: depRes.message || `Luminosità impostata al ${brightness}%`
+          });
+        }
+      }
       await services.mcp.setDeviceBrightness(id, brightness);
       res.json({ success: true, message: `Luminosità impostata al ${brightness}%` });
     } catch (error) {

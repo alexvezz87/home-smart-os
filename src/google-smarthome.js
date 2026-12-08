@@ -161,6 +161,10 @@ class GoogleSmartHomeManager {
     return this._deps.twinklyLocal || require('./twinkly-local');
   }
 
+  get powerDependencies() {
+    return this._deps.powerDependencies || require('./power-dependencies');
+  }
+
   _getHaierGoogleDevices() {
     return [
       {
@@ -1140,6 +1144,27 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
 
               if (devId === 'switch-cinema-mode') {
                 const turnOn = Boolean(exec?.params?.on);
+                if (turnOn && this.powerDependencies.isParentPlugOff('Presa televisione')) {
+                  this.powerDependencies.ensurePoweredAndRun({
+                    pin: 49,
+                    targetKey: 'hue_sync',
+                    source: 'google_home',
+                    isReadyFn: async () => {
+                      const st = typeof this.hueSyncBox?.refreshState === 'function'
+                        ? await this.hueSyncBox.refreshState().catch(() => null)
+                        : this.hueSyncBox?.getState?.();
+                      return Boolean(st?.online);
+                    },
+                    actionFn: () => this._runCinemaModeAsync(true)
+                  }).catch((err) => {
+                    this.eventLogger?.log?.('google_smarthome', `Modalità Cinema Auto-ON errore: ${err?.message || err}`, {
+                      source: 'Google Nest',
+                      deviceId: devId
+                    });
+                  });
+                  commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: true } });
+                  continue;
+                }
                 this._runCinemaModeAsync(turnOn).catch((err) => {
                   this.eventLogger?.log?.('google_smarthome', `Modalità Cinema errore background: ${err?.message || err}`, {
                     source: 'Google Nest',
@@ -1152,11 +1177,31 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
 
               if (devId === 'twinkly-christmas-tree') {
                 const twState = this.twinklyLocal?.getState?.() || {};
+                const turnOn = Boolean(exec?.params?.on);
+                if (turnOn && !twState.online && this.powerDependencies.isParentPlugOff('Angolo lettura')) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    pin: 51,
+                    targetKey: 'albero_natale',
+                    source: 'google_home',
+                    isReadyFn: async () => {
+                      const st = typeof this.twinklyLocal?.refreshState === 'function'
+                        ? await this.twinklyLocal.refreshState().catch(() => null)
+                        : this.twinklyLocal?.getState?.();
+                      return Boolean(st?.online);
+                    },
+                    actionFn: () => this.twinklyLocal.setPower(true)
+                  });
+                  commandResults.push({
+                    ids: [devId],
+                    status: 'SUCCESS',
+                    states: { online: true, on: true, brightness: Number(twState.brightness ?? 100) }
+                  });
+                  continue;
+                }
                 if (!twState.online) {
                   commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
                   continue;
                 }
-                const turnOn = Boolean(exec?.params?.on);
                 await this.twinklyLocal.setPower(turnOn);
                 const updated = this.twinklyLocal.getState();
                 commandResults.push({
@@ -1175,11 +1220,30 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
               if (haierDev) {
                 const haierUnits = Array.isArray(this.haierAc?.getStatus?.()?.units) ? this.haierAc.getStatus().units : [];
                 const unit = haierUnits.find((u) => String(u.id || '').toLowerCase() === haierDev.unitId);
+                const turnOn = Boolean(exec?.params?.on);
+                if (turnOn && haierDev.unitId === 'cameretta' && (!unit || !unit.online) && this.powerDependencies.isParentPlugOff('Presa Condizionatore Cameretta')) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    pin: 46,
+                    targetKey: 'haier_cameretta',
+                    source: 'google_home',
+                    isReadyFn: () => {
+                      const units = this.haierAc?.getStatus?.()?.units || [];
+                      const cam = units.find((u) => u.id === 'cameretta');
+                      return Boolean(cam?.online || cam?.connected);
+                    },
+                    actionFn: () => this.haierAc.controlUnit(haierDev.unitId, { power: true })
+                  });
+                  commandResults.push({
+                    ids: [devId],
+                    status: 'SUCCESS',
+                    states: this._buildHaierGoogleStates(unit || { online: true, isOn: true }, { online: true, on: true })
+                  });
+                  continue;
+                }
                 if (!unit || !unit.online) {
                   commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
                   continue;
                 }
-                const turnOn = Boolean(exec?.params?.on);
                 const ctrlRes = await this.haierAc.controlUnit(haierDev.unitId, { power: turnOn });
                 const updatedUnit = ctrlRes?.unit || { ...unit, isOn: turnOn };
                 commandResults.push({
@@ -1393,11 +1457,31 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
             if (cmd === 'action.devices.commands.BrightnessAbsolute') {
               if (devId === 'twinkly-christmas-tree') {
                 const twState = this.twinklyLocal?.getState?.() || {};
+                const bri = Math.max(0, Math.min(100, Math.round(Number(exec?.params?.brightness ?? 100))));
+                if (bri > 0 && !twState.online && this.powerDependencies.isParentPlugOff('Angolo lettura')) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    pin: 51,
+                    targetKey: 'albero_natale',
+                    source: 'google_home',
+                    isReadyFn: async () => {
+                      const st = typeof this.twinklyLocal?.refreshState === 'function'
+                        ? await this.twinklyLocal.refreshState().catch(() => null)
+                        : this.twinklyLocal?.getState?.();
+                      return Boolean(st?.online);
+                    },
+                    actionFn: () => this.twinklyLocal.setBrightness(bri)
+                  });
+                  commandResults.push({
+                    ids: [devId],
+                    status: 'SUCCESS',
+                    states: { online: true, on: true, brightness: bri }
+                  });
+                  continue;
+                }
                 if (!twState.online) {
                   commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceOffline' });
                   continue;
                 }
-                const bri = Math.max(0, Math.min(100, Math.round(Number(exec?.params?.brightness ?? 100))));
                 await this.twinklyLocal.setBrightness(bri);
                 const updated = this.twinklyLocal.getState();
                 commandResults.push({

@@ -1456,6 +1456,10 @@ class SpatialEngine {
     const cameras = homeSnapshot.security?.cameras || [];
     const tvPlug = plugs.find(pl => String(pl.name || '').toLowerCase().includes('televisione'));
     const isTvPlugOff = Boolean(tvPlug && tvPlug.isOn === false);
+    const angoloLetturaPlug = plugs.find(pl => {
+      const n = String(pl.name || '').toLowerCase();
+      return n.includes('angolo lettura') || n.includes('angolo bar');
+    });
     const dysonPlug = plugs.find(pl => String(pl.name || '').toLowerCase().includes('dyson'));
     const camerettaAcPlug = plugs.find(pl => {
       const n = String(pl.name || '').toLowerCase();
@@ -1802,11 +1806,24 @@ class SpatialEngine {
         clone.deviceId = dMatch?.id || null;
       }
 
+      if (TV_PLUG_POWERED_PINS.has(clone.pin)) {
+        clone.linkedPlugPin = clone.linkedPlugPin || 22;
+        clone.linkedPlugName = clone.linkedPlugName || 'Presa televisione';
+        if (tvPlug) {
+          clone.linkedPlugOn = Boolean(tvPlug.isOn);
+        }
+      }
+
+      if (clone.pin === 51 || clone.pin === 43) {
+        applyLinkedPlugState(clone, angoloLetturaPlug, 28, 'Angolo lettura');
+      }
+
       if (isTvPlugOff) {
         if (TV_PLUG_POWERED_PINS.has(clone.pin)) {
           clone.isOn = false;
           clone.online = false;
           clone.poweredOffByPlug = true;
+          clone.statusLabel = 'Presa spenta';
           if (clone.category === 'light') clone.brightness = 0;
           if (clone.syncBoxId) clone.syncBox = { ...(clone.syncBox || {}), online: false, syncActive: false };
           if (clone.soundbarId) clone.soundbar = { ...(clone.soundbar || {}), online: false, isOn: false, powerState: 'off' };
