@@ -12034,3 +12034,188 @@ test('#293 Power Dependencies Auto-ON: 4 gruppi, bypass #244, wait-for-ready, si
   assert.equal(pin52?.linkedPlugName, 'Presa televisione');
   assert.equal(pin52?.poweredOffByPlug, true);
 });
+
+test('#295 Google SmartHome SYNC/QUERY/EXECUTE per Stampante, Dyson, TV, Soundbar e Luci TV con Auto-ON e Solo Auto-ON', async () => {
+  const { GoogleSmartHomeManager } = require('../src/google-smarthome');
+  const { PowerDependenciesManager } = require('../src/power-dependencies');
+
+  const disabledModules = new Set();
+  const plugStates = {
+    'Angolo lettura': false,
+    'Spina Dyson': false,
+    'Presa televisione': false
+  };
+  const plugToggleCalls = [];
+  const deviceActions = [];
+
+  const powerDeps = new PowerDependenciesManager({
+    merossEnergy: {
+      getStatus: () => ({
+        plugs: Object.entries(plugStates).map(([name, isOn]) => ({ name, isOn }))
+      }),
+      togglePlugByName: async (name, state) => {
+        plugToggleCalls.push({ name, state });
+        plugStates[name] = state;
+      }
+    },
+    eventLogger: { log: () => {} },
+    eventBus: { publish: () => {} },
+    moduleRegistry: { isEnabled: () => true },
+    sleepFn: async () => {}
+  });
+
+  const gm = new GoogleSmartHomeManager({
+    powerDependencies: powerDeps,
+    moduleRegistry: { isEnabled: (id) => !disabledModules.has(id) },
+    pantumPrinter: { getStatus: () => ({ online: false }) },
+    dysonPurifier: {
+      getStatus: () => ({ mqttConnected: false, online: false, isOn: false }),
+      sendControl: async (p) => { deviceActions.push({ dev: 'dyson', ...p }); return { ok: true }; }
+    },
+    samsungTvLocal: {
+      getState: () => ({ configured: true, online: false, isOn: false }),
+      control: async (p) => { deviceActions.push({ dev: 'tv', ...p }); return { success: true }; }
+    },
+    smartthings: { getPublicStatus: () => ({ authMode: 'none', tv: { online: false, isOn: false }, soundbar: { online: false, isOn: false } }) },
+    samsungSoundbar: {
+      getState: () => ({ online: false, isOn: false }),
+      control: async (p) => { deviceActions.push({ dev: 'soundbar', ...p }); return { success: true }; }
+    },
+    hueLocal: {
+      getLightStateByName: () => ({ isOn: false, brightness: 0, reachable: false }),
+      toggleLightByName: async (n, on) => { deviceActions.push({ dev: 'hue', name: n, on }); },
+      setColorOrBrightness: async (p) => { deviceActions.push({ dev: 'hue_bri', ...p }); }
+    },
+    twinklyLocal: { isVisible: () => false, getState: () => ({ online: false, isOn: false, brightness: 0 }) },
+    evClimateHub: { getUnifiedStatus: () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} }) },
+    haierAc: { getStatus: () => ({ units: [] }) },
+    eventLogger: { log: () => {} }
+  });
+
+  // 1. SYNC con moduli attivi -> espone tutti e 5 i dispositivi
+  const syncOn = await gm.handleFulfillment({
+    requestId: 'req-sync-1',
+    inputs: [{ intent: 'action.devices.SYNC' }]
+  });
+  const idsOn = syncOn.payload.devices.map((d) => d.id);
+  for (const expectedId of ['pantum-printer', 'dyson-hp11', 'samsung-tv-salone', 'samsung-soundbar-salone', 'hue-tv-lights']) {
+    assert.ok(idsOn.includes(expectedId), `SYNC deve includere ${expectedId}`);
+  }
+
+  // 2. SYNC con moduli disabilitati (#244) -> esclude i dispositivi corrispondenti
+  disabledModules.add('pantum_printer');
+  disabledModules.add('dyson');
+  disabledModules.add('cinema_media');
+  disabledModules.add('hue_lights');
+  const syncOff = await gm.handleFulfillment({
+    requestId: 'req-sync-2',
+    inputs: [{ intent: 'action.devices.SYNC' }]
+  });
+  const idsOff = syncOff.payload.devices.map((d) => d.id);
+  for (const excludedId of ['pantum-printer', 'dyson-hp11', 'samsung-tv-salone', 'samsung-soundbar-salone', 'hue-tv-lights']) {
+    assert.ok(!idsOff.includes(excludedId), `SYNC deve escludere ${excludedId} se modulo disabilitato`);
+  }
+  disabledModules.clear();
+
+  // 3. QUERY con prese a monte spente -> online: true, on: false
+  const queryRes = await gm.handleFulfillment({
+    requestId: 'req-query-1',
+    inputs: [{
+      intent: 'action.devices.QUERY',
+      payload: {
+        devices: [
+          { id: 'pantum-printer' },
+          { id: 'dyson-hp11' },
+          { id: 'samsung-tv-salone' },
+          { id: 'samsung-soundbar-salone' },
+          { id: 'hue-tv-lights' }
+        ]
+      }
+    }]
+  });
+  for (const devId of ['pantum-printer', 'dyson-hp11', 'samsung-tv-salone', 'samsung-soundbar-salone', 'hue-tv-lights']) {
+    assert.equal(queryRes.payload.devices[devId].online, true, `QUERY ${devId} deve avere online: true a presa spenta`);
+    assert.equal(queryRes.payload.devices[devId].on, false, `QUERY ${devId} deve avere on: false a presa spenta`);
+  }
+
+  // 4. EXECUTE OnOff: true -> accende prese a monte via Auto-ON
+  await gm.handleFulfillment({
+    requestId: 'req-exec-on',
+    inputs: [{
+      intent: 'action.devices.EXECUTE',
+      payload: {
+        commands: [{
+          devices: [
+            { id: 'pantum-printer' },
+            { id: 'dyson-hp11' },
+            { id: 'samsung-tv-salone' },
+            { id: 'samsung-soundbar-salone' },
+            { id: 'hue-tv-lights' }
+          ],
+          execution: [{ command: 'action.devices.commands.OnOff', params: { on: true } }]
+        }]
+      }
+    }]
+  });
+
+  // Reset presa TV per testare BrightnessAbsolute > 0 su hue-tv-lights
+  plugStates['Presa televisione'] = false;
+  await gm.handleFulfillment({
+    requestId: 'req-exec-bri',
+    inputs: [{
+      intent: 'action.devices.EXECUTE',
+      payload: {
+        commands: [{
+          devices: [{ id: 'hue-tv-lights' }],
+          execution: [{ command: 'action.devices.commands.BrightnessAbsolute', params: { brightness: 75 } }]
+        }]
+      }
+    }]
+  });
+
+  assert.ok(plugToggleCalls.some((c) => c.name === 'Angolo lettura' && c.state === true));
+  assert.ok(plugToggleCalls.some((c) => c.name === 'Spina Dyson' && c.state === true));
+  assert.ok(plugToggleCalls.some((c) => c.name === 'Presa televisione' && c.state === true));
+
+  // Attendi eventuali job background di Auto-ON
+  await Promise.all([
+    powerDeps.waitForPendingJob('dyson'),
+    powerDeps.waitForPendingJob('samsung_tv'),
+    powerDeps.waitForPendingJob('soundbar'),
+    powerDeps.waitForPendingJob('hue_tv_1')
+  ]);
+
+  // 5. EXECUTE OnOff: false & BrightnessAbsolute: 0 -> MAI spegnere le prese a monte (Solo Auto-ON)
+  const callsBeforeOff = plugToggleCalls.length;
+  await gm.handleFulfillment({
+    requestId: 'req-exec-off',
+    inputs: [{
+      intent: 'action.devices.EXECUTE',
+      payload: {
+        commands: [
+          {
+            devices: [
+              { id: 'pantum-printer' },
+              { id: 'dyson-hp11' },
+              { id: 'samsung-tv-salone' },
+              { id: 'samsung-soundbar-salone' },
+              { id: 'hue-tv-lights' }
+            ],
+            execution: [{ command: 'action.devices.commands.OnOff', params: { on: false } }]
+          },
+          {
+            devices: [{ id: 'hue-tv-lights' }],
+            execution: [{ command: 'action.devices.commands.BrightnessAbsolute', params: { brightness: 0 } }]
+          }
+        ]
+      }
+    }]
+  });
+  assert.equal(plugToggleCalls.length, callsBeforeOff, 'Nessun comando OFF deve spegnere le prese a monte');
+  assert.equal(plugToggleCalls.some((c) => c.state === false), false);
+  assert.ok(deviceActions.some((a) => a.dev === 'dyson' && a.power === false));
+  assert.ok(deviceActions.some((a) => a.dev === 'tv' && a.power === false));
+  assert.ok(deviceActions.some((a) => a.dev === 'soundbar' && a.power === false));
+  assert.ok(deviceActions.some((a) => a.dev === 'hue' && a.name === 'TV 1' && a.on === false));
+  assert.ok(deviceActions.some((a) => a.dev === 'hue' && a.name === 'TV 2' && a.on === false));
+});

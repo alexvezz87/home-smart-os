@@ -165,6 +165,34 @@ class GoogleSmartHomeManager {
     return this._deps.powerDependencies || require('./power-dependencies');
   }
 
+  get moduleRegistry() {
+    return this._deps.moduleRegistry || require('./module-registry');
+  }
+
+  get pantumPrinter() {
+    return this._deps.pantumPrinter || require('./pantum-printer');
+  }
+
+  get dysonPurifier() {
+    return this._deps.dysonPurifier || require('./dyson-purifier');
+  }
+
+  get smartthings() {
+    return this._deps.smartthings || require('./smartthings');
+  }
+
+  get samsungTvLocal() {
+    return this._deps.samsungTvLocal || require('./samsung-tv-local');
+  }
+
+  get samsungSoundbar() {
+    return this._deps.samsungSoundbar || require('./samsung-soundbar');
+  }
+
+  get hueLocal() {
+    return this._deps.hueLocal || require('./hue-local');
+  }
+
   _getHaierGoogleDevices() {
     return [
       {
@@ -932,6 +960,76 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   willReportState: false,
                   roomHint: 'Salone'
                 }]
+              : []),
+            ...(this.moduleRegistry?.isEnabled?.('pantum_printer') !== false
+              ? [{
+                  id: 'pantum-printer',
+                  type: 'action.devices.types.SWITCH',
+                  traits: ['action.devices.traits.OnOff'],
+                  name: {
+                    defaultNames: ['Stampante Pantum'],
+                    name: 'Stampante',
+                    nicknames: ['Stampante Salone']
+                  },
+                  willReportState: false,
+                  roomHint: 'Salone'
+                }]
+              : []),
+            ...(this.moduleRegistry?.isEnabled?.('dyson') !== false
+              ? [{
+                  id: 'dyson-hp11',
+                  type: 'action.devices.types.AIRPURIFIER',
+                  traits: ['action.devices.traits.OnOff'],
+                  name: {
+                    defaultNames: ['Dyson HP11'],
+                    name: 'Purificatore Dyson',
+                    nicknames: ['Dyson', 'Purificatore']
+                  },
+                  willReportState: false,
+                  roomHint: 'Cameretta'
+                }]
+              : []),
+            ...(this.moduleRegistry?.isEnabled?.('cinema_media') !== false
+              ? [
+                  {
+                    id: 'samsung-tv-salone',
+                    type: 'action.devices.types.TV',
+                    traits: ['action.devices.traits.OnOff'],
+                    name: {
+                      defaultNames: ['Samsung TV'],
+                      name: 'TV Salone',
+                      nicknames: ['Televisione Salone', 'TV']
+                    },
+                    willReportState: false,
+                    roomHint: 'Salone'
+                  },
+                  {
+                    id: 'samsung-soundbar-salone',
+                    type: 'action.devices.types.SPEAKER',
+                    traits: ['action.devices.traits.OnOff'],
+                    name: {
+                      defaultNames: ['Samsung Soundbar'],
+                      name: 'Soundbar Salone',
+                      nicknames: ['Soundbar']
+                    },
+                    willReportState: false,
+                    roomHint: 'Salone'
+                  }
+                ]
+              : []),
+            ...(this.moduleRegistry?.isEnabled?.('hue_lights') !== false
+              ? [{
+                  id: 'hue-tv-lights',
+                  type: 'action.devices.types.LIGHT',
+                  traits: ['action.devices.traits.OnOff', 'action.devices.traits.Brightness'],
+                  name: {
+                    defaultNames: ['Luci Hue TV'],
+                    name: 'Luci TV',
+                    nicknames: ['Luci Televisione', 'TV1 e TV2']
+                  },
+                  willReportState: false,
+                  roomHint: 'Salone'
+                }]
               : [])
           ]
         }
@@ -972,11 +1070,68 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
         }
         if (id === 'twinkly-christmas-tree') {
           const tw = this.twinklyLocal?.getState?.() || {};
+          const plugOff = this.powerDependencies?.isParentPlugOff?.('Angolo lettura');
           devicesMap[id] = {
-            online: Boolean(tw.online),
+            online: plugOff ? true : Boolean(tw.online),
             status: 'SUCCESS',
-            on: Boolean(tw.online && tw.isOn),
-            brightness: Number.isFinite(Number(tw.brightness)) ? Number(tw.brightness) : 0
+            on: plugOff ? false : Boolean(tw.online && tw.isOn),
+            brightness: plugOff ? 0 : (Number.isFinite(Number(tw.brightness)) ? Number(tw.brightness) : 0)
+          };
+          continue;
+        }
+        if (id === 'pantum-printer') {
+          const plugOff = this.powerDependencies?.isParentPlugOff?.('Angolo lettura');
+          const st = this.pantumPrinter?.getStatus?.() || {};
+          devicesMap[id] = {
+            online: plugOff ? true : Boolean(st.online),
+            status: 'SUCCESS',
+            on: plugOff ? false : Boolean(st.online)
+          };
+          continue;
+        }
+        if (id === 'dyson-hp11') {
+          const plugOff = this.powerDependencies?.isParentPlugOff?.('Spina Dyson');
+          const st = this.dysonPurifier?.getStatus?.() || {};
+          devicesMap[id] = {
+            online: plugOff ? true : Boolean(st.mqttConnected || st.online || st.configured),
+            status: 'SUCCESS',
+            on: plugOff ? false : Boolean(st.isOn)
+          };
+          continue;
+        }
+        if (id === 'samsung-tv-salone') {
+          const plugOff = this.powerDependencies?.isParentPlugOff?.('Presa televisione');
+          const localSt = this.samsungTvLocal?.getState?.() || this.samsungTvLocal?.getStatus?.() || {};
+          const stPub = this.smartthings?.getPublicStatus?.() || this.smartthings?.getStatus?.() || {};
+          devicesMap[id] = {
+            online: plugOff ? true : Boolean(localSt.online || stPub.tv?.online || stPub.tvOnline),
+            status: 'SUCCESS',
+            on: plugOff ? false : Boolean(localSt.isOn || stPub.tv?.isOn)
+          };
+          continue;
+        }
+        if (id === 'samsung-soundbar-salone') {
+          const plugOff = this.powerDependencies?.isParentPlugOff?.('Presa televisione');
+          const sbSt = this.samsungSoundbar?.getState?.() || this.samsungSoundbar?.getStatus?.() || {};
+          const stPub = this.smartthings?.getPublicStatus?.() || this.smartthings?.getStatus?.() || {};
+          devicesMap[id] = {
+            online: plugOff ? true : Boolean(sbSt.online || sbSt.smartthingsOnline || stPub.soundbar?.online || stPub.soundbarOnline),
+            status: 'SUCCESS',
+            on: plugOff ? false : Boolean(sbSt.isOn || stPub.soundbar?.isOn)
+          };
+          continue;
+        }
+        if (id === 'hue-tv-lights') {
+          const plugOff = this.powerDependencies?.isParentPlugOff?.('Presa televisione');
+          const tv1 = this.hueLocal?.getLightStateByName?.('TV 1');
+          const tv2 = this.hueLocal?.getLightStateByName?.('TV 2');
+          const on = !plugOff && Boolean(tv1?.isOn || tv2?.isOn);
+          const brightness = plugOff ? 0 : Math.round(Math.max(Number(tv1?.brightness || 0), Number(tv2?.brightness || 0)));
+          devicesMap[id] = {
+            online: true,
+            status: 'SUCCESS',
+            on,
+            brightness
           };
           continue;
         }
@@ -1254,6 +1409,128 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                 continue;
               }
 
+              if (devId === 'pantum-printer') {
+                const turnOn = Boolean(exec?.params?.on);
+                if (turnOn) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    targetKey: 'stampante',
+                    pin: 43,
+                    actionFn: async () => ({ ok: true }),
+                    source: 'google-smarthome'
+                  });
+                }
+                // Regola Solo Auto-ON: non spegnere mai Angolo lettura su turnOn === false
+                commandResults.push({
+                  ids: [devId],
+                  status: 'SUCCESS',
+                  states: {
+                    online: true,
+                    on: turnOn ? true : !this.powerDependencies?.isParentPlugOff?.('Angolo lettura')
+                  }
+                });
+                continue;
+              }
+
+              if (devId === 'dyson-hp11') {
+                const turnOn = Boolean(exec?.params?.on);
+                const runDyson = (power) => (typeof this.dysonPurifier?.sendControl === 'function'
+                  ? this.dysonPurifier.sendControl({ power })
+                  : this.dysonPurifier.control({ power }));
+                if (turnOn) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    targetKey: 'dyson',
+                    pin: 13,
+                    isReadyFn: () => Boolean(this.dysonPurifier?.getStatus?.()?.mqttConnected || this.dysonPurifier?.getStatus?.()?.online),
+                    actionFn: () => runDyson(true),
+                    source: 'google-smarthome'
+                  });
+                } else {
+                  await runDyson(false);
+                }
+                commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: turnOn } });
+                continue;
+              }
+
+              if (devId === 'samsung-tv-salone') {
+                const turnOn = Boolean(exec?.params?.on);
+                const runTv = async (power) => {
+                  const stPub = this.smartthings?.getPublicStatus?.() || {};
+                  const localCfg = Boolean(this.samsungTvLocal?.getState?.()?.configured || this.samsungTvLocal?.getStatus?.()?.configured);
+                  if (localCfg && (!stPub.authMode || stPub.authMode === 'none')) {
+                    return this.samsungTvLocal.control({ power });
+                  }
+                  if (typeof this.smartthings?.controlTv === 'function') {
+                    return this.smartthings.controlTv({ power });
+                  }
+                  return this.samsungTvLocal.control({ power });
+                };
+                if (turnOn) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    targetKey: 'samsung_tv',
+                    pin: 52,
+                    isReadyFn: () => Boolean(
+                      this.smartthings?.getPublicStatus?.()?.tv?.online
+                      || this.smartthings?.getStatus?.()?.tv?.online
+                      || this.samsungTvLocal?.getState?.()?.online
+                      || this.samsungTvLocal?.getStatus?.()?.online
+                    ),
+                    actionFn: () => runTv(true),
+                    source: 'google-smarthome'
+                  });
+                } else {
+                  await runTv(false);
+                }
+                commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: turnOn } });
+                continue;
+              }
+
+              if (devId === 'samsung-soundbar-salone') {
+                const turnOn = Boolean(exec?.params?.on);
+                if (turnOn) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    targetKey: 'soundbar',
+                    pin: 50,
+                    isReadyFn: () => Boolean(
+                      this.samsungSoundbar?.getState?.()?.online
+                      || this.samsungSoundbar?.getStatus?.()?.online
+                      || this.smartthings?.getPublicStatus?.()?.soundbar?.online
+                      || this.smartthings?.getStatus?.()?.soundbar?.online
+                    ),
+                    actionFn: () => this.samsungSoundbar.control({ power: true }),
+                    source: 'google-smarthome'
+                  });
+                } else {
+                  await this.samsungSoundbar.control({ power: false });
+                }
+                commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: turnOn } });
+                continue;
+              }
+
+              if (devId === 'hue-tv-lights') {
+                const turnOn = Boolean(exec?.params?.on);
+                const runHueTvLights = async (on) => {
+                  await this.hueLocal.toggleLightByName('TV 1', on);
+                  await this.hueLocal.toggleLightByName('TV 2', on);
+                };
+                if (turnOn) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    targetKey: 'hue_tv_1',
+                    pin: 23,
+                    isReadyFn: () => {
+                      const s1 = this.hueLocal?.getLightStateByName?.('TV 1');
+                      const s2 = this.hueLocal?.getLightStateByName?.('TV 2');
+                      return Boolean((s1 && s1.reachable !== false) || (s2 && s2.reachable !== false));
+                    },
+                    actionFn: () => runHueTvLights(true),
+                    source: 'google-smarthome'
+                  });
+                } else {
+                  await runHueTvLights(false);
+                }
+                commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: turnOn } });
+                continue;
+              }
+
               if (devId === 'switch-volvo-status') {
                 if (exec?.params?.on === true) {
                   if (typeof this.evClimateHub?.syncVolvoEx30 === 'function') {
@@ -1492,6 +1769,39 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                     on: Boolean(updated.isOn),
                     brightness: Number.isFinite(Number(updated.brightness)) ? Number(updated.brightness) : bri
                   }
+                });
+                continue;
+              }
+              if (devId === 'hue-tv-lights') {
+                const bri = Math.max(0, Math.min(100, Math.round(Number(exec?.params?.brightness ?? 100))));
+                const runHueTvBri = async (val) => {
+                  if (val === 0) {
+                    await this.hueLocal.toggleLightByName('TV 1', false);
+                    await this.hueLocal.toggleLightByName('TV 2', false);
+                  } else {
+                    await this.hueLocal.setColorOrBrightness({ targetName: 'TV 1', brightness: val });
+                    await this.hueLocal.setColorOrBrightness({ targetName: 'TV 2', brightness: val });
+                  }
+                };
+                if (bri > 0) {
+                  await this.powerDependencies.ensurePoweredAndRun({
+                    targetKey: 'hue_tv_1',
+                    pin: 23,
+                    isReadyFn: () => {
+                      const s1 = this.hueLocal?.getLightStateByName?.('TV 1');
+                      const s2 = this.hueLocal?.getLightStateByName?.('TV 2');
+                      return Boolean((s1 && s1.reachable !== false) || (s2 && s2.reachable !== false));
+                    },
+                    actionFn: () => runHueTvBri(bri),
+                    source: 'google-smarthome'
+                  });
+                } else {
+                  await runHueTvBri(0);
+                }
+                commandResults.push({
+                  ids: [devId],
+                  status: 'SUCCESS',
+                  states: { online: true, on: bri > 0, brightness: bri }
                 });
                 continue;
               }
