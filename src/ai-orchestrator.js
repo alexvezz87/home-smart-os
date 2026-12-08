@@ -418,7 +418,8 @@ class AIOrchestrator {
     }
 
     if (tool === 'setHueColorOrBrightness') {
-      const res = await this.hueLocal.setColorOrBrightness({
+      const powerDeps = this._dep('powerDependencies', './power-dependencies');
+      const hueParams = {
         targetName: args.targetName || null,
         roomName: args.roomName || null,
         lightName: args.lightName || null,
@@ -426,12 +427,28 @@ class AIOrchestrator {
         colorName: args.colorName || null,
         kelvin: args.kelvin !== undefined ? Number(args.kelvin) : null,
         hex: args.hex || null
-      });
+      };
+      const isPowerOn = hueParams.brightness === null || hueParams.brightness > 0;
+      const lookupName = hueParams.lightName || hueParams.targetName;
+      if (isPowerOn && lookupName && powerDeps?.getDependencyForTarget?.({ name: lookupName })) {
+        const depRes = await powerDeps.ensurePoweredAndRun({
+          name: lookupName,
+          source: 'ai',
+          isReadyFn: () => {
+            const st = this.hueLocal?.getLightStateByName?.(lookupName);
+            return Boolean(st && st.reachable !== false);
+          },
+          actionFn: () => this.hueLocal.setColorOrBrightness(hueParams)
+        });
+        return { tool, result: depRes.result ?? null, autoPoweredPlug: depRes.autoPoweredPlug || null, queued: Boolean(depRes.queued) };
+      }
+      const res = await this.hueLocal.setColorOrBrightness(hueParams);
       return { tool, result: res };
     }
 
     if (tool === 'controlHaierAc') {
       const haier = this._dep('haierAc', './haier-ac');
+      const powerDeps = this._dep('powerDependencies', './power-dependencies');
       const unitId = String(args.unit || 'salone').toLowerCase();
       const patch = {};
       if (typeof args.power === 'boolean') patch.power = args.power;
@@ -440,6 +457,20 @@ class AIOrchestrator {
       if (args.fanSpeed) patch.fanSpeed = String(args.fanSpeed).toLowerCase();
       if (typeof args.quiet === 'boolean') patch.quiet = args.quiet;
       if (args.swing !== undefined) patch.swing = args.swing;
+      if (unitId === 'cameretta' && patch.power === true && typeof powerDeps?.ensurePoweredAndRun === 'function') {
+        const depRes = await powerDeps.ensurePoweredAndRun({
+          pin: 46,
+          targetKey: 'haier_cameretta',
+          source: 'ai',
+          isReadyFn: () => {
+            const units = haier.getStatus?.()?.units || [];
+            const cam = units.find((u) => u.id === 'cameretta');
+            return Boolean(cam?.online || cam?.connected);
+          },
+          actionFn: () => haier.controlUnit(unitId, patch)
+        });
+        return { tool, unit: unitId, patch, result: depRes.result ?? null, autoPoweredPlug: depRes.autoPoweredPlug || null, queued: Boolean(depRes.queued) };
+      }
       const res = await haier.controlUnit(unitId, patch);
       return { tool, unit: unitId, patch, result: res };
     }
@@ -447,6 +478,7 @@ class AIOrchestrator {
     if (tool === 'controlCinemaAndSyncBox') {
       const se = this._dep('spatialEngine', './spatial-engine');
       const sb = this._dep('hueSyncBox', './hue-sync-box');
+      const powerDeps = this._dep('powerDependencies', './power-dependencies');
       const act = args.action || 'cinema_on';
       if (act === 'cinema_on') {
         return { tool, action: act, result: await se.activateMicroZone('cinema_tv') };
@@ -454,21 +486,36 @@ class AIOrchestrator {
       if (act === 'cinema_off') {
         return { tool, action: act, result: await se.deactivateCinemaMode() };
       }
-      if (act === 'sync_start') {
-        return { tool, action: act, result: await sb.startSync({ mode: args.mode || 'video' }) };
-      }
       if (act === 'sync_stop') {
         return { tool, action: act, result: await sb.stopSync() };
       }
-      const patch = {};
-      if (args.mode) patch.mode = args.mode;
-      if (args.intensity) patch.intensity = args.intensity;
-      if (args.hdmiSource) patch.hdmiSource = args.hdmiSource;
-      return { tool, action: act, result: await sb.control(patch) };
+      const runSync = () => {
+        if (act === 'sync_start') return sb.startSync({ mode: args.mode || 'video' });
+        const patch = {};
+        if (args.mode) patch.mode = args.mode;
+        if (args.intensity) patch.intensity = args.intensity;
+        if (args.hdmiSource) patch.hdmiSource = args.hdmiSource;
+        return sb.control(patch);
+      };
+      if (typeof powerDeps?.ensurePoweredAndRun === 'function') {
+        const depRes = await powerDeps.ensurePoweredAndRun({
+          pin: 49,
+          targetKey: 'hue_sync',
+          source: 'ai',
+          isReadyFn: async () => {
+            const st = typeof sb.refreshState === 'function' ? await sb.refreshState().catch(() => null) : sb.getState();
+            return Boolean(st?.online);
+          },
+          actionFn: runSync
+        });
+        return { tool, action: act, result: depRes.result ?? null, autoPoweredPlug: depRes.autoPoweredPlug || null, queued: Boolean(depRes.queued) };
+      }
+      return { tool, action: act, result: await runSync() };
     }
 
     if (tool === 'controlSoundbar') {
       const soundbar = this._dep('samsungSoundbar', './samsung-soundbar');
+      const powerDeps = this._dep('powerDependencies', './power-dependencies');
       const patch = {};
       if (typeof args.power === 'boolean') patch.power = args.power;
       if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
@@ -480,6 +527,20 @@ class AIOrchestrator {
       if (typeof args.voiceEnhancement === 'boolean') patch.voiceEnhancement = args.voiceEnhancement;
       if (args.wooferLevel !== undefined) patch.wooferLevel = Number(args.wooferLevel);
       if (typeof args.profile === 'string') patch.profile = args.profile;
+      const isPowerOn = patch.power === true || (patch.power !== false && (patch.profile || patch.volumePct !== undefined || patch.soundMode || patch.inputSource));
+      if (isPowerOn && typeof powerDeps?.ensurePoweredAndRun === 'function') {
+        const depRes = await powerDeps.ensurePoweredAndRun({
+          pin: 50,
+          targetKey: 'soundbar',
+          source: 'ai',
+          isReadyFn: async () => {
+            const st = typeof soundbar.refreshState === 'function' ? await soundbar.refreshState().catch(() => null) : soundbar.getState();
+            return Boolean(st?.online || st?.smartthingsOnline);
+          },
+          actionFn: () => soundbar.control(patch)
+        });
+        return { tool, patch, result: depRes.result ?? null, autoPoweredPlug: depRes.autoPoweredPlug || null, queued: Boolean(depRes.queued) };
+      }
       const res = await soundbar.control(patch);
       return { tool, patch, result: res };
     }
@@ -489,33 +550,66 @@ class AIOrchestrator {
         const se = this._dep('spatialEngine', './spatial-engine');
         return { tool, action: 'coordinated_shutdown', result: await se.shutdownEntertainmentArea('ai_orchestrator') };
       }
+      const powerDeps = this._dep('powerDependencies', './power-dependencies');
       const localTv = this._dep('samsungTvLocal', './samsung-tv-local');
-      if (localTv?.getState?.()?.configured && !args.pictureMode && (typeof args.power === 'boolean' || args.switchToGoogleTv || args.key || args.inputSource === 'HDMI1')) {
-        const patch = {};
+      const useLocal = Boolean(localTv?.getState?.()?.configured && !args.pictureMode && (typeof args.power === 'boolean' || args.switchToGoogleTv || args.key || args.inputSource === 'HDMI1'));
+      const patch = {};
+      if (useLocal) {
         if (typeof args.power === 'boolean') patch.power = args.power;
         if (args.switchToGoogleTv || args.inputSource === 'HDMI1') patch.switchToGoogleTv = true;
         if (typeof args.key === 'string') patch.key = args.key;
-        return { tool, patch, result: await localTv.control(patch) };
+      } else {
+        if (typeof args.power === 'boolean') patch.power = args.power;
+        if (typeof args.pictureMode === 'string') patch.pictureMode = args.pictureMode;
+        if (typeof args.inputSource === 'string') patch.inputSource = args.inputSource;
+        if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
+        if (typeof args.muted === 'boolean') patch.muted = args.muted;
       }
-      const st = this._dep('smartthings', './smartthings');
-      const patch = {};
-      if (typeof args.power === 'boolean') patch.power = args.power;
-      if (typeof args.pictureMode === 'string') patch.pictureMode = args.pictureMode;
-      if (typeof args.inputSource === 'string') patch.inputSource = args.inputSource;
-      if (args.volumePct !== undefined) patch.volumePct = Number(args.volumePct);
-      if (typeof args.muted === 'boolean') patch.muted = args.muted;
-      return { tool, patch, result: await st.controlTv(patch) };
+      const st = useLocal ? null : this._dep('smartthings', './smartthings');
+      const runTv = () => (useLocal ? localTv.control(patch) : st.controlTv(patch));
+      const isPowerOn = patch.power === true || patch.switchToGoogleTv === true || patch.inputSource === 'HDMI1';
+      if (isPowerOn && typeof powerDeps?.ensurePoweredAndRun === 'function') {
+        const depRes = await powerDeps.ensurePoweredAndRun({
+          pin: 52,
+          targetKey: 'samsung_tv',
+          source: 'ai',
+          isReadyFn: async () => {
+            const localSt = typeof localTv?.refreshState === 'function' ? await localTv.refreshState().catch(() => null) : localTv?.getState?.();
+            return Boolean(localSt?.online || st?.getPublicStatus?.()?.tvOnline);
+          },
+          actionFn: runTv
+        });
+        return { tool, patch, result: depRes.result ?? null, autoPoweredPlug: depRes.autoPoweredPlug || null, queued: Boolean(depRes.queued) };
+      }
+      return { tool, patch, result: await runTv() };
     }
 
     if (tool === 'controlDyson') {
       const dyson = this._dep('dysonPurifier', './dyson-purifier');
-      const results = [];
-      if (typeof args.power === 'boolean' && typeof dyson.setPower === 'function') results.push(await dyson.setPower(args.power));
-      if (typeof args.autoMode === 'boolean' && typeof dyson.setAutoMode === 'function') results.push(await dyson.setAutoMode(args.autoMode));
-      if (typeof args.nightMode === 'boolean' && typeof dyson.setNightMode === 'function') results.push(await dyson.setNightMode(args.nightMode));
-      if (args.speed !== undefined && typeof dyson.setSpeed === 'function') results.push(await dyson.setSpeed(Number(args.speed)));
-      if (typeof args.oscillation === 'boolean' && typeof dyson.setOscillation === 'function') results.push(await dyson.setOscillation(args.oscillation));
-      return { tool, results };
+      const powerDeps = this._dep('powerDependencies', './power-dependencies');
+      const runDyson = async () => {
+        const results = [];
+        if (typeof args.power === 'boolean' && typeof dyson.setPower === 'function') results.push(await dyson.setPower(args.power));
+        if (typeof args.autoMode === 'boolean' && typeof dyson.setAutoMode === 'function') results.push(await dyson.setAutoMode(args.autoMode));
+        if (typeof args.nightMode === 'boolean' && typeof dyson.setNightMode === 'function') results.push(await dyson.setNightMode(args.nightMode));
+        if (args.speed !== undefined && typeof dyson.setSpeed === 'function') results.push(await dyson.setSpeed(Number(args.speed)));
+        if (typeof args.oscillation === 'boolean' && typeof dyson.setOscillation === 'function') results.push(await dyson.setOscillation(args.oscillation));
+        return results;
+      };
+      if (args.power === true && typeof powerDeps?.ensurePoweredAndRun === 'function') {
+        const depRes = await powerDeps.ensurePoweredAndRun({
+          pin: 13,
+          targetKey: 'dyson',
+          source: 'ai',
+          isReadyFn: () => {
+            const st = dyson.getStatus?.();
+            return Boolean(st?.mqttConnected || st?.online);
+          },
+          actionFn: runDyson
+        });
+        return { tool, results: depRes.result ?? [], autoPoweredPlug: depRes.autoPoweredPlug || null, queued: Boolean(depRes.queued) };
+      }
+      return { tool, results: await runDyson() };
     }
 
     if (tool === 'controlMerossPlug') {

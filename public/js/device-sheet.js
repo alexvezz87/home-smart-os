@@ -504,6 +504,13 @@ class DeviceSheetManager {
     const tonerBarColor = toner === null ? 'bg-slate-600' : (toner <= 15 ? 'bg-rose-500' : (toner <= 35 ? 'bg-amber-400' : 'bg-emerald-500'));
 
     return `
+      ${this.renderLinkedPlugBadge(p)}
+      ${p.poweredOffByPlug ? `
+        <button type="button" onclick="window.autoPowerOnPrinterUi(${p.pin})"
+          class="w-full mb-3 py-2.5 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-2">
+          <span>⚡ Accendi Stampante (Presa Angolo lettura)</span>
+        </button>
+      ` : ''}
       <div class="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-3">
@@ -680,8 +687,8 @@ class DeviceSheetManager {
   renderDysonControls(p) {
     const connected = Boolean(p.mqttConnected);
     const hasGoogleHome = Boolean(p.deviceId);
-    const canPower = (connected || hasGoogleHome) && !p.poweredOffByPlug;
     const isOn = Boolean(p.isOn);
+    const canPower = connected || hasGoogleHome || Boolean(p.poweredOffByPlug && !isOn);
 
     return `
       ${this.renderLinkedPlugBadge(p)}
@@ -1350,6 +1357,38 @@ window.deviceSheet = deviceSheet;
 // Azioni Globali di Controllo Dispositivi (invocate dai bottoni del Drawer e Piantina)
 // ============================================================================
 
+function notifyAutoPowerPlug(res) {
+  if (!res?.autoPoweredPlug) return false;
+  const msg = res.queued
+    ? `🔌 Presa "${res.autoPoweredPlug}" accesa automaticamente — avvio dispositivo in corso...`
+    : `🔌 Presa "${res.autoPoweredPlug}" accesa automaticamente`;
+  if (typeof showToast === 'function') showToast(msg, 'info');
+  else if (typeof window.showToast === 'function') window.showToast(msg, 'info');
+  return true;
+}
+
+async function autoPowerOnPrinterUi(pinNum = 43) {
+  try {
+    const res = await fetch('/api/device/stampante/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetState: true, pin: Number(pinNum) || 43, name: 'Stampante Pantum P2500W' })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      if (typeof showToast === 'function') showToast(json.error || 'Errore accensione presa stampante', 'error');
+      return;
+    }
+    if (!notifyAutoPowerPlug(json) && typeof showToast === 'function') {
+      showToast('⚡ Stampante alimentata', 'success');
+    }
+    if (typeof loadDashboard === 'function') setTimeout(() => loadDashboard(), 900);
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Errore accensione stampante: ' + e.message, 'error');
+  }
+}
+window.autoPowerOnPrinterUi = autoPowerOnPrinterUi;
+
 async function toggleLightPin(pinNum, turnOn) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find(item => item.pin === Number(pinNum));
@@ -1378,7 +1417,9 @@ async function toggleLightPin(pinNum, turnOn) {
     });
     const json = await res.json();
     if (json.success) {
-      showToast(`${p.name || targetName}: ${turnOn ? 'Accesa' : 'Spenta'}`, 'success');
+      if (!notifyAutoPowerPlug(json)) {
+        showToast(`${p.name || targetName}: ${turnOn ? 'Accesa' : 'Spenta'}`, 'success');
+      }
     } else {
       showToast(`Errore: ${json.error || 'Impossibile completare il comando'}`, 'error');
     }
@@ -2272,7 +2313,8 @@ async function controlDysonUi(pinNum, payload) {
       if (window.showToast) window.showToast(data.error || 'Comando Dyson rifiutato', 'error');
       return;
     }
-    setTimeout(() => refreshDysonUi(pinNum), 600);
+    notifyAutoPowerPlug(data);
+    setTimeout(() => refreshDysonUi(pinNum), data.queued ? 3500 : 600);
   } catch (e) {
     console.error('Errore controlDysonUi:', e);
   }
@@ -2448,8 +2490,10 @@ async function controlHaierAcUi(pinNum, unitId, payload) {
         window.deviceSheet.open(pinObj);
       }
     }
-    if (window.showToast) window.showToast('Comando inviato al condizionatore', 'success');
-    setTimeout(() => refreshHaierAcUi(pinNum, unitId), 700);
+    if (!notifyAutoPowerPlug(data)) {
+      if (window.showToast) window.showToast('Comando inviato al condizionatore', 'success');
+    }
+    setTimeout(() => refreshHaierAcUi(pinNum, unitId), data.queued ? 3500 : 700);
   } catch (e) {
     console.error('Errore controlHaierAcUi:', e);
   }
@@ -2590,6 +2634,7 @@ async function controlHueSyncBoxUi(pinNum, payload) {
       if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Sync Box', 'error');
       return;
     }
+    notifyAutoPowerPlug(res);
     const st = res.state || res;
     const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
     if (pin) {
@@ -2868,6 +2913,7 @@ async function controlSoundbarUi(pinNum, payload) {
       if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Soundbar', 'error');
       return;
     }
+    notifyAutoPowerPlug(res);
     const st = res.state || res;
     const pin = window.homeData?.spatial?.pins?.find((x) => Number(x.pin) === Number(pinNum));
     if (pin) {
@@ -2920,6 +2966,7 @@ async function controlSamsungTvUi(pinNum, payload) {
       if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Samsung TV', 'error');
       return;
     }
+    notifyAutoPowerPlug(res);
     const tv = res.state || res;
     if (pin) {
       pin.tv = { ...(pin.tv || {}), ...tv };
@@ -3186,6 +3233,7 @@ async function controlTwinklyUi(pinNum, payload) {
       if (typeof showToast === 'function') showToast(res.error || 'Errore controllo Twinkly', 'error');
       return;
     }
+    notifyAutoPowerPlug(res);
     const st = res.state || res;
     if (st.seasonalEnabled === false) {
       window.deviceSheet?.close?.();

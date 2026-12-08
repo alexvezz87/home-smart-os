@@ -54,6 +54,12 @@ function toggleSamsungTvPower(pin) {
     window.controlSamsungTvUi(pin.pin, { power: !pin.isOn });
   }
 }
+
+function autoPowerPrinter(pin) {
+  if (typeof window !== 'undefined' && typeof window.autoPowerOnPrinterUi === 'function') {
+    window.autoPowerOnPrinterUi(pin.pin);
+  }
+}
 </script>
 
 <template>
@@ -347,6 +353,16 @@ function toggleSamsungTvPower(pin) {
                 class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
               >+</button>
             </div>
+
+            <button
+              v-else-if="p.category === 'printer' && p.poweredOffByPlug"
+              type="button"
+              @click="autoPowerPrinter(p)"
+              class="px-2 py-1 rounded-lg text-[10px] font-bold border shrink-0 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/40 transition-all"
+              title="Accendi Stampante (Presa Angolo lettura)"
+            >
+              ⚡ Accendi
+            </button>
 
             <button
               v-else-if="p.category === 'camera'"

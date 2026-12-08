@@ -11860,3 +11860,177 @@ test('#287 Badge Live Potenza Wallbox nell Header & Pannello Ricarica EV Real-Ti
   assert.equal(els['stat-wallbox-inline'].classList.contains('hidden'), true);
 });
 
+
+test('#293 Power Dependencies Auto-ON: 4 gruppi, bypass #244, wait-for-ready, single-flight e spatial-engine', async () => {
+  const { PowerDependenciesManager, POWER_DEPENDENCIES } = require('../src/power-dependencies');
+  const spatialEngine = require('../src/spatial-engine');
+  const { HomeEventBus } = require('../src/event-bus');
+
+  // 1. Verifica copertura 4 gruppi e lookup
+  assert.equal(POWER_DEPENDENCIES.angolo_lettura.plugPin, 28);
+  assert.deepEqual(POWER_DEPENDENCIES.angolo_lettura.children.map((c) => c.pin).sort((a, b) => a - b), [43, 51]);
+  assert.equal(POWER_DEPENDENCIES.presa_tv.plugPin, 22);
+  assert.deepEqual(POWER_DEPENDENCIES.presa_tv.children.map((c) => c.pin).sort((a, b) => a - b), [23, 24, 25, 49, 50, 52]);
+  assert.equal(POWER_DEPENDENCIES.spina_dyson.plugPin, 53);
+  assert.deepEqual(POWER_DEPENDENCIES.spina_dyson.children.map((c) => c.pin), [13]);
+  assert.equal(POWER_DEPENDENCIES.presa_ac_cameretta.plugPin, 54);
+  assert.deepEqual(POWER_DEPENDENCIES.presa_ac_cameretta.children.map((c) => c.pin), [46]);
+
+  const probeMgr = new PowerDependenciesManager({
+    merossEnergy: { getStatus: () => ({ plugs: [] }) },
+    moduleRegistry: { isEnabled: () => true }
+  });
+  assert.equal(probeMgr.getDependencyForPin(51)?.plugPin, 28);
+  assert.equal(probeMgr.getDependencyForTarget({ name: 'tv 1' })?.pin, 23);
+  assert.equal(probeMgr.getDependencyForTarget({ name: 'Stampante Pantum' })?.powerPlugOnly, true);
+  assert.equal(probeMgr.getDependencyForTarget({ name: 'cameretta' })?.pin, 46);
+
+  // 2. Presa già ON -> esegue subito senza toccare Meross
+  let toggleCalls = 0;
+  const mgrOn = new PowerDependenciesManager({
+    merossEnergy: {
+      getStatus: () => ({ plugs: [{ name: 'Spina Dyson', isOn: true }] }),
+      togglePlugByName: async () => { toggleCalls += 1; }
+    },
+    moduleRegistry: { isEnabled: () => true },
+    sleepFn: async () => {}
+  });
+  let ranImmediate = false;
+  const resOn = await mgrOn.ensurePoweredAndRun({
+    pin: 13,
+    actionFn: async () => { ranImmediate = true; return 'ok_on'; }
+  });
+  assert.equal(ranImmediate, true);
+  assert.equal(toggleCalls, 0);
+  assert.equal(resOn.autoPoweredPlug, null);
+  assert.equal(resOn.queued, false);
+  assert.equal(resOn.executed, true);
+  assert.equal(resOn.result, 'ok_on');
+
+  // 3. Bypass pulito #244 se meross_plugs disabilitato
+  let bypassToggle = 0;
+  const mgrBypass = new PowerDependenciesManager({
+    merossEnergy: {
+      getStatus: () => ({ plugs: [{ name: 'Angolo lettura', isOn: false }] }),
+      togglePlugByName: async () => { bypassToggle += 1; }
+    },
+    moduleRegistry: { isEnabled: () => false },
+    sleepFn: async () => {}
+  });
+  const resBypass = await mgrBypass.ensurePoweredAndRun({
+    pin: 51,
+    actionFn: async () => 'bypass_ok'
+  });
+  assert.equal(bypassToggle, 0);
+  assert.equal(resBypass.autoPoweredPlug, null);
+  assert.equal(resBypass.result, 'bypass_ok');
+
+  // 4. Presa OFF + powerPlugOnly (Stampante #43) -> accende presa e completa subito
+  const toggledPlugs = [];
+  const bus = new HomeEventBus(50);
+  const plugState = { 'Angolo lettura': false, 'Presa Condizionatore Cameretta': false };
+  const mgrOff = new PowerDependenciesManager({
+    merossEnergy: {
+      getStatus: () => ({
+        plugs: [
+          { name: 'Angolo lettura', isOn: plugState['Angolo lettura'] },
+          { name: 'Presa Condizionatore Cameretta', isOn: plugState['Presa Condizionatore Cameretta'] }
+        ]
+      }),
+      togglePlugByName: async (name, state) => {
+        toggledPlugs.push({ name, state });
+        plugState[name] = state;
+      }
+    },
+    eventLogger: { log: () => {} },
+    eventBus: bus,
+    moduleRegistry: { isEnabled: () => true },
+    sleepFn: async () => {}
+  });
+
+  const resPrinter = await mgrOff.ensurePoweredAndRun({
+    pin: 43,
+    source: 'app',
+    actionFn: async () => 'printer_ready'
+  });
+  assert.equal(resPrinter.autoPoweredPlug, 'Angolo lettura');
+  assert.equal(resPrinter.queued, false);
+  assert.equal(resPrinter.executed, true);
+  assert.equal(toggledPlugs.length, 1);
+  assert.deepEqual(toggledPlugs[0], { name: 'Angolo lettura', state: true });
+
+  // 5. Presa OFF + wait-for-ready + single-flight (Haier Cameretta #46)
+  let readyChecks = 0;
+  const executedCommands = [];
+  let releaseReady = false;
+  let resolveGate;
+  const gatePromise = new Promise((r) => { resolveGate = r; });
+
+  const mgrQueue = new PowerDependenciesManager({
+    merossEnergy: {
+      getStatus: () => ({ plugs: [{ name: 'Presa Condizionatore Cameretta', isOn: false }] }),
+      togglePlugByName: async (name, state) => { toggledPlugs.push({ name, state }); }
+    },
+    eventLogger: { log: () => {} },
+    eventBus: bus,
+    moduleRegistry: { isEnabled: () => true },
+    sleepFn: async () => { await gatePromise; }
+  });
+
+  const q1 = await mgrQueue.ensurePoweredAndRun({
+    pin: 46,
+    source: 'ai',
+    isReadyFn: () => { readyChecks += 1; return releaseReady; },
+    actionFn: async () => { executedCommands.push('first'); }
+  });
+  assert.equal(q1.autoPoweredPlug, 'Presa Condizionatore Cameretta');
+  assert.equal(q1.queued, true);
+  assert.equal(q1.executed, false);
+
+  // Secondo comando ravvicinato sullo stesso targetKey -> single-flight sostituisce actionFn
+  const q2 = await mgrQueue.ensurePoweredAndRun({
+    pin: 46,
+    source: 'app',
+    isReadyFn: () => { readyChecks += 1; return releaseReady; },
+    actionFn: async () => { executedCommands.push('second'); }
+  });
+  assert.equal(q2.queued, true);
+  assert.equal(toggledPlugs.filter((x) => x.name === 'Presa Condizionatore Cameretta').length, 2);
+
+  // Sblocca polling -> deve eseguire solo 'second'
+  releaseReady = true;
+  resolveGate();
+  await mgrQueue.waitForPendingJob('haier_cameretta');
+  assert.deepEqual(executedCommands, ['second']);
+  assert.ok(readyChecks >= 1);
+  const autoOnEvents = bus.getRecentEvents(10, 'power:dependency_auto_on');
+  const readyEvents = bus.getRecentEvents(10, 'power:dependency_ready_executed');
+  assert.ok(autoOnEvents.length >= 2);
+  assert.ok(readyEvents.length >= 1);
+  assert.equal(readyEvents[0].data.targetKey, 'haier_cameretta');
+
+  // 6. SpatialEngine: Pin #51, Pin #43 e TV_PLUG_POWERED_PINS con prese OFF
+  const mapOff = spatialEngine.getEnrichedMapState({
+    devices: [],
+    energySummary: {
+      plugs: [
+        { name: 'Angolo lettura', isOn: false, powerW: 0 },
+        { name: 'Presa televisione', isOn: false, powerW: 0 }
+      ]
+    }
+  });
+  const pin43 = mapOff.pins.find((p) => p.pin === 43);
+  const pin51 = mapOff.pins.find((p) => p.pin === 51);
+  const pin52 = mapOff.pins.find((p) => p.pin === 52);
+  assert.equal(pin43?.linkedPlugPin, 28);
+  assert.equal(pin43?.linkedPlugName, 'Angolo lettura');
+  assert.equal(pin43?.poweredOffByPlug, true);
+  if (pin51) {
+    assert.equal(pin51.linkedPlugPin, 28);
+    assert.equal(pin51.linkedPlugName, 'Angolo lettura');
+    assert.equal(pin51.poweredOffByPlug, true);
+  }
+  assert.equal(pin52?.linkedPlugPin, 22);
+  assert.equal(pin52?.linkedPlugName, 'Presa televisione');
+  assert.equal(pin52?.poweredOffByPlug, true);
+});
