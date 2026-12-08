@@ -11761,6 +11761,18 @@ test('#289 Immagine showroom Volvo EX30 Plus Extended Range in EvShowroomHeroCar
   assert.ok(bundleJs.includes('/assets/volvo-ex30-plus-vapour-grey.jpg'), 'Bundle home-vue.js deve contenere volvo-ex30-plus-vapour-grey.jpg');
 });
 
+test('#291 Layout widescreen Showroom Cockpit per EvShowroomHeroCard (variant=mobility)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const evCard = fs.readFileSync(path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue'), 'utf8');
+  assert.ok(evCard.includes('isMobility'), 'EvShowroomHeroCard.vue deve distinguere isMobility');
+  assert.ok(evCard.includes('lg:grid-cols-12'), 'Modalita mobility deve usare la griglia widescreen a 3 colonne (lg:grid-cols-12)');
+  assert.ok(evCard.includes('largeGaugeCircumference'), 'Modalita mobility deve includere il gauge circolare XXL');
+  assert.ok(evCard.includes("variant === 'bento'"), 'Modalita bento compatta deve restare preservata');
+});
+
 test('#287 Badge Live Potenza Wallbox nell Header & Pannello Ricarica EV Real-Time (Stop Ricarica)', async () => {
   const fs = require('fs');
   const path = require('path');

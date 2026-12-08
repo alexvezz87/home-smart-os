@@ -7,6 +7,12 @@ const props = defineProps({
 });
 
 const carImageSrc = '/assets/volvo-ex30-plus-vapour-grey.jpg?v=1';
+const isMobility = computed(() => props.variant === 'mobility');
+const largeGaugeCircumference = 2 * Math.PI * 50;
+const largeGaugeDashOffset = computed(() => {
+  const pct = Math.max(0, Math.min(100, Number(evData.value.batteryPct) || 0));
+  return +(largeGaugeCircumference * (1 - pct / 100)).toFixed(2);
+});
 
 const floorplanStore = useFloorplanStore();
 const busyAction = ref(null);
@@ -127,7 +133,147 @@ function openMobility() {
 </script>
 
 <template>
+  <!-- MODALITA' WIDESCREEN SHOWROOM COCKPIT (Stato & Diagnostica) -->
   <div
+    v-if="isMobility"
+    class="rounded-3xl bg-gradient-to-br from-[#0b1120] via-[#0c1428] to-[#090f1d] border border-slate-800/90 shadow-2xl p-5 md:p-6 relative overflow-hidden"
+  >
+    <div class="absolute -right-16 -top-16 w-72 h-72 rounded-full bg-cyan-500/5 blur-3xl pointer-events-none"></div>
+    <div class="absolute left-1/3 -bottom-20 w-72 h-44 rounded-full bg-emerald-500/5 blur-3xl pointer-events-none"></div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center relative z-10">
+      <!-- Colonna Sinistra: Identità, Griglia KPI 2x2 e Azioni Rapide -->
+      <div class="lg:col-span-4 space-y-3.5">
+        <div class="space-y-1">
+          <div class="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-400">GARAGE · ELECTRIC</div>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h2 class="text-2xl font-black tracking-tight text-white">VOLVO EX30</h2>
+            <span
+              class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
+              :class="statusPill.cls"
+            >
+              {{ statusPill.text }}
+            </span>
+          </div>
+          <div class="text-xs text-slate-400">Plus Extended Range · Vapour Grey</div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Autonomia</div>
+            <div class="text-base font-black font-mono text-white">
+              {{ evData.rangeKm != null ? `${evData.rangeKm} km` : '--' }}
+            </div>
+          </div>
+          <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Odometro</div>
+            <div class="text-sm font-bold font-mono text-slate-200">
+              {{ evData.odometerKm != null ? `${Number(evData.odometerKm).toLocaleString('it-IT')} km` : '--' }}
+            </div>
+          </div>
+          <div v-if="wallboxOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wallbox ABB</div>
+            <div class="text-sm font-bold font-mono text-emerald-300">
+              {{ evData.isCharging ? `${evData.powerKw} kW · ${evData.maxAmps} A` : `${evData.maxAmps} A max` }}
+            </div>
+          </div>
+          <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Climatizzazione</div>
+            <div class="text-sm font-bold" :class="evData.isClimateOn ? 'text-sky-300' : 'text-slate-300'">
+              {{ evData.isClimateOn ? 'Attiva' : 'Inattiva' }}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-0.5">
+          <button
+            v-if="volvoOn"
+            type="button"
+            :disabled="busyAction === 'climate'"
+            @click="runVolvoClimate"
+            class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all"
+            :class="evData.isClimateOn
+              ? 'bg-sky-600/30 border-sky-400/60 text-sky-200'
+              : 'bg-slate-900/90 border-slate-700/80 text-slate-200 hover:border-sky-400/50 hover:text-white'"
+          >
+            ❄️ {{ evData.isClimateOn ? 'Clima ON' : 'Clima Auto' }}
+          </button>
+          <button
+            v-if="wallboxOn"
+            type="button"
+            :disabled="busyAction === 'charge'"
+            @click="runWallboxCharge"
+            class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all"
+            :class="evData.isCharging
+              ? 'bg-rose-600/30 border-rose-400/60 text-rose-200 hover:bg-rose-600/40'
+              : 'bg-emerald-600/20 border-emerald-500/40 text-emerald-200 hover:bg-emerald-600/30'"
+          >
+            ⚡ {{ evData.isCharging ? 'Ferma Carica' : 'Avvia Carica' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Colonna Centrale: Palco Showroom Auto -->
+      <div class="lg:col-span-5 flex items-center justify-center">
+        <div
+          class="relative w-full max-w-[440px] rounded-2xl overflow-hidden"
+          :class="evData.isCharging ? 'shadow-[0_14px_34px_rgba(16,185,129,0.22)]' : ''"
+        >
+          <img
+            :src="carImageSrc"
+            alt="Volvo EX30 Plus Extended Range Vapour Grey"
+            loading="lazy"
+            class="w-full h-auto object-cover block scale-[1.03]"
+            style="mask-image: radial-gradient(ellipse 90% 85% at 50% 52%, black 64%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 90% 85% at 50% 52%, black 64%, transparent 100%);"
+          />
+          <div
+            v-if="evData.isCharging"
+            class="pointer-events-none absolute inset-x-10 bottom-1.5 h-2.5 rounded-full bg-emerald-400/45 blur-md animate-pulse"
+          ></div>
+        </div>
+      </div>
+
+      <!-- Colonna Destra: Gauge Circolare XXL Batteria -->
+      <div v-if="volvoOn" class="lg:col-span-3 flex flex-col items-center justify-center gap-2.5">
+        <div class="relative w-32 h-32 flex items-center justify-center">
+          <svg class="w-32 h-32 -rotate-90" viewBox="0 0 120 120">
+            <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(51, 65, 85, 0.55)" stroke-width="8" />
+            <circle
+              cx="60"
+              cy="60"
+              r="50"
+              fill="none"
+              :stroke="evData.isCharging ? '#10b981' : '#22d3ee'"
+              stroke-width="8"
+              stroke-linecap="round"
+              :stroke-dasharray="largeGaugeCircumference"
+              :stroke-dashoffset="largeGaugeDashOffset"
+              class="transition-all duration-500"
+            />
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center">
+            <span class="text-2xl font-black font-mono text-white">
+              {{ evData.batteryPct != null ? `${evData.batteryPct}%` : '--' }}
+            </span>
+            <span class="text-[9px] uppercase tracking-[0.18em] text-slate-400 font-bold">BATTERY</span>
+          </div>
+        </div>
+
+        <span
+          class="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-semibold border"
+          :class="evData.isCharging
+            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+            : (evData.cablePlugged ? 'bg-sky-500/15 text-sky-300 border-sky-500/35' : 'bg-slate-900/90 text-slate-400 border-slate-700/70')"
+        >
+          {{ evData.isCharging ? `⚡ ${evData.powerKw} kW in carica` : (evData.cablePlugged ? '🔌 Cavo collegato' : 'Pronta in box') }}
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALITA' COMPATTA HOME BENTO -->
+  <div
+    v-else
     class="rounded-2xl bg-[#0b1120]/95 border border-slate-800/90 shadow-xl p-4 flex flex-col justify-between gap-3 relative overflow-hidden"
   >
     <div class="absolute -right-10 -bottom-10 w-44 h-44 rounded-full bg-cyan-500/5 blur-2xl pointer-events-none"></div>
