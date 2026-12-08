@@ -728,15 +728,15 @@ class ClimateOptimizer {
       }
     }
 
-    // Priorità 3: Zonizzazione Notturna & Pre-riscaldamento serale (Fascia mite 19.0°C - 20.0°C)
-    const isEveningPreHeat = clk.totalMinutes >= 20 * 60 && clk.totalMinutes < 22 * 60;
-    const isNight = clk.totalMinutes >= 22 * 60 || clk.totalMinutes <= (6 * 60 + 30);
+    // Priorità 3: Zonizzazione Notturna & Pre-riscaldamento serale (Fascia mite 19.0°C - 19.5°C)
+    const isEveningPreHeat = clk.totalMinutes >= (19 * 60 + 30) && clk.totalMinutes < (21 * 60 + 30);
+    const isNight = clk.totalMinutes >= (21 * 60 + 30) || clk.totalMinutes <= (6 * 60 + 30);
     const isNightGeneral = clk.totalMinutes >= (22 * 60 + 30) || clk.totalMinutes <= (6 * 60 + 30);
     if (!badge && this.config.enableNightShift && isEveningPreHeat) {
-      if (nameLower.includes('camera da letto') && baseline < 20.0) {
-        proposed = Math.min(maxComfort, 20.0);
+      if (nameLower.includes('camera da letto') && baseline < 19.5) {
+        proposed = Math.min(maxComfort, 19.5);
         badge = 'night_shift';
-        reason = 'Pre-riscaldamento serale Camera da letto (20.0°C)';
+        reason = 'Pre-riscaldamento serale Camera da letto (19.5°C)';
       } else if (nameLower.includes('cameretta')) {
         proposed = Math.min(maxComfort, Math.max(baseline, 19.5));
         badge = 'night_shift';

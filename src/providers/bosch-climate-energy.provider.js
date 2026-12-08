@@ -1080,11 +1080,11 @@ module.exports = {
         { t: 1260, Th: 19.0, name: 0 }, // 21:00 -> 19.0°C
         { t: 1350, Th: 17.5, name: 0 }  // 22:30 -> 17.5°C
       ],
-      // 6: Camera da letto (zn7) - pre-nanna 20:00->21:30 a 20.0°C poi 18.0°C
+      // 6: Camera da letto (zn7) - profilo accogliente economico (19:30->21:30 a 19.5°C, resto 17.5°C)
       6: [
-        { t: 480, Th: 18.0, name: 0 },  // 08:00 -> 18.0°C
-        { t: 1200, Th: 20.0, name: 0 }, // 20:00 -> 20.0°C
-        { t: 1290, Th: 18.0, name: 0 }  // 21:30 -> 18.0°C
+        { t: 450, Th: 17.5, name: 0 },  // 07:30 -> 17.5°C
+        { t: 1170, Th: 19.5, name: 0 }, // 19:30 -> 19.5°C
+        { t: 1290, Th: 17.5, name: 0 }  // 21:30 -> 17.5°C
       ],
       // 7: Cabina armadio (zn5)
       7: [
