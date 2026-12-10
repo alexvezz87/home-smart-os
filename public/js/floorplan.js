@@ -261,6 +261,15 @@ const ARCHITECTURAL_ROOMS = [
 ];
 
 class FloorplanEngine {
+  escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   _scheduleRealtimeRender(updatedPin = null) {
     try {
       window.homeVueBridge?.floorplanStore?.syncFromHomeData?.();

@@ -5,6 +5,42 @@ Object.assign(window.AdminManager.prototype, {
     const mode = sec.mode || 'home';
     const isAway = mode === 'away' || mode === 'Fuori Casa';
     const snapshots = sec.snapshots || [];
+    const camsList = Array.isArray(sec.cameras) ? sec.cameras : Object.values(sec.cameras || {});
+    const findCam = (idKey, nameHint, fallback) => {
+      const match = camsList.find((c) => c && (c.id === idKey || String(c.name || '').toLowerCase().includes(nameHint)));
+      const ip = this.escapeHtml(match?.ip || '--');
+      const onvifPort = Number(match?.onvifPort) || fallback.onvifPort;
+      const rtspPort = Number(match?.rtspPort) || fallback.rtspPort;
+      const streamPath = this.escapeHtml(match?.streamPath || fallback.streamPath);
+      return {
+        name: this.escapeHtml(match?.name || fallback.name),
+        model: this.escapeHtml(match?.model || fallback.model),
+        ip,
+        onvifPort,
+        rtspUrl: `rtsp://${ip}:${rtspPort}/${streamPath}`
+      };
+    };
+    const saloneCam = findCam('device@1ca73bcd-1f86-4082-b16d-5a4aa6d40ec3', 'salone', {
+      name: 'Telecamera Salone',
+      model: 'Tapo IP Cam',
+      onvifPort: 2020,
+      rtspPort: 554,
+      streamPath: 'stream1'
+    });
+    const lettoCam = findCam('device@7a20d851-543b-4ae8-845c-edca07903c30', 'letto', {
+      name: 'Telecamera Camera da Letto',
+      model: 'Tapo IP Cam',
+      onvifPort: 2020,
+      rtspPort: 554,
+      streamPath: 'stream1'
+    });
+    const babyCam = findCam('device@ghb-baby6t-francesco', 'baby', {
+      name: 'Baby Monitor',
+      model: 'GHB BABY6T 2K (CloudEdge)',
+      onvifPort: 8000,
+      rtspPort: 8554,
+      streamPath: 'Streaming/Channels/101'
+    });
 
     return `
       <div class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6">
@@ -46,14 +82,14 @@ Object.assign(window.AdminManager.prototype, {
                   <i class="fa-solid fa-video text-xs"></i>
                 </div>
                 <div>
-                  <span class="text-xs font-bold text-white block">Telecamera Salone</span>
-                  <span class="text-[10px] text-slate-400">Tapo C200 / C210</span>
+                  <span class="text-xs font-bold text-white block">${saloneCam.name}</span>
+                  <span class="text-[10px] text-slate-400">${saloneCam.model}</span>
                 </div>
               </div>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">192.168.1.75</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">${saloneCam.ip}</span>
             </div>
 
-            <p class="text-[11px] text-slate-400 font-mono">Porta ONVIF: <strong>2020</strong> · Stream: <code>rtsp://192.168.1.75:554/stream1</code></p>
+            <p class="text-[11px] text-slate-400 font-mono">Porta ONVIF: <strong>${saloneCam.onvifPort}</strong> · Stream: <code>${saloneCam.rtspUrl}</code></p>
             
             <!-- Azioni Rapide Telecamera -->
             <div class="flex items-center gap-2 pt-1">
@@ -88,14 +124,14 @@ Object.assign(window.AdminManager.prototype, {
                   <i class="fa-solid fa-video text-xs"></i>
                 </div>
                 <div>
-                  <span class="text-xs font-bold text-white block">Telecamera Camera da Letto</span>
-                  <span class="text-[10px] text-slate-400">Tapo C200 / C210</span>
+                  <span class="text-xs font-bold text-white block">${lettoCam.name}</span>
+                  <span class="text-[10px] text-slate-400">${lettoCam.model}</span>
                 </div>
               </div>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">192.168.1.161</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">${lettoCam.ip}</span>
             </div>
 
-            <p class="text-[11px] text-slate-400 font-mono">Porta ONVIF: <strong>2020</strong> · Stream: <code>rtsp://192.168.1.161:554/stream1</code></p>
+            <p class="text-[11px] text-slate-400 font-mono">Porta ONVIF: <strong>${lettoCam.onvifPort}</strong> · Stream: <code>${lettoCam.rtspUrl}</code></p>
             
             <!-- Azioni Rapide Telecamera -->
             <div class="flex items-center gap-2 pt-1">
@@ -130,14 +166,14 @@ Object.assign(window.AdminManager.prototype, {
                   <i class="fa-solid fa-baby text-xs"></i>
                 </div>
                 <div>
-                  <span class="text-xs font-bold text-white block">Baby Monitor</span>
-                  <span class="text-[10px] text-slate-400">GHB BABY6T 2K (CloudEdge)</span>
+                  <span class="text-xs font-bold text-white block">${babyCam.name}</span>
+                  <span class="text-[10px] text-slate-400">${babyCam.model}</span>
                 </div>
               </div>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">192.168.1.76</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">${babyCam.ip}</span>
             </div>
 
-            <p class="text-[11px] text-slate-400 font-mono">Porta ONVIF: <strong>8000</strong> · Stream: <code>rtsp://192.168.1.76:8554/Streaming/Channels/101</code></p>
+            <p class="text-[11px] text-slate-400 font-mono">Porta ONVIF: <strong>${babyCam.onvifPort}</strong> · Stream: <code>${babyCam.rtspUrl}</code></p>
             
             <!-- Azioni Rapide Telecamera -->
             <div class="flex items-center gap-2 pt-1">

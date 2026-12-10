@@ -4392,7 +4392,11 @@ test('Hue controls, brightness power sync & no DOM reparenting on hover (#146)',
       floorplan: { renderCalled: false, render() { this.renderCalled = true; } },
       deviceSheet: { currentPin: { pin: 20 }, openedPin: null, open(p) { this.openedPin = p; } }
     },
-    document: { getElementById: () => null },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '' }),
+      head: { appendChild: () => {} }
+    },
     fetchCalls: [],
     fetch: async (url, opts) => {
       sandbox.fetchCalls.push({ url, body: opts?.body ? JSON.parse(opts.body) : null });
@@ -12377,4 +12381,38 @@ test('#299 Ospiti Fidi Abituali via Wi-Fi (MAC) & Profilo Nucleo Familiare (Sent
     securitySystem._iliadboxClient = prevIliadRef;
     if (prevSentinelCfg) securitySystem._sentinelConfig = prevSentinelCfg;
   }
+});
+
+test('#301 Hotfix FloorplanEngine.escapeHtml e card Telecamera Salone dinamica', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const fpSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'floorplan.js'), 'utf8');
+  assert.ok(/class FloorplanEngine[\s\S]*?escapeHtml\s*\(\s*str\s*\)/.test(fpSrc), 'FloorplanEngine deve definire escapeHtml(str)');
+  const sandbox = {
+    window: {
+      addEventListener: () => {},
+      setInterval: () => 0,
+      homeData: { presence: { anyTrustedGuestHome: true, activeTrustedGuestNames: ['Ospite<1>'], familyMembers: [{ name: 'Bimbo&Test' }] } },
+      currentArea: 'home'
+    },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '' }),
+      head: { appendChild: () => {} }
+    },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    requestAnimationFrame: () => {}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fpSrc + '\nthis.__FloorplanEngine = FloorplanEngine;', sandbox);
+  const inst = new sandbox.__FloorplanEngine();
+  assert.equal(inst.escapeHtml('<script>"a"&\'b\''), '&lt;script&gt;&quot;a&quot;&amp;&#39;b&#39;');
+
+  const secNestSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-security-nest.js'), 'utf8');
+  assert.ok(secNestSrc.includes('${saloneCam.ip}') && secNestSrc.includes('${saloneCam.model}'), 'Card telecamera Salone deve leggere IP e modello dinamicamente da security.cameras');
+  assert.ok(!secNestSrc.includes('192.168.1.75'), 'Nessun IP hardcoded residuo per Telecamera Salone in admin-security-nest.js');
+
+  const secSysSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'security-system.js'), 'utf8');
+  assert.ok(secSysSrc.includes('c.user || c.username'), 'SecuritySystem.getStatus deve supportare fallback c.username');
 });
