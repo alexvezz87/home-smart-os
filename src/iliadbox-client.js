@@ -25,13 +25,18 @@ class IliadboxClient {
     this.config = {
       alexMacs: [],
       cinziaMacs: [],
-      awayGraceSeconds: DEFAULT_GRACE_SECONDS
+      awayGraceSeconds: DEFAULT_GRACE_SECONDS,
+      trustedGuests: [],
+      familyMembers: []
     };
 
     this.presence = {
       alex: { status: 'unknown', awaySince: null, lastSeen: null, activeMacs: [] },
       cinzia: { status: 'unknown', awaySince: null, lastSeen: null, activeMacs: [] },
       anyHome: false,
+      trustedGuests: [],
+      anyTrustedGuestHome: false,
+      activeTrustedGuestNames: [],
       lastUpdated: null
     };
   }
@@ -79,6 +84,20 @@ class IliadboxClient {
           this.presence.cinzia.lastSeen = savedState.cinzia.lastSeen || null;
         }
         this.presence.anyHome = Boolean(savedState.anyHome);
+        if (Array.isArray(savedState.trustedGuests)) {
+          this.presence.trustedGuests = savedState.trustedGuests.map((g) => ({
+            id: String(g.id || ''),
+            name: String(g.name || ''),
+            status: g.status || 'unknown',
+            awaySince: null,
+            lastSeen: g.lastSeen || null,
+            activeMacs: []
+          })).filter((g) => g.id && g.name);
+        }
+        this.presence.anyTrustedGuestHome = Boolean(savedState.anyTrustedGuestHome);
+        this.presence.activeTrustedGuestNames = Array.isArray(savedState.activeTrustedGuestNames)
+          ? savedState.activeTrustedGuestNames.map(String)
+          : [];
         this.presence.lastUpdated = savedState.lastUpdated || null;
       }
     } catch (err) {
@@ -125,19 +144,89 @@ class IliadboxClient {
       return out;
     };
 
+    const sanitizeId = (rawId, fallbackPrefix, idx, usedIds) => {
+      let base = String(rawId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (!base) base = `${fallbackPrefix}-${idx + 1}`;
+      let candidate = base;
+      let n = 2;
+      while (usedIds.has(candidate)) {
+        candidate = `${base}-${n++}`;
+      }
+      usedIds.add(candidate);
+      return candidate;
+    };
+
+    const usedGuestIds = new Set();
+    const trustedGuests = Array.isArray(raw.trustedGuests)
+      ? raw.trustedGuests
+        .map((g, idx) => {
+          if (!g || typeof g !== 'object') return null;
+          const name = String(g.name || '').trim().slice(0, 60);
+          if (!name) return null;
+          return {
+            id: sanitizeId(g.id || name, 'guest', idx, usedGuestIds),
+            name,
+            macs: normalizeList(g.macs),
+            enabled: g.enabled !== false,
+            note: String(g.note || '').trim().slice(0, 200)
+          };
+        })
+        .filter(Boolean)
+      : [];
+
+    const usedMemberIds = new Set();
+    const familyMembers = Array.isArray(raw.familyMembers)
+      ? raw.familyMembers
+        .map((m, idx) => {
+          if (!m || typeof m !== 'object') return null;
+          const name = String(m.name || '').trim().slice(0, 60);
+          if (!name) return null;
+          const role = m.role === 'child' ? 'child' : 'member';
+          const rawIcon = String(m.avatarIcon || '').trim();
+          const avatarIcon = /^fa-[a-z0-9-]+$/i.test(rawIcon)
+            ? rawIcon
+            : (role === 'child' ? 'fa-baby' : 'fa-user');
+          return {
+            id: sanitizeId(m.id || name, 'member', idx, usedMemberIds),
+            name,
+            role,
+            room: String(m.room || '').trim().slice(0, 80),
+            note: String(m.note || '').trim().slice(0, 200),
+            avatarIcon
+          };
+        })
+        .filter(Boolean)
+      : [];
+
     const grace = Number(raw.awayGraceSeconds);
     return {
       alexMacs: normalizeList(raw.alexMacs),
       cinziaMacs: normalizeList(raw.cinziaMacs),
-      awayGraceSeconds: Number.isFinite(grace) && grace >= 0 ? Math.min(grace, 3600) : DEFAULT_GRACE_SECONDS
+      awayGraceSeconds: Number.isFinite(grace) && grace >= 0 ? Math.min(grace, 3600) : DEFAULT_GRACE_SECONDS,
+      trustedGuests,
+      familyMembers
     };
   }
 
   async saveConfig(newConfig = {}) {
-    this.config = this.sanitizeConfig(newConfig);
+    const merged = {
+      alexMacs: newConfig.alexMacs !== undefined ? newConfig.alexMacs : this.config.alexMacs,
+      cinziaMacs: newConfig.cinziaMacs !== undefined ? newConfig.cinziaMacs : this.config.cinziaMacs,
+      awayGraceSeconds: newConfig.awayGraceSeconds !== undefined ? newConfig.awayGraceSeconds : this.config.awayGraceSeconds,
+      trustedGuests: newConfig.trustedGuests !== undefined ? newConfig.trustedGuests : this.config.trustedGuests,
+      familyMembers: newConfig.familyMembers !== undefined ? newConfig.familyMembers : this.config.familyMembers
+    };
+    this.config = this.sanitizeConfig(merged);
     await db.set(CONFIG_DB_KEY, this.config, false);
     if (this.lastDevices.length > 0) {
       this.evaluatePresenceFromDevices(this.lastDevices, Date.now());
+    } else {
+      // Sincronizza comunque la lista trustedGuests in presence anche senza device in cache
+      this._syncTrustedGuestsPresenceFromConfig();
     }
     return {
       config: this.config,
@@ -211,14 +300,70 @@ class IliadboxClient {
     }
   }
 
+  _findTrustedGuestByMac(mac) {
+    const norm = IliadboxClient.normalizeMac(mac);
+    if (!norm) return null;
+    for (const g of this.config.trustedGuests || []) {
+      if (Array.isArray(g.macs) && g.macs.includes(norm)) {
+        return g;
+      }
+    }
+    return null;
+  }
+
+  _syncTrustedGuestsPresenceFromConfig() {
+    const prevById = new Map((this.presence.trustedGuests || []).map((g) => [g.id, g]));
+    const nextGuests = (this.config.trustedGuests || []).map((cfgGuest) => {
+      const existing = prevById.get(cfgGuest.id);
+      const isEnabled = cfgGuest.enabled !== false;
+      return {
+        id: cfgGuest.id,
+        name: cfgGuest.name,
+        status: isEnabled ? (existing?.status || 'unknown') : 'away',
+        awaySince: isEnabled ? (existing?.awaySince ?? null) : null,
+        lastSeen: existing?.lastSeen || null,
+        activeMacs: isEnabled ? (existing?.activeMacs || []) : []
+      };
+    });
+    const prevAny = Boolean(this.presence.anyTrustedGuestHome);
+    const activeNames = nextGuests.filter((g) => g.status === 'home').map((g) => g.name);
+    const nextAny = activeNames.length > 0;
+    this.presence.trustedGuests = nextGuests;
+    this.presence.anyTrustedGuestHome = nextAny;
+    this.presence.activeTrustedGuestNames = activeNames;
+    if (prevAny !== nextAny) {
+      eventBus.publish('presence:trusted_guest_wifi_changed', {
+        anyTrustedGuestHome: nextAny,
+        activeTrustedGuestNames: activeNames,
+        guests: nextGuests.map((g) => ({ id: g.id, name: g.name, status: g.status, lastSeen: g.lastSeen }))
+      });
+    }
+  }
+
   normalizeDevice(raw) {
     const l2 = raw?.l2ident || {};
     const mac = IliadboxClient.normalizeMac(l2.id || raw?.mac || '');
     const alexSet = new Set(this.config.alexMacs);
     const cinziaSet = new Set(this.config.cinziaMacs);
     let assignedTo = null;
-    if (alexSet.has(mac)) assignedTo = 'alex';
-    else if (cinziaSet.has(mac)) assignedTo = 'cinzia';
+    let owner = null;
+    let trustedGuestId = null;
+    let trustedGuestName = null;
+    if (alexSet.has(mac)) {
+      assignedTo = 'alex';
+      owner = 'alex';
+    } else if (cinziaSet.has(mac)) {
+      assignedTo = 'cinzia';
+      owner = 'cinzia';
+    } else {
+      const guest = this._findTrustedGuestByMac(mac);
+      if (guest) {
+        assignedTo = `guest:${guest.id}`;
+        owner = `guest:${guest.name}`;
+        trustedGuestId = guest.id;
+        trustedGuestName = guest.name;
+      }
+    }
 
     return {
       hostname: raw?.primary_name || raw?.default_name || 'Dispositivo Sconosciuto',
@@ -227,7 +372,10 @@ class IliadboxClient {
       reachable: raw?.reachable !== false,
       last_time_reachable: raw?.last_time_reachable || null,
       vendor: raw?.vendor_name || '',
-      assignedTo
+      assignedTo,
+      owner,
+      trustedGuestId,
+      trustedGuestName
     };
   }
 
@@ -326,12 +474,103 @@ class IliadboxClient {
     updatePerson('alex', 'Alex', this.config.alexMacs);
     updatePerson('cinzia', 'Cinzia', this.config.cinziaMacs);
 
+    // Valutazione Ospiti Fidi Abituali via Wi-Fi (isolata da anyHome / alex / cinzia)
+    const prevAnyTrustedGuestHome = Boolean(this.presence.anyTrustedGuestHome);
+    const prevActiveGuestNames = Array.isArray(this.presence.activeTrustedGuestNames)
+      ? [...this.presence.activeTrustedGuestNames]
+      : [];
+    const prevGuestById = new Map((this.presence.trustedGuests || []).map((g) => [g.id, g]));
+    let guestStateChanged = false;
+    const nextTrustedGuests = [];
+
+    for (const cfgGuest of this.config.trustedGuests || []) {
+      const prev = prevGuestById.get(cfgGuest.id) || {
+        id: cfgGuest.id,
+        name: cfgGuest.name,
+        status: 'unknown',
+        awaySince: null,
+        lastSeen: null,
+        activeMacs: []
+      };
+      const entry = {
+        id: cfgGuest.id,
+        name: cfgGuest.name,
+        status: prev.status || 'unknown',
+        awaySince: prev.awaySince ?? null,
+        lastSeen: prev.lastSeen || null,
+        activeMacs: []
+      };
+
+      const configuredMacs = Array.isArray(cfgGuest.macs) ? cfgGuest.macs : [];
+      if (cfgGuest.enabled === false) {
+        if (entry.status === 'home') guestStateChanged = true;
+        entry.status = 'away';
+        entry.awaySince = null;
+        entry.activeMacs = [];
+        nextTrustedGuests.push(entry);
+        continue;
+      }
+
+      const matched = configuredMacs.filter((m) => activeMacs.has(m));
+      entry.activeMacs = matched;
+
+      if (configuredMacs.length > 0) {
+        if (matched.length > 0) {
+          entry.awaySince = null;
+          entry.lastSeen = new Date(nowMs).toISOString();
+          if (entry.status !== 'home') {
+            entry.status = 'home';
+            guestStateChanged = true;
+            stateChanged = true;
+          }
+        } else if (entry.status === 'home') {
+          if (entry.awaySince === null) {
+            entry.awaySince = nowMs;
+          }
+          if (nowMs - entry.awaySince >= graceMs) {
+            entry.status = 'away';
+            entry.awaySince = null;
+            guestStateChanged = true;
+            stateChanged = true;
+          }
+        } else if (entry.status === 'unknown') {
+          entry.status = 'away';
+          stateChanged = true;
+        }
+      }
+      nextTrustedGuests.push(entry);
+    }
+
+    const activeTrustedGuestNames = nextTrustedGuests
+      .filter((g) => g.status === 'home')
+      .map((g) => g.name);
+    const currentAnyTrustedGuestHome = activeTrustedGuestNames.length > 0;
+
+    this.presence.trustedGuests = nextTrustedGuests;
+    this.presence.anyTrustedGuestHome = currentAnyTrustedGuestHome;
+    this.presence.activeTrustedGuestNames = activeTrustedGuestNames;
+
     const currentAnyHome = this.presence.alex.status === 'home' || this.presence.cinzia.status === 'home';
     this.presence.anyHome = currentAnyHome;
     this.presence.lastUpdated = new Date(nowMs).toISOString();
 
     for (const evt of pendingEvents) {
       eventBus.publish('presence:changed', evt);
+    }
+
+    const guestNamesChanged = prevActiveGuestNames.join('|') !== activeTrustedGuestNames.join('|');
+    if (guestStateChanged || prevAnyTrustedGuestHome !== currentAnyTrustedGuestHome || guestNamesChanged) {
+      eventBus.publish('presence:trusted_guest_wifi_changed', {
+        anyTrustedGuestHome: currentAnyTrustedGuestHome,
+        activeTrustedGuestNames,
+        guests: nextTrustedGuests.map((g) => ({
+          id: g.id,
+          name: g.name,
+          status: g.status,
+          inGrace: g.awaySince !== null,
+          lastSeen: g.lastSeen
+        }))
+      });
     }
 
     if (previousAnyHome !== null && previousAnyHome !== currentAnyHome) {
@@ -349,6 +588,14 @@ class IliadboxClient {
         alex: { status: this.presence.alex.status, lastSeen: this.presence.alex.lastSeen },
         cinzia: { status: this.presence.cinzia.status, lastSeen: this.presence.cinzia.lastSeen },
         anyHome: this.presence.anyHome,
+        trustedGuests: this.presence.trustedGuests.map((g) => ({
+          id: g.id,
+          name: g.name,
+          status: g.status,
+          lastSeen: g.lastSeen
+        })),
+        anyTrustedGuestHome: this.presence.anyTrustedGuestHome,
+        activeTrustedGuestNames: this.presence.activeTrustedGuestNames,
         lastUpdated: this.presence.lastUpdated
       }, false).catch(() => {});
     }
@@ -357,6 +604,7 @@ class IliadboxClient {
   }
 
   getPresenceState() {
+    const guestMacCountMap = new Map((this.config.trustedGuests || []).map((g) => [g.id, (g.macs || []).length]));
     return {
       alex: {
         status: this.presence.alex.status,
@@ -371,6 +619,21 @@ class IliadboxClient {
         configuredMacsCount: this.config.cinziaMacs.length
       },
       anyHome: this.presence.anyHome,
+      trustedGuests: (this.presence.trustedGuests || []).map((g) => ({
+        id: g.id,
+        name: g.name,
+        status: g.status,
+        inGrace: g.awaySince !== null,
+        lastSeen: g.lastSeen,
+        configuredMacsCount: guestMacCountMap.get(g.id) || 0
+      })),
+      anyTrustedGuestHome: Boolean(this.presence.anyTrustedGuestHome),
+      activeTrustedGuestNames: Array.isArray(this.presence.activeTrustedGuestNames)
+        ? [...this.presence.activeTrustedGuestNames]
+        : [],
+      familyMembers: Array.isArray(this.config.familyMembers)
+        ? this.config.familyMembers.map((m) => ({ ...m }))
+        : [],
       lastUpdated: this.presence.lastUpdated,
       source: 'iliadbox',
       connectionStatus: this.connectionStatus,
@@ -386,10 +649,34 @@ class IliadboxClient {
     }
     const alexSet = new Set(this.config.alexMacs);
     const cinziaSet = new Set(this.config.cinziaMacs);
-    const devices = this.lastDevices.map((d) => ({
-      ...d,
-      assignedTo: alexSet.has(d.mac) ? 'alex' : (cinziaSet.has(d.mac) ? 'cinzia' : null)
-    }));
+    const devices = this.lastDevices.map((d) => {
+      let assignedTo = null;
+      let owner = null;
+      let trustedGuestId = null;
+      let trustedGuestName = null;
+      if (alexSet.has(d.mac)) {
+        assignedTo = 'alex';
+        owner = 'alex';
+      } else if (cinziaSet.has(d.mac)) {
+        assignedTo = 'cinzia';
+        owner = 'cinzia';
+      } else {
+        const guest = this._findTrustedGuestByMac(d.mac);
+        if (guest) {
+          assignedTo = `guest:${guest.id}`;
+          owner = `guest:${guest.name}`;
+          trustedGuestId = guest.id;
+          trustedGuestName = guest.name;
+        }
+      }
+      return {
+        ...d,
+        assignedTo,
+        owner,
+        trustedGuestId,
+        trustedGuestName
+      };
+    });
 
     return {
       connectionStatus: this.connectionStatus,

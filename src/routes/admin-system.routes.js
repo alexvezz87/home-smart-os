@@ -21,6 +21,7 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'sensor:temperature',
       'sensor:lux',
       'presence:changed',
+      'presence:trusted_guest_wifi_changed',
       'ai:guardrail_blocked',
       'notifications:updated',
       'haier:state_changed',
@@ -162,8 +163,14 @@ module.exports = function registerAdminSystemRoutes(app, services) {
 
   app.post('/api/admin/iliadbox/config', async (req, res) => {
     try {
-      const { alexMacs, cinziaMacs, awayGraceSeconds } = req.body || {};
-      const result = await services.iliadboxClient.saveConfig({ alexMacs, cinziaMacs, awayGraceSeconds });
+      const { alexMacs, cinziaMacs, awayGraceSeconds, trustedGuests, familyMembers } = req.body || {};
+      const result = await services.iliadboxClient.saveConfig({
+        alexMacs,
+        cinziaMacs,
+        awayGraceSeconds,
+        trustedGuests,
+        familyMembers
+      });
       res.json({ success: true, data: result });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });

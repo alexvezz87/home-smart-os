@@ -211,6 +211,11 @@ class ClimateOptimizer {
           this.evaluateNow({ reason: 'trusted_guest_changed' }).catch(() => {});
         }
       });
+      eventBus.on('presence:trusted_guest_wifi_changed', () => {
+        if (this.config.enabled && this.config.enablePresenceTrim) {
+          this.evaluateNow({ reason: 'trusted_guest_wifi_changed' }).catch(() => {});
+        }
+      });
     }
 
     if (!this._haierSubscribed && typeof eventBus.on === 'function') {
@@ -308,7 +313,10 @@ class ClimateOptimizer {
   }
 
   _isTrustedGuestActive() {
-    return Boolean(this.securitySystem?.isTrustedGuestActive?.());
+    return Boolean(
+      this.securitySystem?.isTrustedGuestActive?.()
+      || iliadboxClient.getPresenceState?.()?.anyTrustedGuestHome
+    );
   }
 
   _isAllAway() {

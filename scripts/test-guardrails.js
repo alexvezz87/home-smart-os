@@ -12246,3 +12246,135 @@ test('#295 Google SmartHome SYNC/QUERY/EXECUTE per Stampante, Dyson, TV, Soundba
   assert.ok(deviceActions.some((a) => a.dev === 'hue' && a.name === 'TV 1' && a.on === false));
   assert.ok(deviceActions.some((a) => a.dev === 'hue' && a.name === 'TV 2' && a.on === false));
 });
+
+test('#299 Ospiti Fidi Abituali via Wi-Fi (MAC) & Profilo Nucleo Familiare (Sentinella, Clima, Vision/Leda, #244)', async () => {
+  const iliadboxSingleton = require('../src/iliadbox-client');
+  const { IliadboxClient } = iliadboxSingleton;
+  const securitySystem = require('../src/security-system');
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+  const geminiVision = require('../src/gemini-vision');
+  const eventBus = require('../src/event-bus');
+
+  // 1. Sanitizzazione config trustedGuests e familyMembers + isolamento dati fittizi
+  const client = new IliadboxClient({ host: 'http://127.0.0.1:9', appToken: 'test-token' });
+  const sanitized = client.sanitizeConfig({
+    alexMacs: ['11-22-33-44-55-01'],
+    cinziaMacs: ['11:22:33:44:55:02'],
+    awayGraceSeconds: 60,
+    trustedGuests: [
+      {
+        id: 'ospite-1',
+        name: '  OspiteTest  ',
+        macs: ['aa-bb-cc-dd-ee-01', 'AA:BB:CC:DD:EE:01', 'invalid-mac'],
+        enabled: true,
+        note: '  Baby-sitter  '
+      }
+    ],
+    familyMembers: [
+      {
+        id: 'bimbo-1',
+        name: '  BimboTest  ',
+        role: 'child',
+        room: 'Cameretta',
+        note: 'Senza smartphone'
+      }
+    ]
+  });
+  assert.equal(sanitized.trustedGuests.length, 1);
+  assert.deepEqual(sanitized.trustedGuests[0].macs, ['AA:BB:CC:DD:EE:01']);
+  assert.equal(sanitized.trustedGuests[0].name, 'OspiteTest');
+  assert.equal(sanitized.trustedGuests[0].note, 'Baby-sitter');
+  assert.equal(sanitized.familyMembers.length, 1);
+  assert.equal(sanitized.familyMembers[0].role, 'child');
+  assert.equal(sanitized.familyMembers[0].avatarIcon, 'fa-baby');
+
+  client.config = sanitized;
+
+  // 2. Riconoscimento ospite fidato Wi-Fi con isteresi home -> grace -> away e isolamento alex/cinzia/onlyCinziaHome
+  const wifiGuestEvents = [];
+  const onWifiGuest = (evt) => wifiGuestEvents.push(evt?.data || evt);
+  eventBus.on('presence:trusted_guest_wifi_changed', onWifiGuest);
+
+  try {
+    const t0 = 1_700_000_000_000;
+    // Proprietari assenti, OspiteTest connesso
+    const stHome = client.evaluatePresenceFromDevices([
+      { mac: 'AA:BB:CC:DD:EE:01', primary_name: 'PhoneOspite', active: true, reachable: true }
+    ], t0);
+    assert.equal(stHome.anyHome, false, 'anyHome deve restare false con solo ospite fidato');
+    assert.equal(stHome.alex.status, 'away');
+    assert.equal(stHome.cinzia.status, 'away');
+    assert.equal(stHome.anyTrustedGuestHome, true);
+    assert.deepEqual(stHome.activeTrustedGuestNames, ['OspiteTest']);
+    assert.equal(stHome.familyMembers.length, 1);
+
+    // Verifica getLanDevices().owner === 'guest:OspiteTest'
+    client.lastDevices = [client.normalizeDevice({ mac: 'AA:BB:CC:DD:EE:01', primary_name: 'PhoneOspite', active: true })];
+    const lanRes = await client.getLanDevices(false);
+    assert.equal(lanRes.devices[0].owner, 'guest:OspiteTest');
+
+    // Entro la finestra di grace (30s < 60s): ospite resta in casa (inGrace = true)
+    const stGrace = client.evaluatePresenceFromDevices([], t0 + 30_000);
+    assert.equal(stGrace.anyTrustedGuestHome, true);
+    assert.equal(stGrace.trustedGuests[0].inGrace, true);
+
+    // Oltre la finestra di grace (61s dopo l'inizio grace a t0+30s -> t0+91s): ospite passa a away
+    const stAway = client.evaluatePresenceFromDevices([], t0 + 91_000);
+    assert.equal(stAway.anyTrustedGuestHome, false);
+    assert.deepEqual(stAway.activeTrustedGuestNames, []);
+    assert.equal(stAway.trustedGuests[0].status, 'away');
+
+    assert.ok(wifiGuestEvents.some((e) => e.anyTrustedGuestHome === true));
+    assert.ok(wifiGuestEvents.some((e) => e.anyTrustedGuestHome === false));
+  } finally {
+    if (typeof eventBus.off === 'function') eventBus.off('presence:trusted_guest_wifi_changed', onWifiGuest);
+    else eventBus.removeListener('presence:trusted_guest_wifi_changed', onWifiGuest);
+  }
+
+  // 3. Integrazione con securitySystem.isTrustedGuestActive() e ClimateOptimizer._isAllAway()
+  const prevSingletonConfig = JSON.parse(JSON.stringify(iliadboxSingleton.config));
+  const prevSingletonPresence = JSON.parse(JSON.stringify(iliadboxSingleton.presence));
+  const prevIliadRef = securitySystem._iliadboxClient;
+  const prevSentinelCfg = securitySystem._sentinelConfig ? JSON.parse(JSON.stringify(securitySystem._sentinelConfig)) : null;
+
+  try {
+    iliadboxSingleton.config = iliadboxSingleton.sanitizeConfig({
+      alexMacs: ['11:22:33:44:55:01'],
+      cinziaMacs: ['11:22:33:44:55:02'],
+      awayGraceSeconds: 0,
+      trustedGuests: [{ id: 'ospite-test', name: 'OspiteTest', macs: ['AA:BB:CC:DD:EE:01'], enabled: true }],
+      familyMembers: [{ id: 'bimbo-test', name: 'BimboTest', role: 'child', room: 'Cameretta', note: 'Lettino' }]
+    });
+    securitySystem._iliadboxClient = iliadboxSingleton;
+    securitySystem._sentinelConfig = {
+      enabled: true,
+      intervalMinutes: 10,
+      trustedGuest: { active: false, label: null, activatedAt: null, activatedBy: null, armedWhileHome: false }
+    };
+
+    const opt = new ClimateOptimizer({ securitySystem });
+    const t1 = 1_700_000_500_000;
+    // Proprietari away + OspiteTest Wi-Fi home
+    iliadboxSingleton.evaluatePresenceFromDevices([
+      { mac: 'AA:BB:CC:DD:EE:01', active: true, reachable: true }
+    ], t1);
+    assert.equal(securitySystem.isTrustedGuestActive(), true, 'Sentinella deve riconoscere ospite fidato Wi-Fi');
+    assert.equal(opt._isAllAway(), false, 'Clima non deve andare in eco_away con ospite fidato Wi-Fi in casa');
+
+    // Verifica contesto Gemini Vision
+    const visionCtx = geminiVision._buildFamilyAndGuestContext();
+    assert.ok(visionCtx.includes('BimboTest'));
+    assert.ok(visionCtx.includes('OspiteTest'));
+
+    // OspiteTest esce -> Sentinella e Clima tornano away
+    iliadboxSingleton.evaluatePresenceFromDevices([], t1 + 1000);
+    assert.equal(securitySystem.isTrustedGuestActive(), false, 'Sentinella deve riattivarsi quando ospite Wi-Fi esce');
+    assert.equal(opt._isAllAway(), true, 'Clima deve tornare in eco_away quando ospite Wi-Fi esce a casa vuota');
+  } finally {
+    securitySystem.stopSentinelPatrol();
+    iliadboxSingleton.config = prevSingletonConfig;
+    iliadboxSingleton.presence = prevSingletonPresence;
+    securitySystem._iliadboxClient = prevIliadRef;
+    if (prevSentinelCfg) securitySystem._sentinelConfig = prevSentinelCfg;
+  }
+});

@@ -4,11 +4,37 @@ const eventLogger = require('./event-logger');
 const go2rtc = require('./go2rtc-manager');
 const aiGateway = require('./ai-gateway');
 const eventBus = require('./event-bus');
+const iliadboxClient = require('./iliadbox-client');
 
 class GeminiVisionEngine {
   constructor() {
     this.modelName = process.env.GEMINI_VISION_MODEL || aiGateway.models.fast || 'gemini-3.8-flash';
     this.fallbackModels = ['gemini-3.8-flash-lite-preview', 'gemini-3.5-flash-lite'];
+  }
+
+  _buildFamilyAndGuestContext() {
+    try {
+      const pres = iliadboxClient?.getPresenceState?.() || {};
+      const cfg = iliadboxClient?.config || {};
+      const familyList = Array.isArray(pres.familyMembers)
+        ? pres.familyMembers
+        : (Array.isArray(cfg.familyMembers) ? cfg.familyMembers : []);
+      const activeGuests = Array.isArray(pres.activeTrustedGuestNames) ? pres.activeTrustedGuestNames : [];
+
+      const lines = [];
+      if (familyList.length > 0) {
+        const desc = familyList
+          .map((m) => `${m.name} (${m.role === 'child' ? 'bimbo/figlio' : 'familiare'}${m.room ? `, stanza: ${m.room}` : ''}${m.note ? `, ${m.note}` : ''})`)
+          .join('; ');
+        lines.push(`Nucleo familiare (membri senza smartphone): ${desc}.`);
+      }
+      if (activeGuests.length > 0) {
+        lines.push(`Ospiti fidi abituali attualmente in casa (Wi-Fi): ${activeGuests.join(', ')}.`);
+      }
+      return lines.length > 0 ? `\nCONTESTO FAMIGLIA E OSPITI FIDI:\n${lines.join('\n')}` : '';
+    } catch (_) {
+      return '';
+    }
   }
 
   async initApiKeyFromDb() {
@@ -143,9 +169,10 @@ LINEE GUIDA DI ANALISI:
 
 Rispondi con un paragrafo discorsivo fluido di 2-4 frasi chiare, precise e rassicuranti.`;
 
+    const familyGuestCtx = this._buildFamilyAndGuestContext();
     const promptText = userPrompt 
-      ? `${systemPrompt}\n\nRichiesta specifica dell'utente: "${userPrompt}"` 
-      : `${systemPrompt}\n\nDescrivi cosa sta succedendo in questa stanza in questo momento.`;
+      ? `${systemPrompt}${familyGuestCtx}\n\nRichiesta specifica dell'utente: "${userPrompt}"` 
+      : `${systemPrompt}${familyGuestCtx}\n\nDescrivi cosa sta succedendo in questa stanza in questo momento.`;
 
     try {
       const result = await aiGateway.generateText({
@@ -314,9 +341,11 @@ Rispondi con un paragrafo discorsivo fluido di 2-4 frasi chiare, precise e rassi
     });
 
     const isBabyMonitor = cam.name.toLowerCase().includes('baby') || cam.name.toLowerCase().includes('francesco') || String(cam.id).includes('ghb');
+    const familyGuestCtx = this._buildFamilyAndGuestContext();
     const temporalPrompt =
       `Sei l'engine di Temporal Reasoning & Time-Series Vision di Home Smart OS per la stanza "${cam.room}" (${cam.name})${isBabyMonitor ? ' (Baby Monitor Francesco)' : ''}. ` +
       `Analizza l'evoluzione temporale tra questi ${frames.length} fotogrammi consecutivi (movimento, traiettoria, cambio di postura, risveglio o ingresso/uscita). ` +
+      (familyGuestCtx ? `${familyGuestCtx.replace(/\n/g, ' ')} ` : '') +
       (userPrompt ? `Richiesta utente: "${userPrompt}". ` : '') +
       `Restituisci ESCLUSIVAMENTE un oggetto JSON valido con questo schema esatto:\n` +
       `{\n` +
