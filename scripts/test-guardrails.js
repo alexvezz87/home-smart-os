@@ -12416,3 +12416,13 @@ test('#301 Hotfix FloorplanEngine.escapeHtml e card Telecamera Salone dinamica',
   const secSysSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'security-system.js'), 'utf8');
   assert.ok(secSysSrc.includes('c.user || c.username'), 'SecuritySystem.getStatus deve supportare fallback c.username');
 });
+
+test('#303 adminStore runPostRenderHooks(system) chiama loadBackbonePanels per fetch /api/ai/status', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const adminStoreSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'adminStore.js'), 'utf8');
+  const idx = adminStoreSrc.indexOf("else if (tabId === 'system')");
+  assert.ok(idx !== -1, 'Blocco tabId === system non trovato in adminStore.js');
+  const snippet = adminStoreSrc.slice(idx, idx + 300);
+  assert.ok(snippet.includes('loadBackbonePanels'), 'tabId === system deve chiamare loadBackbonePanels() per caricare /api/ai/status');
+});
