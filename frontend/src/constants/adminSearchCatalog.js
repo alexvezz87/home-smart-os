@@ -173,7 +173,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'nest_speakers',
     targetSelector: '[data-admin-card="nest-cast"]',
     icon: 'fa-volume-high',
-    keywords: 'google nest cast tts leda speaker altoparlanti annunci vocali'
+    keywords: 'google nest cast tts leda speaker altoparlanti annunci vocali bentornato rientro saluto persona'
   },
   {
     id: 'iliadbox-presence',
