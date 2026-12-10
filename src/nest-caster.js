@@ -54,6 +54,7 @@ class NestCaster {
     this._speechGapFn = typeof deps.speechGapFn === 'function' ? deps.speechGapFn : null;
     this._spatialEngine = deps.spatialEngine || null;
     this._hueSyncBox = deps.hueSyncBox || null;
+    this._iliadboxClient = deps.iliadboxClient || null;
     this.presenceAttached = false;
     this.cameraAttached = false;
     this._welcomeFlushTimer = null;
@@ -77,6 +78,7 @@ class NestCaster {
       welcomeActiveEndHour: 20,
       welcomeTimeZone: 'Europe/Rome',
       personGenders: { alex: 'male', cinzia: 'female' },
+      welcomeEnabledByPerson: { alex: true, cinzia: true },
       ttsEngine: 'gemini',
       voiceName: 'Aoede',
       voiceStyle: 'Parla in italiano con voce femminile calda, naturale, accogliente e sorridente, evitando toni robotici'
@@ -208,13 +210,95 @@ class NestCaster {
     return { found: true, camera: cam, privacyMode: Boolean(cam.privacyMode) };
   }
 
+  _normalizeWelcomeEnabledMap(raw = {}) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const [k, v] of Object.entries(raw)) {
+      const key = String(k || '').trim().toLowerCase();
+      if (!key) continue;
+      out[key] = Boolean(v);
+    }
+    return out;
+  }
+
+  _capitalizePersonLabel(name = '') {
+    const clean = String(name || '').trim();
+    if (!clean) return '';
+    return clean.charAt(0).toUpperCase() + clean.slice(1);
+  }
+
+  isPersonWelcomeToggleEnabled(personName) {
+    const key = String(personName || '').trim().toLowerCase();
+    if (!key) return false;
+    const map = this.config.welcomeEnabledByPerson;
+    if (map && typeof map === 'object' && Object.prototype.hasOwnProperty.call(map, key)) {
+      return map[key] !== false;
+    }
+    return true;
+  }
+
+  isWelcomeEnabledForPerson(personName) {
+    return Boolean(this.config.welcomeAnnouncementsEnabled) && this.isPersonWelcomeToggleEnabled(personName);
+  }
+
+  _buildWelcomePeopleList() {
+    const peopleMap = new Map();
+    const addPerson = (rawName, source, explicitLabel = null) => {
+      const key = String(rawName || '').trim().toLowerCase();
+      if (!key || peopleMap.has(key)) return;
+      const label = String(explicitLabel || '').trim() || this._capitalizePersonLabel(rawName);
+      peopleMap.set(key, {
+        key,
+        label,
+        enabled: this.isPersonWelcomeToggleEnabled(key),
+        source
+      });
+    };
+
+    for (const key of Object.keys(this.config.personGenders || {})) {
+      addPerson(key, 'resident');
+    }
+    for (const key of Object.keys(this.config.welcomeEnabledByPerson || {})) {
+      addPerson(key, 'resident');
+    }
+
+    try {
+      const iliadbox = this._iliadboxClient || require('./iliadbox-client');
+      const cfg = iliadbox && iliadbox.config ? iliadbox.config : {};
+      if (Array.isArray(cfg.trustedGuests)) {
+        for (const guest of cfg.trustedGuests) {
+          if (guest && guest.name) {
+            addPerson(guest.name, 'trusted_guest', guest.name);
+          }
+        }
+      }
+      if (Array.isArray(cfg.familyMembers)) {
+        for (const member of cfg.familyMembers) {
+          if (member && member.name) {
+            addPerson(member.name, 'family_member', member.name);
+          }
+        }
+      }
+    } catch (_) {}
+
+    return Array.from(peopleMap.values());
+  }
+
   async _speakWelcomeForPeople(peopleList = []) {
-    const greeting = this.buildCombinedWelcomeGreeting(peopleList);
+    const eligible = (Array.isArray(peopleList) ? peopleList : [])
+      .filter((entry) => this.isWelcomeEnabledForPerson(entry?.person || entry));
+    if (eligible.length === 0) {
+      return {
+        skipped: true,
+        reason: this.config.welcomeAnnouncementsEnabled ? 'person_disabled' : 'disabled'
+      };
+    }
+    const greeting = this.buildCombinedWelcomeGreeting(eligible);
     if (!greeting) return { skipped: true, reason: 'empty_greeting' };
     const roomName = this.config.welcomeRoom || 'Salone';
     const chimePreset = this.config.welcomeChimePreset || 'welcome_chime';
     const now = this._nowFn();
-    for (const entry of peopleList) {
+    for (const entry of eligible) {
       const key = String(entry?.person || entry || '').trim().toLowerCase();
       if (key) this.welcomeLastAt.set(key, now);
     }
@@ -297,6 +381,10 @@ class NestCaster {
     if (payload.status !== 'home' || payload.previous !== 'away') {
       return { skipped: true, reason: 'previous_not_away' };
     }
+    if (!this.isPersonWelcomeToggleEnabled(payload.person)) {
+      this.pendingWelcomeArrivals.delete(key);
+      return { skipped: true, reason: 'person_disabled', person: payload.person };
+    }
     if (!this.isWelcomeWithinActiveHours()) {
       this.pendingWelcomeArrivals.delete(key);
       return { skipped: true, reason: 'quiet_hours' };
@@ -337,6 +425,10 @@ class NestCaster {
       clearTimeout(this._welcomeFlushTimer);
       this._welcomeFlushTimer = null;
     }
+    if (!this.config.welcomeAnnouncementsEnabled) {
+      this.pendingWelcomeArrivals.clear();
+      return { skipped: true, reason: 'disabled' };
+    }
     const now = this._nowFn();
     for (const [k, item] of this.pendingWelcomeArrivals.entries()) {
       if (item.expiresAt <= now) {
@@ -348,7 +440,11 @@ class NestCaster {
     if (people.length === 0) {
       return { skipped: true, reason: 'no_pending_arrivals' };
     }
-    return this._speakWelcomeForPeople(people);
+    const eligible = people.filter((p) => this.isPersonWelcomeToggleEnabled(p.person));
+    if (eligible.length === 0) {
+      return { skipped: true, reason: 'person_disabled' };
+    }
+    return this._speakWelcomeForPeople(eligible);
   }
 
   async handleCameraMotion(evt = {}) {
@@ -407,6 +503,11 @@ class NestCaster {
     if (saved && typeof saved === 'object') {
       Object.assign(this.config, saved);
     }
+    this.config.welcomeEnabledByPerson = {
+      alex: true,
+      cinzia: true,
+      ...this._normalizeWelcomeEnabledMap(this.config.welcomeEnabledByPerson)
+    };
   }
 
   ensureDefaultChimes() {
@@ -452,6 +553,8 @@ class NestCaster {
   getConfig() {
     return {
       ...this.config,
+      welcomeEnabledByPerson: { ...(this.config.welcomeEnabledByPerson || {}) },
+      welcomePeople: this._buildWelcomePeopleList(),
       nestIps: this.securitySystem.getNestIps(),
       availableChimes: this.listAvailableChimes(),
       availableVoices: [
@@ -482,6 +585,21 @@ class NestCaster {
     }
     if (payload.welcomeAnnouncementsEnabled !== undefined) {
       this.config.welcomeAnnouncementsEnabled = Boolean(payload.welcomeAnnouncementsEnabled);
+      if (this.config.welcomeAnnouncementsEnabled === false) {
+        this.pendingWelcomeArrivals.clear();
+      }
+    }
+    if (payload.welcomeEnabledByPerson && typeof payload.welcomeEnabledByPerson === 'object' && !Array.isArray(payload.welcomeEnabledByPerson)) {
+      const normalized = this._normalizeWelcomeEnabledMap(payload.welcomeEnabledByPerson);
+      this.config.welcomeEnabledByPerson = {
+        ...(this.config.welcomeEnabledByPerson || {}),
+        ...normalized
+      };
+      for (const [k, enabled] of Object.entries(normalized)) {
+        if (enabled === false) {
+          this.pendingWelcomeArrivals.delete(k);
+        }
+      }
     }
     if (typeof payload.welcomeRoom === 'string' && payload.welcomeRoom.trim()) {
       this.config.welcomeRoom = payload.welcomeRoom.trim();
