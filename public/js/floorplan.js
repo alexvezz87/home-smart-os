@@ -674,6 +674,19 @@ class FloorplanEngine {
           this._scheduleRealtimeRender();
         } catch (_) {}
       });
+      es.addEventListener('presence:trusted_guest_wifi_changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg?.data && window.homeData) {
+            window.homeData.presence = {
+              ...(window.homeData.presence || {}),
+              anyTrustedGuestHome: Boolean(msg.data.anyTrustedGuestHome),
+              activeTrustedGuestNames: Array.isArray(msg.data.activeTrustedGuestNames) ? msg.data.activeTrustedGuestNames : []
+            };
+          }
+          this._scheduleRealtimeRender();
+        } catch (_) {}
+      });
 
       es.addEventListener('modules:changed', () => {
         window.loadDashboard?.();
@@ -2825,6 +2838,18 @@ class FloorplanEngine {
                     </button>
                   `;
                 }).join('')}
+                ${window.homeData?.presence?.anyTrustedGuestHome ? `
+                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500/20 border border-amber-400/40 text-amber-200"
+                        title="Ospite fidato Wi-Fi in casa">
+                    🤝 ${this.escapeHtml((window.homeData.presence.activeTrustedGuestNames || []).join(', ') || 'Ospite')}
+                  </span>
+                ` : ''}
+                ${Array.isArray(window.homeData?.presence?.familyMembers) && window.homeData.presence.familyMembers.length > 0 ? `
+                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-sky-500/15 border border-sky-400/30 text-sky-200"
+                        title="${this.escapeHtml(window.homeData.presence.familyMembers.map((m) => m.name).join(', '))}">
+                    👶 ${this.escapeHtml(window.homeData.presence.familyMembers.map((m) => m.name).join(', '))}
+                  </span>
+                ` : ''}
               </div>
             </div>
 
@@ -3304,6 +3329,18 @@ class FloorplanEngine {
                     </button>
                   `;
                 }).join('')}
+                ${window.homeData?.presence?.anyTrustedGuestHome ? `
+                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500/20 border border-amber-400/40 text-amber-200"
+                        title="Ospite fidato Wi-Fi in casa">
+                    🤝 ${this.escapeHtml((window.homeData.presence.activeTrustedGuestNames || []).join(', ') || 'Ospite')}
+                  </span>
+                ` : ''}
+                ${Array.isArray(window.homeData?.presence?.familyMembers) && window.homeData.presence.familyMembers.length > 0 ? `
+                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-sky-500/15 border border-sky-400/30 text-sky-200"
+                        title="${this.escapeHtml(window.homeData.presence.familyMembers.map((m) => m.name).join(', '))}">
+                    👶 ${this.escapeHtml(window.homeData.presence.familyMembers.map((m) => m.name).join(', '))}
+                  </span>
+                ` : ''}
               </div>
             </div>
           </div>

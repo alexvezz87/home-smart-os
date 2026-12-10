@@ -88,13 +88,13 @@ module.exports = {
             this.mode = 'home';
             this.saveConfig();
           }
-          if (this.isTrustedGuestActive()) {
+          if (this._sentinelConfig?.trustedGuest?.active) {
             this.setTrustedGuest(false, { source: `owner_return:${payload.person}` }).catch(() => {});
           }
         }
         if (payload.person === 'Casa') {
           if (payload.status === 'away') {
-            if (this.isTrustedGuestActive() && this._sentinelConfig?.trustedGuest?.armedWhileHome) {
+            if (this._sentinelConfig?.trustedGuest?.active && this._sentinelConfig?.trustedGuest?.armedWhileHome) {
               this._sentinelConfig.trustedGuest.armedWhileHome = false;
               db.set('sentinel-config', this._sentinelConfig, false).catch(() => {});
             } else if (!this.isTrustedGuestActive()) {
@@ -106,10 +106,42 @@ module.exports = {
               this.mode = 'home';
               this.saveConfig();
             }
-            if (this.isTrustedGuestActive() && !this._sentinelConfig?.trustedGuest?.armedWhileHome) {
+            if (this._sentinelConfig?.trustedGuest?.active && !this._sentinelConfig?.trustedGuest?.armedWhileHome) {
               this.setTrustedGuest(false, { source: 'casa_return_home' }).catch(() => {});
             }
           }
+        }
+      });
+      eventBus.on('presence:trusted_guest_wifi_changed', (evt = {}) => {
+        const payload = evt && evt.data ? evt.data : evt;
+        const anyGuestHome = Boolean(payload?.anyTrustedGuestHome);
+        const guestNames = Array.isArray(payload?.activeTrustedGuestNames) ? payload.activeTrustedGuestNames : [];
+        if (anyGuestHome) {
+          this.stopSentinelPatrol();
+          eventLogger.log(
+            'security',
+            `🤝 Ospite fidato Wi-Fi in casa (${guestNames.join(', ') || 'Ospite'}): Sentinella AI sospesa e clima in comfort`,
+            { source: 'wifi_trusted_guest', activeTrustedGuestNames: guestNames }
+          );
+          eventBus.publish('security:trusted_guest_changed', {
+            active: true,
+            source: 'wifi_trusted_guest',
+            activeTrustedGuestNames: guestNames
+          });
+        } else if (!this._sentinelConfig?.trustedGuest?.active) {
+          if (this._sentinelConfig?.enabled && this._isCasaAway()) {
+            this.startSentinelPatrol();
+          }
+          eventLogger.log(
+            'security',
+            '🛡️ Ospite fidato Wi-Fi uscito: Sentinella riallineata allo stato presenza reale',
+            { source: 'wifi_trusted_guest' }
+          );
+          eventBus.publish('security:trusted_guest_changed', {
+            active: false,
+            source: 'wifi_trusted_guest',
+            activeTrustedGuestNames: []
+          });
         }
       });
       eventBus.on('sensor:motion', (evt = {}) => {
@@ -144,7 +176,13 @@ module.exports = {
   },
 
   isTrustedGuestActive() {
-    return Boolean(this._sentinelConfig && this._sentinelConfig.trustedGuest && this._sentinelConfig.trustedGuest.active);
+    if (this._sentinelConfig && this._sentinelConfig.trustedGuest && this._sentinelConfig.trustedGuest.active) {
+      return true;
+    }
+    const p = this._iliadboxClient && typeof this._iliadboxClient.getPresenceState === 'function'
+      ? this._iliadboxClient.getPresenceState()
+      : null;
+    return Boolean(p && p.anyTrustedGuestHome === true);
   },
 
   async setTrustedGuest(active = true, { source = 'web', label = 'Persona fidata' } = {}) {
@@ -213,6 +251,9 @@ module.exports = {
         this.runSentinelPatrol({ reason: 'timer' }).catch(() => {});
       }
     }, ms);
+    if (typeof this._patrolTimer.unref === 'function') {
+      this._patrolTimer.unref();
+    }
     logger.info(`Sentinella Fuori Casa avviata (intervallo ${this._sentinelConfig.intervalMinutes} min)`, null, 'sentinel');
   },
 
@@ -328,11 +369,23 @@ module.exports = {
         const buf = await go2rtc.captureSnapshotBuffer(cam.id, cam.name);
         if (!Buffer.isBuffer(buf)) continue;
 
+        const cfg = this._iliadboxClient?.config || {};
+        const familyList = Array.isArray(cfg.familyMembers) ? cfg.familyMembers : [];
+        const guestList = Array.isArray(cfg.trustedGuests) ? cfg.trustedGuests.filter((g) => g && g.enabled !== false) : [];
+        const familyCtx = familyList.length > 0
+          ? `Membri del nucleo familiare autorizzati (inclusi eventuali bambini senza smartphone, NON sono intrusi): ${familyList.map((m) => `${m.name} (${m.role === 'child' ? 'bimbo/figlio' : 'familiare'}${m.room ? `, stanza: ${m.room}` : ''}${m.note ? `, ${m.note}` : ''})`).join('; ')}. `
+          : '';
+        const guestCtx = guestList.length > 0
+          ? `Ospiti fidi abituali autorizzati (NON sono intrusi se presenti): ${guestList.map((g) => `${g.name}${g.note ? ` (${g.note})` : ''}`).join(', ')}. `
+          : '';
+
         const promptText =
           `Sei la Sentinella AI di Home Smart OS (motivo controllo: ${reason}). ` +
           `Analizza questo snapshot LIVE della telecamera "${cam.name}" mentre i proprietari sono FUORI CASA. ` +
           `Gli animali domestici autorizzati in casa sono il gatto Lucifero e il cane Camilla (vedi eventuali foto di riferimento allegate). ` +
-          `Se nell'immagine compaiono SOLO Lucifero o Camilla o nessun intruso/anomalia, imposta alert=false e petOnly=true (se presenti gli animali). ` +
+          familyCtx +
+          guestCtx +
+          `Se nell'immagine compaiono SOLO Lucifero, Camilla, membri autorizzati della famiglia/ospiti fidi o nessun intruso/anomalia, imposta alert=false e petOnly=true (se presenti solo gli animali). ` +
           `Imposta alert=true SOLO se rilevi una persona sconosciuta, un intrusione, fumo/incendio o un danno evidente. ` +
           `Rispondi ONLY in JSON valido: {"alert": boolean, "petOnly": boolean, "summary": string, "confidence": number, "detected": string[]}`;
 

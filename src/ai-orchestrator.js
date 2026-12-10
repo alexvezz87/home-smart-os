@@ -49,7 +49,16 @@ class AIOrchestrator {
         const p = iliadbox?.getPresenceState?.() || {};
         const alexSt = p.alex?.status || 'n/d';
         const cinziaSt = p.cinzia?.status || 'n/d';
-        parts.push(`Presenza: Alex=${alexSt}, Cinzia=${cinziaSt}`);
+        const guestNames = Array.isArray(p.activeTrustedGuestNames) ? p.activeTrustedGuestNames : [];
+        const family = Array.isArray(p.familyMembers) ? p.familyMembers : [];
+        let presStr = `Presenza: Alex=${alexSt}, Cinzia=${cinziaSt}`;
+        if (guestNames.length > 0) {
+          presStr += `, OspitiFidiInCasa=[${guestNames.join(', ')}]`;
+        }
+        if (family.length > 0) {
+          presStr += `, NucleoFamiliare=[${family.map((m) => `${m.name}(${m.role === 'child' ? 'bimbo' : 'familiare'}${m.room ? `:${m.room}` : ''})`).join(', ')}]`;
+        }
+        parts.push(presStr);
       }
       if (modOn('security_cameras')) {
         const sec = this.securitySystem?.getStatus?.() || {};

@@ -292,10 +292,14 @@ function stepValve(delta) {
 // Security, Presence & ThinQ
 const presenceState = computed(() => {
   const pr = homeSnap.value?.presence || {};
+  const activeTrustedGuestNames = Array.isArray(pr.activeTrustedGuestNames) ? pr.activeTrustedGuestNames : [];
+  const familyMembers = Array.isArray(pr.familyMembers) ? pr.familyMembers : [];
   return {
-    alex: Boolean(pr.alexHome ?? pr.alex?.home),
-    cinzia: Boolean(pr.cinziaHome ?? pr.cinzia?.home),
-    trustedGuest: Boolean(homeSnap.value?.security?.trustedGuest?.active)
+    alex: Boolean(pr.alexHome ?? pr.alex?.home ?? pr.alex?.status === 'home'),
+    cinzia: Boolean(pr.cinziaHome ?? pr.cinzia?.home ?? pr.cinzia?.status === 'home'),
+    trustedGuest: Boolean(homeSnap.value?.security?.trustedGuest?.active || pr.anyTrustedGuestHome),
+    activeTrustedGuestNames,
+    familyMembers
   };
 });
 
@@ -724,16 +728,27 @@ onBeforeUnmount(() => {
           </svg>
         </div>
 
-        <div v-if="isModOn('iliadbox_presence')" class="flex flex-wrap gap-1.5 text-[11px]">
-          <span class="px-2 py-1 rounded-xl border" :class="presenceState.alex ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-400'">
-            Alex: {{ presenceState.alex ? 'In Casa' : 'Fuori' }}
-          </span>
-          <span class="px-2 py-1 rounded-xl border" :class="presenceState.cinzia ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-400'">
-            Cinzia: {{ presenceState.cinzia ? 'In Casa' : 'Fuori' }}
-          </span>
-          <span v-if="presenceState.trustedGuest" class="px-2 py-1 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200">
-            Ospite Fidato
-          </span>
+        <div v-if="isModOn('iliadbox_presence')" class="space-y-1.5">
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <span class="px-2 py-1 rounded-xl border" :class="presenceState.alex ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-400'">
+              Alex: {{ presenceState.alex ? 'In Casa' : 'Fuori' }}
+            </span>
+            <span class="px-2 py-1 rounded-xl border" :class="presenceState.cinzia ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-400'">
+              Cinzia: {{ presenceState.cinzia ? 'In Casa' : 'Fuori' }}
+            </span>
+            <span v-if="presenceState.trustedGuest" class="px-2 py-1 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200">
+              🤝 {{ presenceState.activeTrustedGuestNames.length ? presenceState.activeTrustedGuestNames.join(', ') : 'Ospite Fidato' }}
+            </span>
+          </div>
+          <div v-if="presenceState.familyMembers.length" class="flex flex-wrap gap-1.5 text-[11px]">
+            <span
+              v-for="m in presenceState.familyMembers"
+              :key="m.id"
+              class="px-2 py-0.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-200"
+            >
+              {{ m.role === 'child' ? '👶' : '👤' }} {{ m.name }}<span v-if="m.room" class="text-sky-400/80"> · {{ m.room }}</span>
+            </span>
+          </div>
         </div>
 
         <div v-if="isModOn('lg_thinq') && thinqAppliances.length" class="space-y-1 pt-1 border-t border-slate-800/80">

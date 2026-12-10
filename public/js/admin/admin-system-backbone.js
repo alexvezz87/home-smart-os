@@ -1164,12 +1164,16 @@ AdminManager.prototype.renderIliadboxDeviceRows = function(devices = []) {
   if (filtered.length === 0) {
     return `<div class="text-[11px] text-slate-500 italic">Nessun dispositivo corrispondente a "${this.escapeHtml(query)}".</div>`;
   }
+  const cfg = this.iliadboxState?.devicesData?.config || {};
+  const trustedGuests = Array.isArray(cfg.trustedGuests) ? cfg.trustedGuests : [];
+
   return filtered.map((d) => `
     <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 text-[11px]">
       <div class="min-w-0">
         <div class="font-semibold text-white truncate flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full ${d.active ? 'bg-emerald-400' : 'bg-slate-600'}"></span>
           ${this.escapeHtml(d.hostname)}
+          ${d.trustedGuestName ? `<span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">🤝 ${this.escapeHtml(d.trustedGuestName)}</span>` : ''}
         </div>
         <div class="text-[10px] text-slate-400 font-mono truncate">${this.escapeHtml(d.mac)}${d.vendor ? ' · ' + this.escapeHtml(d.vendor) : ''}</div>
       </div>
@@ -1182,6 +1186,13 @@ AdminManager.prototype.renderIliadboxDeviceRows = function(devices = []) {
                 class="px-2 py-0.5 rounded text-[10px] font-bold border ${d.assignedTo === 'cinzia' ? 'bg-pink-600 text-white border-pink-400' : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'}">
           Cinzia
         </button>
+        ${trustedGuests.length > 0 ? `
+          <select onchange="window.assignIliadboxMacToGuest('${this.escapeHtml(d.mac)}', this.value)"
+                  class="px-1.5 py-0.5 rounded text-[10px] bg-slate-900 text-amber-200 border ${d.trustedGuestId ? 'border-amber-400 bg-amber-500/20' : 'border-slate-700'} max-w-[110px]">
+            <option value="">🤝 Ospite...</option>
+            ${trustedGuests.map((g) => `<option value="${this.escapeHtml(g.id)}" ${d.trustedGuestId === g.id ? 'selected' : ''}>${this.escapeHtml(g.name)}</option>`).join('')}
+          </select>
+        ` : ''}
       </div>
     </div>
   `).join('');
@@ -1257,6 +1268,114 @@ AdminManager.prototype.renderIliadboxPanel = function() {
 
     <div id="iliadbox-device-list" class="max-h-48 overflow-y-auto space-y-1.5 pr-1">
       ${this.renderIliadboxDeviceRows(devices)}
+    </div>
+
+    <!-- Sezione Ospiti Fidi Abituali (Wi-Fi MAC) (#299) -->
+    <div class="pt-3 border-t border-slate-800 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <h5 class="text-[11px] font-bold text-amber-300 uppercase tracking-wider">🤝 Ospiti Fidi Abituali (Wi-Fi MAC)</h5>
+        <span class="text-[10px] text-slate-400">${(cfg.trustedGuests || []).length} configurati</span>
+      </div>
+      <div class="space-y-1.5">
+        ${(cfg.trustedGuests || []).length === 0
+          ? '<div class="text-[11px] text-slate-500 italic">Nessun ospite fidato abituale configurato. Aggiungine uno e associa il suo MAC dalla lista LAN sopra.</div>'
+          : (cfg.trustedGuests || []).map((g) => {
+              const gPres = (pres.trustedGuests || []).find((p) => p.id === g.id);
+              const isHome = gPres?.status === 'home';
+              return `
+                <div class="p-2 rounded-lg bg-slate-950/60 border ${isHome ? 'border-amber-500/40' : 'border-slate-800/80'} space-y-1 text-[11px]">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${isHome ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
+                        ${g.enabled === false ? 'Disattivo' : (isHome ? 'In Casa' : 'Fuori')}
+                      </span>
+                      <span class="font-semibold text-white truncate">${this.escapeHtml(g.name)}</span>
+                      ${g.note ? `<span class="text-[10px] text-slate-400 truncate">(${this.escapeHtml(g.note)})</span>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button onclick="window.toggleTrustedGuestEnabled('${this.escapeHtml(g.id)}')"
+                              class="px-2 py-0.5 rounded text-[10px] font-semibold border ${g.enabled !== false ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'}">
+                        ${g.enabled !== false ? 'Attivo' : 'Pausa'}
+                      </button>
+                      <button onclick="window.removeTrustedGuest('${this.escapeHtml(g.id)}')"
+                              class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Elimina ospite">
+                        <i class="fa-solid fa-trash"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1 text-[10px] font-mono text-slate-400">
+                    <span>MAC:</span>
+                    ${(g.macs || []).length === 0
+                      ? '<span class="italic text-slate-500">nessuno (seleziona sopra)</span>'
+                      : (g.macs || []).map((m) => `
+                        <span class="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                          ${this.escapeHtml(m)}
+                          <button onclick="window.removeMacFromTrustedGuest('${this.escapeHtml(g.id)}', '${this.escapeHtml(m)}')" class="text-rose-400 hover:text-rose-300">&times;</button>
+                        </span>
+                      `).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+        <input id="trusted-guest-name-input" type="text" placeholder="Nome ospite (es. Nonna)"
+               class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white placeholder-slate-500" />
+        <input id="trusted-guest-note-input" type="text" placeholder="Nota opzionale (es. Baby-sitter)"
+               class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white placeholder-slate-500" />
+        <button onclick="window.addTrustedGuest()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600 hover:bg-amber-500 text-white transition-all">
+          + Aggiungi Ospite
+        </button>
+      </div>
+    </div>
+
+    <!-- Sezione Nucleo Familiare senza Smartphone (#299) -->
+    <div class="pt-3 border-t border-slate-800 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <h5 class="text-[11px] font-bold text-sky-300 uppercase tracking-wider">👨‍👩‍👦 Nucleo Familiare (Membri senza Smartphone)</h5>
+        <span class="text-[10px] text-slate-400">${(cfg.familyMembers || []).length} membri</span>
+      </div>
+      <div class="space-y-1.5">
+        ${(cfg.familyMembers || []).length === 0
+          ? '<div class="text-[11px] text-slate-500 italic">Nessun membro senza smartphone configurato.</div>'
+          : (cfg.familyMembers || []).map((m) => `
+            <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800/80 text-[11px]">
+              <div class="min-w-0 flex items-center gap-2">
+                <i class="fa-solid ${this.escapeHtml(m.avatarIcon || (m.role === 'child' ? 'fa-baby' : 'fa-user'))} text-sky-400"></i>
+                <div class="min-w-0">
+                  <div class="font-semibold text-white truncate">
+                    ${this.escapeHtml(m.name)}
+                    <span class="ml-1 px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                      ${m.role === 'child' ? 'Bimbo / Figlio' : 'Familiare'}
+                    </span>
+                  </div>
+                  <div class="text-[10px] text-slate-400 truncate">
+                    ${m.room ? `Stanza: ${this.escapeHtml(m.room)}` : 'Stanza n/d'}${m.note ? ` · ${this.escapeHtml(m.note)}` : ''}
+                  </div>
+                </div>
+              </div>
+              <button onclick="window.removeFamilyMember('${this.escapeHtml(m.id)}')"
+                      class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 shrink-0" title="Rimuovi membro">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          `).join('')}
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+        <input id="family-member-name-input" type="text" placeholder="Nome (es. Bimbo)"
+               class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white placeholder-slate-500" />
+        <select id="family-member-role-input" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white">
+          <option value="child">Bimbo / Figlio</option>
+          <option value="member">Familiare</option>
+        </select>
+        <input id="family-member-room-input" type="text" placeholder="Stanza (es. Cameretta)"
+               class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white placeholder-slate-500" />
+        <button onclick="window.addFamilyMember()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-600 hover:bg-sky-500 text-white transition-all">
+          + Aggiungi Membro
+        </button>
+      </div>
+      <input id="family-member-note-input" type="text" placeholder="Nota opzionale per Gemini Vision / Leda (es. dorme nel lettino)"
+             class="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white placeholder-slate-500" />
     </div>
   `;
 };
@@ -1369,7 +1488,9 @@ window.assignIliadboxMac = async function(mac, person) {
     body: JSON.stringify({
       alexMacs: Array.from(alex),
       cinziaMacs: Array.from(cinzia),
-      awayGraceSeconds
+      awayGraceSeconds,
+      trustedGuests: cfg.trustedGuests || [],
+      familyMembers: cfg.familyMembers || []
     })
   }).then((r) => r.json());
 
@@ -1379,9 +1500,120 @@ window.assignIliadboxMac = async function(mac, person) {
   }
 };
 
+window.saveIliadboxFullConfig = async function(patch = {}, toastMsg = '✅ Configurazione salvata') {
+  if (!window.adminManager) return;
+  const cfg = window.adminManager.iliadboxState?.devicesData?.config || {
+    alexMacs: [],
+    cinziaMacs: [],
+    awayGraceSeconds: 120,
+    trustedGuests: [],
+    familyMembers: []
+  };
+  const graceEl = document.getElementById('iliadbox-grace-input');
+  const awayGraceSeconds = graceEl ? Number(graceEl.value || 120) : (cfg.awayGraceSeconds ?? 120);
+
+  const res = await fetch('/api/admin/iliadbox/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      alexMacs: patch.alexMacs ?? (cfg.alexMacs || []),
+      cinziaMacs: patch.cinziaMacs ?? (cfg.cinziaMacs || []),
+      awayGraceSeconds: patch.awayGraceSeconds ?? awayGraceSeconds,
+      trustedGuests: patch.trustedGuests ?? (cfg.trustedGuests || []),
+      familyMembers: patch.familyMembers ?? (cfg.familyMembers || [])
+    })
+  }).then((r) => r.json());
+
+  if (res.success) {
+    if (typeof showToast === 'function') showToast(toastMsg, 'success');
+    await window.adminManager.loadBackbonePanels();
+  } else if (typeof showToast === 'function') {
+    showToast('❌ ' + (res.error || 'Errore salvataggio'), 'error');
+  }
+};
+
+window.addTrustedGuest = async function() {
+  const name = String(document.getElementById('trusted-guest-name-input')?.value || '').trim();
+  const note = String(document.getElementById('trusted-guest-note-input')?.value || '').trim();
+  if (!name) {
+    if (typeof showToast === 'function') showToast('Inserisci il nome dell\'ospite fidato', 'error');
+    return;
+  }
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const list = Array.isArray(cfg.trustedGuests) ? [...cfg.trustedGuests] : [];
+  list.push({ id: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}`, name, macs: [], enabled: true, note });
+  await window.saveIliadboxFullConfig({ trustedGuests: list }, `🤝 Ospite "${name}" aggiunto`);
+};
+
+window.removeTrustedGuest = async function(guestId) {
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const list = (cfg.trustedGuests || []).filter((g) => g.id !== guestId);
+  await window.saveIliadboxFullConfig({ trustedGuests: list }, '🗑️ Ospite fidato rimosso');
+};
+
+window.toggleTrustedGuestEnabled = async function(guestId) {
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const list = (cfg.trustedGuests || []).map((g) => (g.id === guestId ? { ...g, enabled: g.enabled === false } : g));
+  await window.saveIliadboxFullConfig({ trustedGuests: list }, '🔄 Stato ospite fidato aggiornato');
+};
+
+window.assignIliadboxMacToGuest = async function(mac, guestId) {
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const normMac = String(mac || '').trim().toUpperCase();
+  const list = (cfg.trustedGuests || []).map((g) => {
+    const macs = (g.macs || []).filter((m) => m !== normMac);
+    if (guestId && g.id === guestId) macs.push(normMac);
+    return { ...g, macs };
+  });
+  await window.saveIliadboxFullConfig({ trustedGuests: list }, '🤝 MAC associato all\'ospite fidato');
+};
+
+window.removeMacFromTrustedGuest = async function(guestId, mac) {
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const normMac = String(mac || '').trim().toUpperCase();
+  const list = (cfg.trustedGuests || []).map((g) => (
+    g.id === guestId ? { ...g, macs: (g.macs || []).filter((m) => m !== normMac) } : g
+  ));
+  await window.saveIliadboxFullConfig({ trustedGuests: list }, '✂️ MAC rimosso dall\'ospite');
+};
+
+window.addFamilyMember = async function() {
+  const name = String(document.getElementById('family-member-name-input')?.value || '').trim();
+  const role = document.getElementById('family-member-role-input')?.value === 'member' ? 'member' : 'child';
+  const room = String(document.getElementById('family-member-room-input')?.value || '').trim();
+  const note = String(document.getElementById('family-member-note-input')?.value || '').trim();
+  if (!name) {
+    if (typeof showToast === 'function') showToast('Inserisci il nome del familiare', 'error');
+    return;
+  }
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const list = Array.isArray(cfg.familyMembers) ? [...cfg.familyMembers] : [];
+  list.push({
+    id: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}`,
+    name,
+    role,
+    room,
+    note,
+    avatarIcon: role === 'child' ? 'fa-baby' : 'fa-user'
+  });
+  await window.saveIliadboxFullConfig({ familyMembers: list }, `👨‍👩‍👦 "${name}" aggiunto al nucleo familiare`);
+};
+
+window.removeFamilyMember = async function(memberId) {
+  const cfg = window.adminManager?.iliadboxState?.devicesData?.config || {};
+  const list = (cfg.familyMembers || []).filter((m) => m.id !== memberId);
+  await window.saveIliadboxFullConfig({ familyMembers: list }, '🗑️ Membro rimosso dal nucleo familiare');
+};
+
 window.saveIliadboxConfig = async function() {
   if (!window.adminManager) return;
-  const cfg = window.adminManager.iliadboxState?.devicesData?.config || { alexMacs: [], cinziaMacs: [], awayGraceSeconds: 120 };
+  const cfg = window.adminManager.iliadboxState?.devicesData?.config || {
+    alexMacs: [],
+    cinziaMacs: [],
+    awayGraceSeconds: 120,
+    trustedGuests: [],
+    familyMembers: []
+  };
   const graceEl = document.getElementById('iliadbox-grace-input');
   const awayGraceSeconds = graceEl ? Number(graceEl.value || 120) : 120;
 
@@ -1391,7 +1623,9 @@ window.saveIliadboxConfig = async function() {
     body: JSON.stringify({
       alexMacs: cfg.alexMacs || [],
       cinziaMacs: cfg.cinziaMacs || [],
-      awayGraceSeconds
+      awayGraceSeconds,
+      trustedGuests: cfg.trustedGuests || [],
+      familyMembers: cfg.familyMembers || []
     })
   }).then((r) => r.json());
 
