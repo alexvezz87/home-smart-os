@@ -12426,3 +12426,151 @@ test('#303 adminStore runPostRenderHooks(system) chiama loadBackbonePanels per f
   const snippet = adminStoreSrc.slice(idx, idx + 300);
   assert.ok(snippet.includes('loadBackbonePanels'), 'tabId === system deve chiamare loadBackbonePanels() per caricare /api/ai/status');
 });
+
+test('#304 NestCaster saluto di bentornato attivabile/disattivabile per singola persona', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { NestCaster } = require('../src/nest-caster');
+
+  const dbWrites = [];
+  const fakeDb = {
+    get: async () => null,
+    set: async (key, val) => {
+      dbWrites.push({ key, val: JSON.parse(JSON.stringify(val)) });
+    }
+  };
+  const fakeSec = {
+    getNestIps: () => ({ Salone: '192.0.2.10' }),
+    cameras: { salone: { name: 'Telecamera Salone', room: 'Salone', privacyMode: false } },
+    getCameras: () => [{ name: 'Telecamera Salone', room: 'Salone', privacyMode: false }],
+    _buildPublicMediaUrl: (p) => `https://example.invalid${p}`
+  };
+  const fakeIliadbox = {
+    config: {
+      trustedGuests: [{ id: 'ospite-test', name: 'OspiteTest', macs: [], enabled: true }],
+      familyMembers: []
+    }
+  };
+
+  let nowMs = 1_700_000_000_000;
+  const caster = new NestCaster({
+    db: fakeDb,
+    securitySystem: fakeSec,
+    iliadboxClient: fakeIliadbox,
+    aiGateway: {},
+    googleFulfillment: {},
+    nowFn: () => nowMs
+  });
+  caster.config.welcomeQuietHoursEnabled = false;
+  caster.config.welcomeRequireCamera = false;
+
+  const spokenCalls = [];
+  caster.speak = async (text) => {
+    spokenCalls.push(text);
+    return { success: true };
+  };
+
+  // 1. Default true per persona non ancora presente in welcomeEnabledByPerson
+  assert.equal(caster.isPersonWelcomeToggleEnabled('UtenteA'), true);
+  assert.equal(caster.isPersonWelcomeToggleEnabled('OspiteTest'), true);
+  assert.equal(caster.isWelcomeEnabledForPerson('UtenteA'), true);
+  const initialCfg = caster.getConfig();
+  assert.ok(
+    initialCfg.welcomePeople.some((p) => p.key === 'ospitetest' && p.source === 'trusted_guest' && p.enabled === true),
+    'welcomePeople deve includere OspiteTest da trustedGuests'
+  );
+
+  // 2. Toggle globale OFF sovrascrive persona ON ma preserva stato individuale in getConfig()
+  await caster.updateConfig({
+    welcomeEnabledByPerson: { UtenteA: true, UtenteB: false },
+    welcomeAnnouncementsEnabled: false
+  });
+  assert.equal(caster.isPersonWelcomeToggleEnabled('UtenteA'), true);
+  assert.equal(caster.isPersonWelcomeToggleEnabled('UtenteB'), false);
+  assert.equal(caster.isWelcomeEnabledForPerson('UtenteA'), false);
+
+  const globalOffRes = await caster.handlePresenceChanged({
+    person: 'UtenteA',
+    gender: 'male',
+    status: 'home',
+    previous: 'away'
+  });
+  assert.deepEqual(globalOffRes, { skipped: true, reason: 'disabled' });
+  const cfgWhileGlobalOff = caster.getConfig();
+  assert.equal(cfgWhileGlobalOff.welcomeAnnouncementsEnabled, false);
+  assert.equal(cfgWhileGlobalOff.welcomeEnabledByPerson.utentea, true);
+  assert.equal(cfgWhileGlobalOff.welcomeEnabledByPerson.utenteb, false);
+  assert.equal(cfgWhileGlobalOff.welcomePeople.find((p) => p.key === 'utentea')?.enabled, true);
+  assert.equal(cfgWhileGlobalOff.welcomePeople.find((p) => p.key === 'utenteb')?.enabled, false);
+
+  // 3. Persona disabilitata (utenteb: false, utentea: true)
+  await caster.updateConfig({ welcomeAnnouncementsEnabled: true });
+  const disabledPersonRes = await caster.handlePresenceChanged({
+    person: 'UtenteB',
+    gender: 'male',
+    status: 'home',
+    previous: 'away'
+  });
+  assert.equal(disabledPersonRes.skipped, true);
+  assert.equal(disabledPersonRes.reason, 'person_disabled');
+  assert.equal(caster.pendingWelcomeArrivals.has('utenteb'), false);
+  assert.equal(spokenCalls.length, 0);
+
+  const enabledPersonRes = await caster.handlePresenceChanged({
+    person: 'UtenteA',
+    gender: 'male',
+    status: 'home',
+    previous: 'away'
+  });
+  assert.equal(enabledPersonRes.announced, true);
+  assert.equal(spokenCalls[0], 'Bentornato a casa UtenteA');
+
+  // 4. Rientro combinato / flushPendingWelcomeArrivals() con rimozione dinamica
+  nowMs += 20 * 60 * 1000;
+  spokenCalls.length = 0;
+  await caster.updateConfig({
+    welcomeRequireCamera: true,
+    welcomeEnabledByPerson: { UtenteA: true, UtenteB: true }
+  });
+  const qA = await caster.handlePresenceChanged({ person: 'UtenteA', gender: 'male', status: 'home', previous: 'away' });
+  const qB = await caster.handlePresenceChanged({ person: 'UtenteB', gender: 'male', status: 'home', previous: 'away' });
+  assert.equal(qA.queued, true);
+  assert.equal(qB.queued, true);
+  assert.equal(caster.pendingWelcomeArrivals.size, 2);
+
+  await caster.updateConfig({ welcomeEnabledByPerson: { UtenteB: false } });
+  assert.equal(caster.pendingWelcomeArrivals.has('utenteb'), false);
+  const flushRes = await caster.flushPendingWelcomeArrivals();
+  assert.equal(flushRes.announced, true);
+  assert.equal(spokenCalls.length, 1);
+  assert.equal(spokenCalls[0], 'Bentornato a casa UtenteA');
+
+  // Se tutte le persone in coda risultano disabilitate, flush ritorna person_disabled senza chiamare speak()
+  nowMs += 20 * 60 * 1000;
+  spokenCalls.length = 0;
+  await caster.handlePresenceChanged({ person: 'UtenteA', gender: 'male', status: 'home', previous: 'away' });
+  caster.config.welcomeEnabledByPerson.utentea = false;
+  const allDisabledFlush = await caster.flushPendingWelcomeArrivals();
+  assert.deepEqual(allDisabledFlush, { skipped: true, reason: 'person_disabled' });
+  assert.equal(spokenCalls.length, 0);
+
+  // 5. _speakWelcomeForPeople filtra difensivamente UtenteB disabilitato
+  await caster.updateConfig({ welcomeEnabledByPerson: { UtenteA: true, UtenteB: false } });
+  const directSpeakRes = await caster._speakWelcomeForPeople([
+    { person: 'UtenteA', gender: 'male' },
+    { person: 'UtenteB', gender: 'male' }
+  ]);
+  assert.equal(directSpeakRes.announced, true);
+  assert.equal(spokenCalls.length, 1);
+  assert.equal(spokenCalls[0], 'Bentornato a casa UtenteA');
+
+  // 6. Persistenza normalizzata su db.set e verifica contrattuale UI Admin
+  const lastDbWrite = dbWrites[dbWrites.length - 1];
+  assert.equal(lastDbWrite.key, 'nest-caster-config');
+  assert.equal(lastDbWrite.val.welcomeEnabledByPerson.utentea, true);
+  assert.equal(lastDbWrite.val.welcomeEnabledByPerson.utenteb, false);
+
+  const secNestSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-security-nest.js'), 'utf8');
+  assert.ok(secNestSrc.includes('welcomeEnabledByPerson'), 'admin-security-nest.js deve inviare welcomeEnabledByPerson');
+  assert.ok(secNestSrc.includes('admin-nest-welcome-person-toggle'), 'admin-security-nest.js deve renderizzare admin-nest-welcome-person-toggle');
+});
