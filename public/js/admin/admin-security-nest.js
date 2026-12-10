@@ -638,55 +638,6 @@ Object.assign(window.AdminManager.prototype, {
               ? `<span class="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">⏳ In attesa alla porta: ${this.escapeHtml(cfg.pendingWelcomeArrivals.join(', '))}</span>`
               : ''}
           </div>
-          <div class="pt-2 border-t border-slate-800/80 space-y-2">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <span class="text-[11px] font-semibold text-slate-200">Saluto individuale per persona</span>
-              <span id="admin-nest-welcome-global-off-hint" class="${cfg.welcomeAnnouncementsEnabled !== false ? 'hidden ' : ''}text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                Disabilitato dal toggle globale
-              </span>
-            </div>
-            <div id="admin-nest-welcome-people-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 transition-opacity ${cfg.welcomeAnnouncementsEnabled !== false ? '' : 'opacity-50 pointer-events-none'}">
-              ${(() => {
-                const rawPeople = Array.isArray(cfg.welcomePeople) && cfg.welcomePeople.length > 0
-                  ? cfg.welcomePeople
-                  : Array.from(new Set([
-                      ...Object.keys(cfg.welcomeEnabledByPerson || {}),
-                      ...Object.keys(cfg.personGenders || {})
-                    ])).map((k) => ({
-                      key: String(k).trim().toLowerCase(),
-                      label: String(k).trim() ? String(k).trim().charAt(0).toUpperCase() + String(k).trim().slice(1) : '',
-                      enabled: cfg.welcomeEnabledByPerson?.[String(k).trim().toLowerCase()] !== false,
-                      source: 'resident'
-                    }));
-                return rawPeople.filter((p) => p && p.key).map((p) => {
-                  const isEnabled = p.enabled !== false;
-                  const sourceLabel = p.source === 'trusted_guest'
-                    ? 'Ospite fidato'
-                    : p.source === 'family_member'
-                      ? 'Famiglia'
-                      : '';
-                  return `
-                    <label class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-900/90 border border-slate-800 hover:border-slate-700 cursor-pointer text-xs text-slate-200">
-                      <span class="flex items-center gap-2 min-w-0">
-                        <input
-                          type="checkbox"
-                          class="admin-nest-welcome-person-toggle rounded border-slate-600 bg-slate-950"
-                          data-person-key="${this.escapeHtml(p.key)}"
-                          ${isEnabled ? 'checked' : ''}
-                          onchange="const b=this.closest('label')?.querySelector('.admin-nest-person-badge');if(b){b.textContent=this.checked?'ON':'OFF';b.className='admin-nest-person-badge text-[10px] font-bold px-1.5 py-0.5 rounded '+(this.checked?'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30':'bg-slate-800 text-slate-400 border border-slate-700');}"
-                        />
-                        <span class="truncate font-medium">${this.escapeHtml(p.label || p.key)}</span>
-                        ${sourceLabel ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 shrink-0">${this.escapeHtml(sourceLabel)}</span>` : ''}
-                      </span>
-                      <span class="admin-nest-person-badge text-[10px] font-bold px-1.5 py-0.5 rounded ${isEnabled ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
-                        ${isEnabled ? 'ON' : 'OFF'}
-                      </span>
-                    </label>
-                  `;
-                }).join('');
-              })()}
-            </div>
-          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
             <label class="block">
               <span class="text-[10px] text-slate-400">Motore &amp; Voce Annunci</span>

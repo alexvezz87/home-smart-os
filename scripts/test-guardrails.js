@@ -12573,4 +12573,6 @@ test('#304 NestCaster saluto di bentornato attivabile/disattivabile per singola 
   const secNestSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'admin-security-nest.js'), 'utf8');
   assert.ok(secNestSrc.includes('welcomeEnabledByPerson'), 'admin-security-nest.js deve inviare welcomeEnabledByPerson');
   assert.ok(secNestSrc.includes('admin-nest-welcome-person-toggle'), 'admin-security-nest.js deve renderizzare admin-nest-welcome-person-toggle');
+  assert.equal((secNestSrc.match(/id="admin-nest-welcome-people-list"/g) || []).length, 1, 'admin-nest-welcome-people-list non deve essere duplicato');
+  assert.equal((secNestSrc.match(/id="admin-nest-welcome-global-off-hint"/g) || []).length, 1, 'admin-nest-welcome-global-off-hint non deve essere duplicato');
 });
