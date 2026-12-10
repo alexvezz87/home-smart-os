@@ -234,7 +234,7 @@ class SecuritySystem {
   getStatus() {
     const safeCameras = Object.values(this.cameras).map(c => {
       const { password, cloudPassword, ...rest } = c;
-      const user = c.user || process.env.TAPO_USER;
+      const user = c.user || c.username || process.env.TAPO_USER;
       const pass = c.password || process.env.TAPO_PASSWORD;
       const tPass = c.cloudPassword || process.env.TAPO_CLOUD_PASSWORD || pass;
       return {
