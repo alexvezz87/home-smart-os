@@ -350,8 +350,10 @@ export const useAdminStore = defineStore('admin', {
         legacyManagerRef.loadGmailHubPanel?.();
         legacyManagerRef.loadCalendarAlexCard?.();
       } else if (tabId === 'system') {
-        legacyManagerRef.loadEnvironmentPanel?.();
-        legacyManagerRef.renderAiGatewayPanel?.();
+        if (legacyManagerRef.aiGatewayStatus) {
+          legacyManagerRef.renderAiGatewayPanel?.();
+        }
+        legacyManagerRef.loadBackbonePanels?.();
       }
     },
 
