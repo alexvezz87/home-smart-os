@@ -509,8 +509,10 @@ class DysonPurifierClient {
   startPolling() {
     if (this._modulePaused) return;
     if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(() => {
-      this.checkMqttHealth().catch(() => {});
+    this.pollTimer = setInterval(async () => {
+      if (this._modulePaused) return;
+      const health = await this.checkMqttHealth().catch(() => ({ stale: false }));
+      if (health?.reconnecting || this._reconnecting) return;
       if (this.state.mqttConnected) {
         this.requestCurrentState();
       } else if (this.state.configured) {

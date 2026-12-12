@@ -1530,6 +1530,9 @@ class HueLocalManager extends EventEmitter {
     }
     if ((nowMs - this.lastSseChunkAt) > this.sseStaleThresholdMs) {
       const bridgeReachable = await this._probeBridgeReachable();
+      if (this._modulePaused || !this.sseRequest) {
+        return { stale: false };
+      }
       console.warn(`⚠️ [Hue SSE] Stream stale oltre ${Math.round(this.sseStaleThresholdMs / 60000)}m (bridgeReachable=${bridgeReachable}). Riavvio stream...`);
       try { this.sseRequest.destroy(); } catch (_) {}
       this.sseRequest = null;
