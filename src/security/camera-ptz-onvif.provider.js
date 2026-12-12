@@ -162,6 +162,36 @@ module.exports = {
   async refreshCamerasReachability() {
     for (const cam of Object.values(this.cameras)) {
       cam.online = await this.checkCameraReachable(cam);
+      if (cam.online && this._eventPollingStarted && cam.ip && cam.user && cam.password) {
+        const key = `${cam.ip}:${cam.user}`;
+        const onvifCam = this._onvifCams && this._onvifCams[key];
+        const termTime = onvifCam?.events?.terminationTime ? new Date(onvifCam.events.terminationTime).getTime() : null;
+        const isExpired = termTime !== null && Number.isFinite(termTime) && (Date.now() - termTime > 90000);
+        const needsRecovery = !onvifCam || !onvifCam._homeOsEventsAttached || Boolean(onvifCam._eventsErrorPending) || isExpired;
+        if (needsRecovery) {
+          this.recoverOnvifEventWatcher(cam).catch(() => {});
+        }
+      }
+    }
+  },
+
+  async recoverOnvifEventWatcher(cam) {
+    if (!cam || !cam.ip || !cam.user || !cam.password) return false;
+    this._onvifEventRecoveryInFlight = this._onvifEventRecoveryInFlight || {};
+    if (this._onvifEventRecoveryInFlight[cam.id]) return false;
+    this._onvifEventRecoveryInFlight[cam.id] = true;
+    try {
+      const key = `${cam.ip}:${cam.user}`;
+      const existing = this._onvifCams && this._onvifCams[key];
+      if (existing) {
+        try { existing.removeAllListeners?.('event'); } catch (_) {}
+        try { existing.removeAllListeners?.('eventsError'); } catch (_) {}
+        delete this._onvifCams[key];
+      }
+      await this.attachCameraEventWatcher(cam);
+      return true;
+    } finally {
+      this._onvifEventRecoveryInFlight[cam.id] = false;
     }
   },
 
@@ -186,8 +216,22 @@ module.exports = {
     try {
       const onvifCam = await this.getOnvifCam(cam);
       if (!onvifCam) return;
+      if (onvifCam._homeOsEventsAttached) return;
+      onvifCam._homeOsEventsAttached = true;
+      onvifCam._eventsErrorPending = false;
+
+      onvifCam.on('eventsError', (err) => {
+        onvifCam._eventsErrorPending = true;
+        this._lastOnvifErrLogAt = this._lastOnvifErrLogAt || {};
+        const now = Date.now();
+        if (now - (this._lastOnvifErrLogAt[cam.id] || 0) > 60000) {
+          this._lastOnvifErrLogAt[cam.id] = now;
+          console.warn(`⚠️ [ONVIF Events] Errore listener per ${cam.name} (verrà ripristinato):`, err?.message || err);
+        }
+      });
 
       onvifCam.on('event', async (camMessage) => {
+        onvifCam._eventsErrorPending = false;
         try {
           const topic = camMessage?.topic?._ || '';
           const simpleItems = camMessage?.message?.message?.data?.simpleItem;
