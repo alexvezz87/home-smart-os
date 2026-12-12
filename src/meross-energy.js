@@ -20,6 +20,12 @@ class MerossEnergyService {
     this.lastAutoRestoreAt = new Map(); // deviceId/name -> timestamp ms (cooldown anti-loop Always-ON)
     this._lastEmittedByKey = new Map(); // normalized name/uuid -> { isOn, powerW }
     this.pollInterval = null;
+    this._modulePaused = false;
+    this.lastConnectAt = null;
+    this.lastMessageAt = null;
+    this.mqttStaleThresholdMs = 12 * 60 * 1000;
+    this._lastReconnectAt = 0;
+    this._reconnectCooldownMs = 60 * 1000;
 
     // Tariffe Biorarie / Triorarie (ARERA / Mercato Libero medio)
     this.tariffs = {
@@ -114,6 +120,7 @@ class MerossEnergyService {
   }
 
   init() {
+    if (this._modulePaused) return;
     const email = process.env.MEROSS_EMAIL || process.env.EMAIL;
     const password = process.env.MEROSS_PASSWORD || process.env.MEROSS_PASSW || process.env.MEROSS_PASS || process.env.PASSWORD;
 
@@ -157,7 +164,12 @@ class MerossEnergyService {
         this.devicesMap.set(deviceId, { device, def: deviceDef });
 
         device.on('connected', () => {
+          this.lastMessageAt = Date.now();
           this.queryDeviceElectricity(deviceId, device, name);
+        });
+
+        device.on('data', () => {
+          this.lastMessageAt = Date.now();
         });
 
         device.on('error', () => {});
@@ -165,6 +177,7 @@ class MerossEnergyService {
 
       this.meross.on('connected', () => {
         this.isConnected = true;
+        this.lastConnectAt = Date.now();
         console.log('⚡ [Meross Energy] Connessione al broker Meross completata.');
 
         try {
@@ -206,6 +219,7 @@ class MerossEnergyService {
     if (typeof device.getSystemAllData === 'function') {
       device.getSystemAllData((errAll, resAll) => {
         if (errAll || !resAll) return;
+        this.lastMessageAt = Date.now();
         const toggleArr = resAll?.all?.digest?.togglex;
         if (Array.isArray(toggleArr) && toggleArr.length > 0) {
           const ch0 = toggleArr.find(t => t.channel === 0) || toggleArr[0];
@@ -226,6 +240,7 @@ class MerossEnergyService {
 
     device.getControlElectricity((err, res) => {
       if (err) return;
+      if (res) this.lastMessageAt = Date.now();
 
       if (res && res.electricity) {
         const el = res.electricity;
@@ -393,15 +408,53 @@ class MerossEnergyService {
     }
   }
 
+  disconnectMeross() {
+    if (this.meross) {
+      try { this.meross.disconnectAll?.(true); } catch (_) {}
+      try { this.meross.removeAllListeners?.(); } catch (_) {}
+      this.meross = null;
+    }
+    this.isConnected = false;
+    this.devicesMap.clear();
+  }
+
+  reconnectMeross(reason = 'stale_mqtt') {
+    if (this._modulePaused || !this.isConfigured) return false;
+    console.warn(`⚡ [Meross Energy] Riavvio connessione MQTT (reason=${reason})...`);
+    this.stopPolling();
+    this.disconnectMeross();
+    this.init();
+    return true;
+  }
+
+  checkMqttHealth(nowMs = Date.now()) {
+    if (this._modulePaused || !this.isConfigured || !this.isConnected) {
+      return { stale: false };
+    }
+    const refTs = this.lastMessageAt || this.lastConnectAt;
+    if (refTs && (nowMs - refTs) > this.mqttStaleThresholdMs && (nowMs - this._lastReconnectAt) >= this._reconnectCooldownMs) {
+      this._lastReconnectAt = nowMs;
+      console.warn(`⚠️ [Meross MQTT] Nessuna telemetria da oltre ${Math.round(this.mqttStaleThresholdMs / 60000)}m (possibile half-open). Riconnessione...`);
+      this.reconnectMeross('half_open_stale');
+      return { stale: true, reconnecting: true };
+    }
+    return { stale: false };
+  }
+
   startPolling() {
+    if (this._modulePaused) return;
     if (this.pollInterval) clearInterval(this.pollInterval);
 
     this.pollInterval = setInterval(() => {
+      this.checkMqttHealth();
       for (const [deviceId, item] of this.devicesMap.entries()) {
         const name = (item.def?.devName || '').trim();
         this.queryDeviceElectricity(deviceId, item.device, name);
       }
     }, 10000);
+    if (typeof this.pollInterval.unref === 'function') {
+      this.pollInterval.unref();
+    }
   }
 
   stopPolling() {
@@ -412,6 +465,12 @@ class MerossEnergyService {
   pause() {
     this._modulePaused = true;
     this.stopPolling();
+    this.disconnectMeross();
+  }
+
+  resume() {
+    this._modulePaused = false;
+    this.init();
   }
 
   /**
@@ -493,6 +552,7 @@ class MerossEnergyService {
     return {
       isConfigured: this.isConfigured,
       isConnected: this.isConnected,
+      lastMessageAt: this.lastMessageAt,
       totalWatts: +totalWatts.toFixed(1),
       meterGuard: {
         limitW: this.meterLimitW,
@@ -1116,3 +1176,4 @@ class MerossEnergyService {
 }
 
 module.exports = new MerossEnergyService();
+module.exports.MerossEnergyService = MerossEnergyService;

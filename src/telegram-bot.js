@@ -27,6 +27,20 @@ class TelegramBotManager {
     this.lastError = null;
     this.lastUpdateAt = null;
     this.deps = {};
+    this._modulePaused = false;
+    this.lastPollSuccessAt = null;
+    this.lastPollStartedAt = null;
+    this.pollingStartedAt = null;
+    this.pollInFlight = false;
+    this._pollAbortController = null;
+    this.consecutivePollErrors = 0;
+    this._lastPollErrorLogAt = 0;
+    this._lastPollErrorKey = null;
+    this.pollErrorLogThrottleMs = 60 * 1000;
+    this.pollWatchdogTimer = null;
+    this.pollWatchdogIntervalMs = 30 * 1000;
+    this.pollHangThresholdMs = 60 * 1000;
+    this.pollStaleThresholdMs = 5 * 60 * 1000;
   }
 
   _canEncrypt() {
@@ -175,26 +189,128 @@ class TelegramBotManager {
   }
 
   startPolling() {
-    if (this.polling || !this.token) return;
+    if (this._modulePaused || this.polling || !this.token) return;
     this.polling = true;
+    this.pollingStartedAt = Date.now();
+    this._startPollWatchdog();
     this._schedulePoll(200);
   }
 
   stopPolling() {
     this.polling = false;
+    this._stopPollWatchdog();
+    if (this._pollAbortController) {
+      try { this._pollAbortController.abort(); } catch (_) {}
+      this._pollAbortController = null;
+    }
+    this.pollInFlight = false;
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
   }
 
+  pause() {
+    this._modulePaused = true;
+    this.stopPolling();
+  }
+
+  resume() {
+    this._modulePaused = false;
+    if (this.token) {
+      this.startPolling();
+    }
+  }
+
+  _startPollWatchdog() {
+    this._stopPollWatchdog();
+    if (this._modulePaused) return;
+    this.pollWatchdogTimer = setInterval(() => {
+      this.checkPollingHealth();
+    }, this.pollWatchdogIntervalMs);
+    if (typeof this.pollWatchdogTimer.unref === 'function') {
+      this.pollWatchdogTimer.unref();
+    }
+  }
+
+  _stopPollWatchdog() {
+    if (this.pollWatchdogTimer) {
+      clearInterval(this.pollWatchdogTimer);
+      this.pollWatchdogTimer = null;
+    }
+  }
+
+  restartPolling(reason = 'watchdog') {
+    if (this._modulePaused || !this.token) return false;
+    logger.warn('Riavvio polling Telegram', { reason }, 'telegram');
+    this.stopPolling();
+    this.startPolling();
+    return true;
+  }
+
+  checkPollingHealth(nowMs = Date.now()) {
+    if (this._modulePaused || !this.polling || !this.token) return { action: 'noop' };
+    if (this.pollInFlight && this.lastPollStartedAt && (nowMs - this.lastPollStartedAt) > this.pollHangThresholdMs) {
+      this.restartPolling('poll_request_hang');
+      return { action: 'restarted', reason: 'poll_request_hang' };
+    }
+    if (!this.pollInFlight && !this.pollTimer) {
+      this.restartPolling('poll_loop_dead');
+      return { action: 'restarted', reason: 'poll_loop_dead' };
+    }
+    const refTs = this.lastPollSuccessAt || this.pollingStartedAt;
+    if (refTs && (nowMs - refTs) > this.pollStaleThresholdMs) {
+      this.restartPolling('poll_stale');
+      return { action: 'restarted', reason: 'poll_stale' };
+    }
+    return { action: 'ok' };
+  }
+
   _schedulePoll(delayMs = 500) {
-    if (!this.polling) return;
-    this.pollTimer = setTimeout(() => this._pollOnce(), delayMs);
+    if (!this.polling || this._modulePaused) return;
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
+      this._pollOnce();
+    }, delayMs);
+    if (typeof this.pollTimer.unref === 'function') {
+      this.pollTimer.unref();
+    }
+  }
+
+  handlePollingError(err, nowMs = Date.now()) {
+    if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || !this.polling || this._modulePaused) {
+      return;
+    }
+    const errKey = String(err?.response?.status || err?.code || err?.name || 'UNKNOWN');
+    this.lastError = err?.message || errKey;
+    this.consecutivePollErrors += 1;
+
+    const keyChanged = errKey !== this._lastPollErrorKey;
+    const throttleExpired = (nowMs - this._lastPollErrorLogAt) >= this.pollErrorLogThrottleMs;
+    if (this._lastPollErrorLogAt === 0 || keyChanged || throttleExpired) {
+      this._lastPollErrorLogAt = nowMs;
+      this._lastPollErrorKey = errKey;
+      logger.warn('polling_error', {
+        errorKey: errKey,
+        error: this.lastError,
+        consecutiveErrors: this.consecutivePollErrors
+      }, 'telegram');
+    }
+
+    const delayMs = Math.min(30000, 5000 * Math.pow(2, Math.min(this.consecutivePollErrors - 1, 3)));
+    this._schedulePoll(delayMs);
   }
 
   async _pollOnce() {
-    if (!this.polling || !this.token) return;
+    if (this._modulePaused || !this.polling || !this.token) return;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this._pollAbortController = controller;
+    this.pollInFlight = true;
+    this.lastPollStartedAt = Date.now();
     try {
       const res = await axios.get(this._apiUrl('getUpdates'), {
         params: {
@@ -202,20 +318,36 @@ class TelegramBotManager {
           timeout: 20,
           allowed_updates: JSON.stringify(['message', 'callback_query'])
         },
-        timeout: 26000
+        timeout: 26000,
+        ...(controller ? { signal: controller.signal } : {})
       });
-      if (res.data && res.data.ok && Array.isArray(res.data.result)) {
+      if (res.data && res.data.ok) {
+        this.consecutivePollErrors = 0;
         this.lastError = null;
-        for (const update of res.data.result) {
-          this.offset = Math.max(this.offset, Number(update.update_id) + 1);
-          this.lastUpdateAt = new Date().toISOString();
-          await this.handleUpdate(update);
+        this.lastPollSuccessAt = Date.now();
+        if (Array.isArray(res.data.result)) {
+          for (const update of res.data.result) {
+            this.offset = Math.max(this.offset, Number(update.update_id) + 1);
+            this.lastUpdateAt = new Date().toISOString();
+            try {
+              await this.handleUpdate(update);
+            } catch (updateErr) {
+              logger.warn('Errore gestione update Telegram', {
+                error: updateErr?.message || String(updateErr),
+                updateId: update?.update_id
+              }, 'telegram');
+            }
+          }
         }
       }
       this._schedulePoll(300);
     } catch (err) {
-      this.lastError = err.message;
-      this._schedulePoll(5000);
+      this.handlePollingError(err);
+    } finally {
+      this.pollInFlight = false;
+      if (this._pollAbortController === controller) {
+        this._pollAbortController = null;
+      }
     }
   }
 
@@ -650,6 +782,8 @@ class TelegramBotManager {
       allowedUsersCount: this.allowedUsers.size,
       allowedUsers: Array.from(this.allowedUsers),
       lastUpdateAt: this.lastUpdateAt,
+      lastPollSuccessAt: this.lastPollSuccessAt,
+      consecutivePollErrors: this.consecutivePollErrors,
       lastError: this.lastError
     };
   }
