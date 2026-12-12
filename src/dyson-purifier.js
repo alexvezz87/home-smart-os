@@ -73,6 +73,11 @@ class DysonPurifierClient {
       lastError: null
     };
     this.pollTimer = null;
+    this._modulePaused = false;
+    this._reconnecting = false;
+    this.lastConnectAt = null;
+    this.lastMessageAt = null;
+    this.mqttStaleThresholdMs = 12 * 60 * 1000;
   }
 
   async init() {
@@ -325,7 +330,7 @@ class DysonPurifierClient {
   }
 
   async connectMqtt() {
-    if (!this.config.serial || !this.config.mqttPassword) return false;
+    if (this._modulePaused || !this.config.serial || !this.config.mqttPassword) return false;
     if (!this.config.ip) {
       await this.discoverInLan().catch(() => {});
     }
@@ -347,7 +352,8 @@ class DysonPurifierClient {
         protocolVersion: 3,
         protocolId: 'MQIsdp',
         connectTimeout: 5000,
-        reconnectPeriod: 30000
+        reconnectPeriod: 30000,
+        keepalive: 30
       });
 
       this.mqttClient = client;
@@ -357,12 +363,14 @@ class DysonPurifierClient {
         this.state.mqttConnected = true;
         this.state.online = true;
         this.state.lastError = null;
+        this.lastConnectAt = Date.now();
         client.subscribe(`${baseTopic}/status/current`);
         this.requestCurrentState();
         resolve(true);
       });
 
       client.on('message', (_topic, payloadBuf) => {
+        this.lastMessageAt = Date.now();
         try {
           const msg = JSON.parse(payloadBuf.toString('utf8'));
           this.handleMqttMessage(msg);
@@ -381,6 +389,33 @@ class DysonPurifierClient {
     });
   }
 
+  disconnectMqtt() {
+    if (this.mqttClient) {
+      try { this.mqttClient.end(true); } catch (_) {}
+      this.mqttClient = null;
+    }
+    this.state.mqttConnected = false;
+  }
+
+  async checkMqttHealth(nowMs = Date.now()) {
+    if (this._modulePaused || !this.state.configured || !this.state.mqttConnected) {
+      return { stale: false };
+    }
+    const refTs = this.lastMessageAt || this.lastConnectAt;
+    if (refTs && (nowMs - refTs) > this.mqttStaleThresholdMs && !this._reconnecting) {
+      console.warn(`⚠️ [Dyson MQTT] Connessione stale oltre ${Math.round(this.mqttStaleThresholdMs / 60000)}m (possibile half-open). Riavvio MQTT...`);
+      this._reconnecting = true;
+      try {
+        this.disconnectMqtt();
+        await this.connectMqtt().catch(() => false);
+      } finally {
+        this._reconnecting = false;
+      }
+      return { stale: true, reconnecting: true };
+    }
+    return { stale: false };
+  }
+
   requestCurrentState() {
     if (!this.mqttClient || !this.state.mqttConnected) return;
     const topic = `${this.config.productType}/${this.config.serial}/command`;
@@ -392,6 +427,7 @@ class DysonPurifierClient {
 
   handleMqttMessage(msg) {
     if (!msg) return;
+    this.lastMessageAt = Date.now();
     const ps = msg['product-state'] || {};
     const data = msg.data || {};
 
@@ -471,14 +507,21 @@ class DysonPurifierClient {
   }
 
   startPolling() {
+    if (this._modulePaused) return;
     if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(() => {
+    this.pollTimer = setInterval(async () => {
+      if (this._modulePaused) return;
+      const health = await this.checkMqttHealth().catch(() => ({ stale: false }));
+      if (health?.reconnecting || this._reconnecting) return;
       if (this.state.mqttConnected) {
         this.requestCurrentState();
       } else if (this.state.configured) {
         this.connectMqtt().catch(() => {});
       }
     }, 60000);
+    if (typeof this.pollTimer.unref === 'function') {
+      this.pollTimer.unref();
+    }
   }
 
   stopPolling() {
@@ -489,6 +532,15 @@ class DysonPurifierClient {
   pause() {
     this._modulePaused = true;
     this.stopPolling();
+    this.disconnectMqtt();
+  }
+
+  resume() {
+    this._modulePaused = false;
+    if (this.state.configured) {
+      this.connectMqtt().catch(() => {});
+    }
+    this.startPolling();
   }
 
   async refreshStatus() {
@@ -503,6 +555,7 @@ class DysonPurifierClient {
   getStatus() {
     return {
       ...this.state,
+      lastMessageAt: this.lastMessageAt,
       emailConfigured: Boolean(this.config.email),
       pendingChallenge: Boolean(this.pendingChallengeId)
     };
@@ -510,3 +563,4 @@ class DysonPurifierClient {
 }
 
 module.exports = new DysonPurifierClient();
+module.exports.DysonPurifierClient = DysonPurifierClient;

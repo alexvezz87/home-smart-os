@@ -110,10 +110,15 @@ class HueLocalManager extends EventEmitter {
     this.lastSyncAt = null;
     this.lastSensorSyncAt = 0;
 
+    this._modulePaused = false;
     this.sseConnected = false;
     this.sseReconnectAttempt = 0;
     this.sseReconnectTimer = null;
     this.sseRequest = null;
+    this.lastSseChunkAt = null;
+    this.sseWatchdogTimer = null;
+    this.sseWatchdogIntervalMs = 60 * 1000;
+    this.sseStaleThresholdMs = 12 * 60 * 1000;
 
     this.motionSensor = {
       motionId: null,
@@ -286,10 +291,14 @@ class HueLocalManager extends EventEmitter {
   }
 
   startPolling() {
+    if (this._modulePaused) return;
     if (this.pollInterval) clearInterval(this.pollInterval);
     this.pollInterval = setInterval(() => {
       this.syncAll().catch(() => {});
     }, 3000);
+    if (typeof this.pollInterval.unref === 'function') {
+      this.pollInterval.unref();
+    }
   }
 
   stopPolling() {
@@ -302,6 +311,15 @@ class HueLocalManager extends EventEmitter {
   pause() {
     this._modulePaused = true;
     this.stopPolling();
+    this.stopSseStream();
+  }
+
+  resume() {
+    this._modulePaused = false;
+    if (this.isPaired) {
+      this.startPolling();
+      this.startSseStream();
+    }
   }
 
   async syncAll() {
@@ -1395,7 +1413,7 @@ class HueLocalManager extends EventEmitter {
   }
 
   startSseStream() {
-    if (!this.bridgeIp || !this.apiKey) return;
+    if (this._modulePaused || !this.bridgeIp || !this.apiKey) return;
     if (this.sseRequest) {
       try { this.sseRequest.destroy(); } catch (_) {}
       this.sseRequest = null;
@@ -1417,21 +1435,31 @@ class HueLocalManager extends EventEmitter {
         'Accept': 'text/event-stream'
       }
     }, (res) => {
+      if (req !== this.sseRequest || this._modulePaused) {
+        res.resume?.();
+        return;
+      }
+
+      res.socket?.setKeepAlive?.(true, 30000);
+
       if (res.statusCode !== 200) {
         console.warn(`⚠️ [Hue SSE] Connessione rifiutata con HTTP ${res.statusCode}`);
         this.sseConnected = false;
-        res.resume();
+        res.resume?.();
         this.scheduleSseReconnect();
         return;
       }
 
       this.sseConnected = true;
       this.sseReconnectAttempt = 0;
+      this.lastSseChunkAt = Date.now();
+      this.startSseWatchdog();
       console.log(`⚡ [Hue SSE] Stream push CLIP v2 connesso a ${this.bridgeIp}/eventstream/clip/v2`);
 
       let buffer = '';
-      res.setEncoding('utf8');
+      res.setEncoding?.('utf8');
       res.on('data', (chunk) => {
+        this.lastSseChunkAt = Date.now();
         buffer += chunk;
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() || '';
@@ -1451,24 +1479,103 @@ class HueLocalManager extends EventEmitter {
       });
 
       res.on('end', () => {
+        if (req !== this.sseRequest || this._modulePaused) return;
         this.sseConnected = false;
         console.warn('⚠️ [Hue SSE] Stream terminato dal Bridge. Riconnessione programmata...');
         this.scheduleSseReconnect();
       });
+
+      res.on('error', (err) => {
+        if (req !== this.sseRequest || this._modulePaused) return;
+        this.sseConnected = false;
+        console.warn(`⚠️ [Hue SSE] Errore risposta stream (${err?.message || err}). Riconnessione programmata...`);
+        this.scheduleSseReconnect();
+      });
+
+      res.on('close', () => {
+        if (req !== this.sseRequest || this._modulePaused) return;
+        this.sseConnected = false;
+        this.scheduleSseReconnect();
+      });
+    });
+
+    this.sseRequest = req;
+
+    req.on?.('socket', (socket) => {
+      socket?.setKeepAlive?.(true, 30000);
     });
 
     req.on('error', (err) => {
+      if (req !== this.sseRequest || this._modulePaused) return;
       this.sseConnected = false;
       console.warn(`⚠️ [Hue SSE] Errore stream (${err.message}). Riconnessione programmata...`);
       this.scheduleSseReconnect();
     });
 
     req.end();
-    this.sseRequest = req;
+  }
+
+  async _probeBridgeReachable() {
+    try {
+      await axios.get(`http://${this.bridgeIp}/api/${this.apiKey}/config`, { timeout: 3000 });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async checkSseHealth(nowMs = Date.now()) {
+    if (this._modulePaused || !this.sseConnected || !this.sseRequest || !this.lastSseChunkAt) {
+      return { stale: false };
+    }
+    if ((nowMs - this.lastSseChunkAt) > this.sseStaleThresholdMs) {
+      const bridgeReachable = await this._probeBridgeReachable();
+      if (this._modulePaused || !this.sseRequest) {
+        return { stale: false };
+      }
+      console.warn(`⚠️ [Hue SSE] Stream stale oltre ${Math.round(this.sseStaleThresholdMs / 60000)}m (bridgeReachable=${bridgeReachable}). Riavvio stream...`);
+      try { this.sseRequest.destroy(); } catch (_) {}
+      this.sseRequest = null;
+      this.sseConnected = false;
+      this.scheduleSseReconnect();
+      return { stale: true, bridgeReachable, reconnecting: true };
+    }
+    return { stale: false };
+  }
+
+  startSseWatchdog() {
+    this.stopSseWatchdog();
+    if (this._modulePaused) return;
+    this.sseWatchdogTimer = setInterval(() => {
+      this.checkSseHealth().catch(() => {});
+    }, this.sseWatchdogIntervalMs);
+    if (typeof this.sseWatchdogTimer.unref === 'function') {
+      this.sseWatchdogTimer.unref();
+    }
+  }
+
+  stopSseWatchdog() {
+    if (this.sseWatchdogTimer) {
+      clearInterval(this.sseWatchdogTimer);
+      this.sseWatchdogTimer = null;
+    }
+  }
+
+  stopSseStream() {
+    this.stopSseWatchdog();
+    if (this.sseReconnectTimer) {
+      clearTimeout(this.sseReconnectTimer);
+      this.sseReconnectTimer = null;
+    }
+    if (this.sseRequest) {
+      try { this.sseRequest.destroy(); } catch (_) {}
+      this.sseRequest = null;
+    }
+    this.sseConnected = false;
   }
 
   scheduleSseReconnect() {
-    if (this.sseReconnectTimer) return;
+    if (this._modulePaused || this.sseReconnectTimer) return;
     const delayMs = Math.min(60000, 2000 * Math.pow(2, this.sseReconnectAttempt));
     this.sseReconnectAttempt = Math.min(this.sseReconnectAttempt + 1, 5);
     this.sseReconnectTimer = setTimeout(() => {
@@ -1607,6 +1714,7 @@ class HueLocalManager extends EventEmitter {
       connected: this.isPaired,
       v2Ready: Boolean(this.v2Client),
       sseConnected: this.sseConnected,
+      lastSseChunkAt: this.lastSseChunkAt,
       lightsCount: Object.keys(this.lightsById).length,
       groupsCount: Object.keys(this.groupsByName).length,
       scenesCount: this.scenes.length,
