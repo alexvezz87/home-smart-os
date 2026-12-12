@@ -163,6 +163,9 @@ module.exports = {
     for (const cam of Object.values(this.cameras)) {
       cam.online = await this.checkCameraReachable(cam);
       if (cam.online && this._eventPollingStarted && cam.ip && cam.user && cam.password) {
+        if (this._onvifAttachInFlight?.[cam.id] || this._onvifEventRecoveryInFlight?.[cam.id]) {
+          continue;
+        }
         const key = `${cam.ip}:${cam.user}`;
         const onvifCam = this._onvifCams && this._onvifCams[key];
         const termTime = onvifCam?.events?.terminationTime ? new Date(onvifCam.events.terminationTime).getTime() : null;
@@ -213,6 +216,9 @@ module.exports = {
   },
 
   async attachCameraEventWatcher(cam) {
+    this._onvifAttachInFlight = this._onvifAttachInFlight || {};
+    if (this._onvifAttachInFlight[cam?.id]) return;
+    if (cam?.id) this._onvifAttachInFlight[cam.id] = true;
     try {
       const onvifCam = await this.getOnvifCam(cam);
       if (!onvifCam) return;
@@ -302,6 +308,10 @@ module.exports = {
       console.log(`📡 [ONVIF Events] Sensore movimento/persone attivo in ascolto per: ${cam.name}`);
     } catch (e) {
       console.warn(`⚠️ [ONVIF Events] Impossibile avviare listener per ${cam.name}:`, e.message);
+    } finally {
+      if (cam?.id && this._onvifAttachInFlight) {
+        this._onvifAttachInFlight[cam.id] = false;
+      }
     }
   },
 
