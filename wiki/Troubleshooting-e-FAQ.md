@@ -100,6 +100,13 @@
 13. **`PowerOutageWatchdog`: mancato rilevamento blackout o assenza email di allerta (`#236`)**:
    - Se un'interruzione di corrente non viene rilevata, verificare che la VPN WireGuard tra VPS e Iliadbox sia attiva e che almeno i nodi 230V locali (Hue Bridge, telecamere LAN) siano configurati. Con il fix `#236` il watchdog esegue probe TCP attivi ogni `30s` ignorando lo stato Cloud MQTT Meross (`isConnected`), i flag SSE `half-open` Hue e il fallback stale Iliadbox, legge `totalWatts` e invia notifiche/email con `force: true` e fallback diretto su `EmailSender`. In **Amministrazione → Watchdog Blackout** è visibile il riepilogo `Nodi 230V: X/Y` e `Iliadbox: OK/OFF` dell'ultimo probe.
 
+14. **Stream persistenti bloccati silenziosamente (*half-open*) su Hue SSE, Telegram Long-Polling, Dyson MQTT o Meross MQTT (`#307`)**:
+   - Dopo una micro-disconnessione NAT/VPN/Wi-Fi, una socket TCP può restare apparentemente aperta senza ricevere dati. Con il miglioramento `#307`:
+     - **Philips Hue CLIP v2 SSE (`src/hue-local.js`)**: abilita TCP keep-alive (`30s`), aggiorna `lastSseChunkAt` anche sui commenti keep-alive SSE (`: ...`), gestisce `res.on('error')` / `res.on('close')` e verifica ogni `60s` (`checkSseHealth()`) se lo stream è silente da oltre `12` minuti (eseguendo probe HTTP sul Bridge e riavviando lo stream).
+     - **Telegram Long-Polling (`src/telegram-bot.js`)**: usa `AbortController` su `getUpdates`, esegue throttling dei log `polling_error` (`60s` sullo stesso codice errore, log immediato al cambio codice) con backoff esponenziale fino a `30s`, e un watchdog ogni `30s` (`checkPollingHealth()`) riavvia il polling se una richiesta resta appesa oltre `60s`, se il loop muore o se non ci sono successi da oltre `5` minuti.
+     - **Dyson HP11 MQTT (`src/dyson-purifier.js`) & Meross Cloud MQTT (`src/meross-energy.js`)**: aggiornano `lastMessageAt` ad ogni messaggio/telemetria e, se connessi ma silenti oltre `12` minuti, `checkMqttHealth()` forza la chiusura pulita (`disconnectMqtt()` / `disconnectMeross()`) e la riconnessione (con cooldown `60s` su Meross).
+     - **Modularità `#244`**: `pause()` su tutti e 4 i moduli cancella ogni timer (`poll`, `reconnect`, `watchdog`) e chiude gli stream/client persistenti senza riconnessioni in background; `resume()` li riattiva in modo pulito.
+
 
 
 

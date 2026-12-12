@@ -12630,3 +12630,249 @@ test('#304 NestCaster saluto di bentornato attivabile/disattivabile per singola 
   assert.equal((secNestSrc.match(/id="admin-nest-welcome-people-list"/g) || []).length, 1, 'admin-nest-welcome-people-list non deve essere duplicato');
   assert.equal((secNestSrc.match(/id="admin-nest-welcome-global-off-hint"/g) || []).length, 1, 'admin-nest-welcome-global-off-hint non deve essere duplicato');
 });
+
+test('Persistent Streams Watchdog & #244 Pause/Resume (#307): Hue SSE, Telegram, Dyson MQTT, Meross MQTT', async () => {
+  const https = require('https');
+  const axios = require('axios');
+  const { EventEmitter } = require('events');
+  const logger = require('../src/logger');
+  const { TelegramBotManager } = require('../src/telegram-bot');
+  const { DysonPurifierClient } = require('../src/dyson-purifier');
+  const { MerossEnergyService } = require('../src/meross-energy');
+
+  // --- 1. Philips Hue CLIP v2 SSE (HueLocalManager) ---
+  {
+    const hue = new HueLocalManager();
+    hue.stopPolling();
+    hue.stopSseStream();
+    hue.bridgeIp = '192.0.2.18';
+    hue.apiKey = 'test-hue-key-offline';
+    hue.isPaired = true;
+
+    const origHttpsRequest = https.request;
+    let keepAliveCalls = 0;
+    let fakeReq = null;
+    let fakeRes = null;
+
+    https.request = (_opts, cb) => {
+      fakeReq = new EventEmitter();
+      fakeReq.destroyed = false;
+      fakeReq.destroy = () => { fakeReq.destroyed = true; };
+      fakeReq.end = () => {
+        const fakeSocket = { setKeepAlive: (enable, delay) => { if (enable && delay >= 1000) keepAliveCalls += 1; } };
+        fakeReq.emit('socket', fakeSocket);
+        fakeRes = new EventEmitter();
+        fakeRes.statusCode = 200;
+        fakeRes.socket = fakeSocket;
+        fakeRes.setEncoding = () => {};
+        fakeRes.resume = () => {};
+        cb(fakeRes);
+      };
+      return fakeReq;
+    };
+
+    try {
+      hue.startSseStream();
+      assert.equal(hue.sseConnected, true);
+      assert.ok(keepAliveCalls >= 1, 'startSseStream deve abilitare TCP keep-alive sul socket');
+      assert.ok(hue.sseWatchdogTimer, 'startSseStream deve avviare sseWatchdogTimer');
+
+      // Keep-alive comment aggiorna lastSseChunkAt
+      hue.lastSseChunkAt = 1000;
+      fakeRes.emit('data', ': keep-alive\n\n');
+      assert.ok(hue.lastSseChunkAt > 1000, 'lastSseChunkAt deve aggiornarsi su commento SSE keep-alive');
+
+      // Errore su res schedula reconnect
+      let reconnectScheduled = 0;
+      const origSchedule = hue.scheduleSseReconnect.bind(hue);
+      hue.scheduleSseReconnect = () => {
+        reconnectScheduled += 1;
+        origSchedule();
+      };
+      fakeRes.emit('error', new Error('ECONNRESET'));
+      assert.equal(hue.sseConnected, false);
+      assert.equal(reconnectScheduled, 1, 'res.on(error) deve schedulare reconnect');
+      hue.stopSseStream();
+
+      // checkSseHealth() rileva stream stale half-open e distrugge sseRequest
+      hue.startSseStream();
+      hue._probeBridgeReachable = async () => true;
+      const staleNow = Date.now();
+      hue.lastSseChunkAt = staleNow - hue.sseStaleThresholdMs - 5000;
+      const health = await hue.checkSseHealth(staleNow);
+      assert.equal(health.stale, true);
+      assert.equal(health.bridgeReachable, true);
+      assert.equal(health.reconnecting, true);
+      assert.equal(fakeReq.destroyed, true, 'checkSseHealth deve distruggere sseRequest stale');
+      assert.equal(hue.sseConnected, false);
+
+      // pause() ferma tutto e impedisce ulteriori scheduleSseReconnect()
+      hue.startPolling();
+      hue.pause();
+      assert.equal(hue.pollInterval, null);
+      assert.equal(hue.sseRequest, null);
+      assert.equal(hue.sseReconnectTimer, null);
+      assert.equal(hue.sseWatchdogTimer, null);
+      hue.scheduleSseReconnect();
+      assert.equal(hue.sseReconnectTimer, null, 'pause() deve impedire nuovi reconnect SSE');
+    } finally {
+      hue.pause();
+      https.request = origHttpsRequest;
+    }
+  }
+
+  // --- 2. Telegram Bot Long-Polling (TelegramBotManager) ---
+  {
+    const tg = new TelegramBotManager();
+    tg.token = '123456:TEST_TOKEN_OFFLINE';
+    tg.polling = true;
+    tg.pollingStartedAt = 1000;
+
+    const origWarn = logger.warn;
+    const origAxiosGet = axios.get;
+    const warnCalls = [];
+    logger.warn = (msg, meta, cat) => { warnCalls.push({ msg, meta, cat }); };
+
+    try {
+      // Throttling errori ripetuti + log immediato al cambio codice errore
+      tg.handlePollingError({ response: { status: 409 }, message: '409 Conflict' }, 10_000);
+      tg.handlePollingError({ response: { status: 409 }, message: '409 Conflict' }, 20_000);
+      tg.handlePollingError({ response: { status: 409 }, message: '409 Conflict' }, 30_000);
+      assert.equal(warnCalls.filter(w => w.msg === 'polling_error').length, 1, 'Errori ripetuti 409 devono essere throttled');
+
+      tg.handlePollingError({ code: 'ETIMEDOUT', message: 'timeout' }, 35_000);
+      assert.equal(warnCalls.filter(w => w.msg === 'polling_error').length, 2, 'Cambio codice errore deve loggare subito');
+
+      // checkPollingHealth() su richiesta appesa oltre pollHangThresholdMs
+      tg.stopPolling();
+      tg.polling = true;
+      tg.pollInFlight = true;
+      tg.lastPollStartedAt = 1000;
+      let aborted = false;
+      tg._pollAbortController = { abort: () => { aborted = true; } };
+      let restartedReasons = [];
+      const origRestart = tg.restartPolling.bind(tg);
+      tg.restartPolling = (reason) => {
+        restartedReasons.push(reason);
+        return origRestart(reason);
+      };
+
+      // Evita richieste reali durante startPolling() chiamato da restartPolling()
+      axios.get = async () => new Promise(() => {});
+      const hangRes = tg.checkPollingHealth(1000 + tg.pollHangThresholdMs + 2000);
+      assert.equal(hangRes.action, 'restarted');
+      assert.equal(hangRes.reason, 'poll_request_hang');
+      assert.equal(aborted, true, 'Richiesta appesa deve essere abortita via AbortController');
+
+      // checkPollingHealth() su loop morto (!pollInFlight && !pollTimer)
+      tg.stopPolling();
+      tg.polling = true;
+      tg.pollInFlight = false;
+      tg.pollTimer = null;
+      const deadRes = tg.checkPollingHealth(Date.now());
+      assert.equal(deadRes.action, 'restarted');
+      assert.equal(deadRes.reason, 'poll_loop_dead');
+
+      // pause() annulla pollTimer, pollWatchdogTimer e _pollAbortController
+      let pauseAborted = false;
+      tg._pollAbortController = { abort: () => { pauseAborted = true; } };
+      tg.pause();
+      assert.equal(tg.polling, false);
+      assert.equal(tg.pollTimer, null);
+      assert.equal(tg.pollWatchdogTimer, null);
+      assert.equal(pauseAborted, true);
+    } finally {
+      tg.pause();
+      logger.warn = origWarn;
+      axios.get = origAxiosGet;
+    }
+  }
+
+  // --- 3. Dyson HP11 MQTT Locale (DysonPurifierClient) ---
+  {
+    const dyson = new DysonPurifierClient();
+    dyson.config.serial = 'DYSON-TEST-SERIAL';
+    dyson.config.mqttPassword = 'test-mqtt-password';
+    dyson.config.ip = '192.0.2.50';
+    dyson.state.configured = true;
+    dyson.state.mqttConnected = true;
+
+    let ended = false;
+    dyson.mqttClient = { end: () => { ended = true; } };
+
+    // handleMqttMessage() aggiorna lastMessageAt
+    assert.equal(dyson.lastMessageAt, null);
+    dyson.handleMqttMessage({ msg: 'CURRENT-STATE', 'product-state': { fpwr: 'ON' } });
+    assert.ok(typeof dyson.lastMessageAt === 'number' && dyson.lastMessageAt > 0);
+
+    // checkMqttHealth() forza disconnectMqtt() + connectMqtt() se stale
+    let connectCalls = 0;
+    dyson.connectMqtt = async () => {
+      connectCalls += 1;
+      dyson.state.mqttConnected = true;
+      return true;
+    };
+    const nowMs = Date.now();
+    dyson.lastMessageAt = nowMs - dyson.mqttStaleThresholdMs - 5000;
+    const dysonHealth = await dyson.checkMqttHealth(nowMs);
+    assert.equal(dysonHealth.stale, true);
+    assert.equal(ended, true, 'checkMqttHealth deve chiamare disconnectMqtt()');
+    assert.equal(connectCalls, 1, 'checkMqttHealth deve chiamare connectMqtt()');
+
+    // pause() chiude mqttClient e azzera pollTimer
+    let pauseEnded = false;
+    dyson.mqttClient = { end: () => { pauseEnded = true; } };
+    dyson.startPolling();
+    assert.ok(dyson.pollTimer);
+    dyson.pause();
+    assert.equal(pauseEnded, true);
+    assert.equal(dyson.mqttClient, null);
+    assert.equal(dyson.pollTimer, null);
+  }
+
+  // --- 4. Meross Cloud MQTT (MerossEnergyService) ---
+  {
+    const merossSvc = new MerossEnergyService();
+    merossSvc.isConfigured = true;
+    merossSvc.isConnected = true;
+
+    let disconnectedAll = false;
+    merossSvc.meross = {
+      disconnectAll: () => { disconnectedAll = true; },
+      removeAllListeners: () => {}
+    };
+
+    // lastMessageAt aggiornato su risposta telemetria
+    assert.equal(merossSvc.lastMessageAt, null);
+    merossSvc.queryDeviceElectricity('dev-1', {
+      getControlElectricity: (cb) => cb(null, { electricity: { power: 15000, voltage: 2300, current: 650 } })
+    }, 'Presa Test');
+    assert.ok(typeof merossSvc.lastMessageAt === 'number' && merossSvc.lastMessageAt > 0);
+
+    // checkMqttHealth() chiama reconnectMeross() rispettando cooldown
+    let reconnectCount = 0;
+    merossSvc.reconnectMeross = () => {
+      reconnectCount += 1;
+      return true;
+    };
+    const baseNow = Date.now();
+    merossSvc.lastMessageAt = baseNow - merossSvc.mqttStaleThresholdMs - 5000;
+    const firstCheck = merossSvc.checkMqttHealth(baseNow);
+    assert.equal(firstCheck.stale, true);
+    assert.equal(reconnectCount, 1);
+
+    // Entro cooldown non deve riconnettere di nuovo
+    const secondCheck = merossSvc.checkMqttHealth(baseNow + 10_000);
+    assert.equal(secondCheck.stale, false);
+    assert.equal(reconnectCount, 1);
+
+    // pause() ferma pollInterval e disconnette client Meross
+    merossSvc.startPolling();
+    assert.ok(merossSvc.pollInterval);
+    merossSvc.pause();
+    assert.equal(merossSvc.pollInterval, null);
+    assert.equal(disconnectedAll, true);
+    assert.equal(merossSvc.meross, null);
+    assert.equal(merossSvc.isConnected, false);
+  }
+});
