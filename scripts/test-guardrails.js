@@ -12427,6 +12427,60 @@ test('#303 adminStore runPostRenderHooks(system) chiama loadBackbonePanels per f
   assert.ok(snippet.includes('loadBackbonePanels'), 'tabId === system deve chiamare loadBackbonePanels() per caricare /api/ai/status');
 });
 
+test('#306 camera-ptz-onvif.provider auto-recovery su eventsError e terminationTime scaduta', async () => {
+  const EventEmitter = require('events');
+  const onvifProvider = require('../src/security/camera-ptz-onvif.provider');
+
+  let createCalls = 0;
+  const createdCams = [];
+  const cam = {
+    id: 'cam-test-salone',
+    name: 'Salone 4k',
+    room: 'Salone',
+    ip: '192.0.2.10',
+    user: 'tester',
+    password: 'secret',
+    online: true
+  };
+
+  const mockCtx = {
+    ...onvifProvider,
+    cameras: { [cam.id]: cam },
+    _eventPollingStarted: true,
+    _onvifCams: {},
+    checkCameraReachable: async () => true,
+    getOnvifCam: async (c) => {
+      const key = `${c.ip}:${c.user}`;
+      if (mockCtx._onvifCams[key]) return mockCtx._onvifCams[key];
+      createCalls++;
+      const emitter = new EventEmitter();
+      emitter.events = { terminationTime: new Date(Date.now() + 120000) };
+      mockCtx._onvifCams[key] = emitter;
+      createdCams.push(emitter);
+      return emitter;
+    }
+  };
+
+  await mockCtx.attachCameraEventWatcher(cam);
+  assert.equal(createCalls, 1);
+  assert.equal(createdCams[0]._homeOsEventsAttached, true);
+
+  // Simula errore PullPoint (eventsError) -> marca _eventsErrorPending e ripristina su refreshCamerasReachability
+  createdCams[0].emit('eventsError', new Error('PullPoint failed'));
+  assert.equal(createdCams[0]._eventsErrorPending, true);
+
+  await mockCtx.refreshCamerasReachability();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(createCalls, 2, 'refreshCamerasReachability deve ricreare il client ONVIF dopo eventsError');
+  assert.equal(createdCams[1]._eventsErrorPending, false);
+
+  // Simula terminationTime scaduta da > 90s senza eventsError -> ripristina comunque
+  createdCams[1].events.terminationTime = new Date(Date.now() - 120000);
+  await mockCtx.refreshCamerasReachability();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(createCalls, 3, 'refreshCamerasReachability deve ripristinare anche su terminationTime scaduta > 90s');
+});
+
 test('#304 NestCaster saluto di bentornato attivabile/disattivabile per singola persona', async () => {
   const fs = require('fs');
   const path = require('path');
