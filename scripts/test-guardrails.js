@@ -13257,3 +13257,28 @@ test('Shelly BLU Door/Window BTHome (#278): deduplica packet_id, stato porta, al
     svc.pause();
   }
 });
+
+test('#311 FloorplanEngine.buildPinVisualMeta gestisce shellyDoorId con subBadge (nessun ReferenceError badgeText)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const fpSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'floorplan.js'), 'utf8');
+  const sandbox = {
+    window: { addEventListener: () => {}, setInterval: () => 0, clearInterval: () => {} },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '' }),
+      head: { appendChild: () => {} }
+    },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    requestAnimationFrame: () => {}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fpSrc + '\nthis.__FloorplanEngine = FloorplanEngine;', sandbox);
+  const inst = new sandbox.__FloorplanEngine();
+
+  const openMeta = inst.buildPinVisualMeta({ category: 'sensor', shellyDoorId: 'porta_ingresso', isOpen: true }, false);
+  assert.equal(openMeta.subBadge, 'APERTA');
+  const closedMeta = inst.buildPinVisualMeta({ category: 'sensor', shellyDoorId: 'porta_ingresso', isOpen: false }, false);
+  assert.equal(closedMeta.subBadge, 'CHIUSA');
+});
