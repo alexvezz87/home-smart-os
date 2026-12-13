@@ -210,14 +210,17 @@ class ShellyBthomeService {
 
       const notifier = this._resolveDep('notifier', './notifier');
       const msg = `⚠️ ${door.name} (${door.room}) lasciata aperta da oltre ${mins} minuti.`;
-      if (typeof notifier?.notify === 'function') {
-        notifier.notify({
-          category: 'security',
-          severity: 'warning',
-          title: 'Porta Aperta',
-          message: msg,
-          sourceKey: `shelly-door-open:${door.id}`
-        }).catch(() => {});
+      const notifPayload = {
+        level: 'warning',
+        category: 'security',
+        title: 'Porta Aperta',
+        message: msg,
+        dedupKey: `shelly-door-open:${door.id}`
+      };
+      if (typeof notifier?.send === 'function') {
+        notifier.send(notifPayload).catch(() => {});
+      } else if (typeof notifier?.notify === 'function') {
+        notifier.notify({ ...notifPayload, severity: 'warning', sourceKey: notifPayload.dedupKey }).catch(() => {});
       } else {
         console.warn(`🚪 [Shelly BTHome] ${msg}`);
       }
@@ -266,15 +269,18 @@ class ShellyBthomeService {
       const notifier = this._resolveDep('notifier', './notifier');
 
       const alertMsg = `🚨 ALLARME PORTA: ${door.name} (${door.room}) aperta mentre la casa è in modalità Fuori Casa!`;
-      if (typeof notifier?.notify === 'function') {
-        await notifier.notify({
-          category: 'security',
-          severity: 'critical',
-          title: `Apertura ${door.name}`,
-          message: alertMsg,
-          force: true,
-          sourceKey: `shelly-door-away:${door.id}`
-        }).catch(() => {});
+      const alertPayload = {
+        level: 'critical',
+        category: 'security',
+        title: `Apertura ${door.name}`,
+        message: alertMsg,
+        force: true,
+        dedupKey: `shelly-door-away:${door.id}`
+      };
+      if (typeof notifier?.send === 'function') {
+        await notifier.send(alertPayload).catch(() => {});
+      } else if (typeof notifier?.notify === 'function') {
+        await notifier.notify({ ...alertPayload, severity: 'critical', sourceKey: alertPayload.dedupKey }).catch(() => {});
       }
 
       if (typeof securitySystem?.captureSnapshot === 'function') {
@@ -329,8 +335,10 @@ class ShellyBthomeService {
     const nowMs = this._nowFn();
     this._pruneSeenPackets(nowMs);
 
+    const hasWindow = payload?.window !== undefined || payload?.open !== undefined;
     if (payload?.packet_id !== undefined && payload?.packet_id !== null) {
-      const dedupKey = `${normMac || door.id}:${payload.packet_id}`;
+      const winKey = hasWindow ? String(Boolean(payload?.window ?? payload?.open)) : 'meta';
+      const dedupKey = `${normMac || door.id}:${payload.packet_id}:${winKey}`;
       const seenExp = this._seenPackets.get(dedupKey);
       if (seenExp && seenExp > nowMs) {
         return { success: true, deduplicated: true, doorId: door.id };
@@ -356,7 +364,10 @@ class ShellyBthomeService {
       : (prev?.rssi ?? null);
 
     const gatewayHost = payload?.gatewayHost || payload?.gateway || prev?.gatewayHost || null;
-    const nowIso = new Date(nowMs).toISOString();
+    const eventTsNum = payload?.ts !== undefined && payload?.ts !== null && Number.isFinite(Number(payload.ts)) && Number(payload.ts) > 0
+      ? Number(payload.ts)
+      : nowMs;
+    const nowIso = new Date(eventTsNum).toISOString();
     const wasOpen = prev ? Boolean(prev.isOpen) : null;
 
     const nextState = {
@@ -370,6 +381,7 @@ class ShellyBthomeService {
       rotationDeg,
       rssi,
       gatewayHost,
+      lastPacketId: payload?.packet_id ?? prev?.lastPacketId ?? null,
       lastEventAt: nowIso,
       lastOpenedAt: (isOpen && wasOpen !== true) ? nowIso : (prev?.lastOpenedAt || null),
       lastClosedAt: (!isOpen && wasOpen === true) ? nowIso : (prev?.lastClosedAt || null)
@@ -412,11 +424,13 @@ class ShellyBthomeService {
     const updates = [];
 
     for (const gw of gateways) {
+      if (this._paused) return updates;
       try {
         const res = await this.http.get(
           `http://${gw.host}/rpc/Shelly.GetComponents?include=["config","status"]`,
           { timeout: RPC_TIMEOUT_MS }
         );
+        if (this._paused) return updates;
         const components = Array.isArray(res?.data?.components) ? res.data.components : [];
         const bthomeDevices = components.filter((c) => String(c.key || '').startsWith('bthomedevice:'));
         const bthomeSensors = components.filter((c) => String(c.key || '').startsWith('bthomesensor:'));
@@ -429,12 +443,22 @@ class ShellyBthomeService {
           const batterySensor = devSensors.find((s) => s.config?.obj_id === 1);
           const rotationSensor = devSensors.find((s) => s.config?.obj_id === 63);
 
+          const doorCfg = (this.config.doors || []).find((d) => d.enabled !== false && normalizeMac(d.mac) === mac);
+          const prev = doorCfg ? this.doorStates.get(doorCfg.id) : null;
+          const devPacketId = dev.status?.packet_id ?? null;
+          const windowVal = windowSensor?.status?.value;
+          const sameWindow = windowVal === undefined || (prev && Boolean(windowVal) === Boolean(prev.isOpen));
+          if (prev && devPacketId !== null && prev.lastPacketId === devPacketId && sameWindow) {
+            continue;
+          }
+
           const payload = {
             mac,
             gatewayHost: gw.host,
             rssi: dev.status?.rssi ?? null,
-            packet_id: dev.status?.packet_id ?? null,
-            ...(windowSensor?.status?.value !== undefined ? { window: Boolean(windowSensor.status.value) } : {}),
+            packet_id: devPacketId,
+            ts: dev.status?.last_updated_ts ? Number(dev.status.last_updated_ts) * 1000 : undefined,
+            ...(windowVal !== undefined ? { window: Boolean(windowVal) } : {}),
             ...(batterySensor?.status?.value !== undefined ? { battery: Number(batterySensor.status.value) } : {}),
             ...(rotationSensor?.status?.value !== undefined ? { rotation: Number(rotationSensor.status.value) } : {})
           };
@@ -455,19 +479,30 @@ class ShellyBthomeService {
       `var WEBHOOK_URL = ${JSON.stringify(targetUrl)};`,
       `var WEBHOOK_SECRET = ${JSON.stringify(cleanSecret)};`,
       'var stateByAddr = {};',
+      'var timersByAddr = {};',
       '',
-      'function sendDoorEvent(addr, patch) {',
+      'function flushDoorEvent(addr) {',
+      '  if (!addr || !stateByAddr[addr]) return;',
+      '  Shelly.call("HTTP.Request", {',
+      '    method: "POST",',
+      '    url: WEBHOOK_URL,',
+      '    headers: { "Content-Type": "application/json", "X-Shelly-Secret": WEBHOOK_SECRET },',
+      '    body: JSON.stringify(stateByAddr[addr])',
+      '  });',
+      '}',
+      '',
+      'function queueDoorEvent(addr, patch, shouldSend) {',
       '  if (!addr) return;',
       '  var key = String(addr).toLowerCase();',
       '  if (!stateByAddr[key]) stateByAddr[key] = { mac: key };',
       '  for (var k in patch) {',
       '    if (patch.hasOwnProperty(k)) stateByAddr[key][k] = patch[k];',
       '  }',
-      '  Shelly.call("HTTP.Request", {',
-      '    method: "POST",',
-      '    url: WEBHOOK_URL,',
-      '    headers: { "Content-Type": "application/json", "X-Shelly-Secret": WEBHOOK_SECRET },',
-      '    body: JSON.stringify(stateByAddr[key])',
+      '  if (!shouldSend) return;',
+      '  if (timersByAddr[key]) Timer.clear(timersByAddr[key]);',
+      '  timersByAddr[key] = Timer.set(200, false, function () {',
+      '    timersByAddr[key] = null;',
+      '    flushDoorEvent(key);',
       '  });',
       '}',
       '',
@@ -482,12 +517,12 @@ class ShellyBthomeService {
       '      else if (cfg.obj_id === 1) patch.battery = Number(ev.delta.value);',
       '      else if (cfg.obj_id === 63) patch.rotation = Number(ev.delta.value);',
       '      else return;',
-      '      sendDoorEvent(cfg.addr, patch);',
+      '      queueDoorEvent(cfg.addr, patch, true);',
       '    });',
       '  } else if (ev.component.indexOf("bthomedevice:") === 0 && ev.delta && ev.delta.packet_id !== undefined) {',
       '    Shelly.call("BTHomeDevice.GetConfig", { id: ev.id }, function (cfg) {',
       '      if (!cfg || !cfg.addr) return;',
-      '      sendDoorEvent(cfg.addr, { packet_id: ev.delta.packet_id, rssi: ev.delta.rssi });',
+      '      queueDoorEvent(cfg.addr, { packet_id: ev.delta.packet_id, rssi: ev.delta.rssi }, false);',
       '    });',
       '  }',
       '});'

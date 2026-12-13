@@ -13091,7 +13091,7 @@ test('Shelly BLU Door/Window BTHome (#278): deduplica packet_id, stato porta, al
       getActiveTrustedGuests: () => []
     },
     notifier: {
-      notify: async (payload) => {
+      send: async (payload) => {
         notifiedAlerts.push(payload);
       }
     },
@@ -13145,11 +13145,12 @@ test('Shelly BLU Door/Window BTHome (#278): deduplica packet_id, stato porta, al
     assert.equal(openRes.door.rotationDeg, 28);
     assert.equal(doorEvents.length, 1);
     assert.equal(notifiedAlerts.length, 1);
-    assert.equal(notifiedAlerts[0].severity, 'critical');
+    assert.equal(notifiedAlerts[0].level, 'critical');
+    assert.equal(notifiedAlerts[0].dedupKey, 'shelly-door-away:porta_ingresso');
     assert.equal(capturedSnapshots.length, 1);
     assert.equal(welcomeFlushed, 1);
 
-    // 3. Deduplica stesso packet_id entro 15s
+    // 3. Deduplica stesso packet_id + window identico entro 15s; evento metadati o window diverso non viene scartato
     const dupRes = await svc.handleBthomeEvent({
       mac: 'aa:bb:cc:dd:ee:ff',
       window: true,
@@ -13159,8 +13160,29 @@ test('Shelly BLU Door/Window BTHome (#278): deduplica packet_id, stato porta, al
     assert.equal(dupRes.deduplicated, true);
     assert.equal(doorEvents.length, 1);
 
-    // 4. Chiusura porta
+    const metaFirst = await svc.handleBthomeEvent({
+      mac: 'aa:bb:cc:dd:ee:ff',
+      rssi: -61,
+      packet_id: 1015
+    }, 'test-secret-offline');
+    assert.equal(metaFirst.deduplicated, false);
+    const windowAfterMeta = await svc.handleBthomeEvent({
+      mac: 'aa:bb:cc:dd:ee:ff',
+      window: false,
+      packet_id: 1015
+    }, 'test-secret-offline');
+    assert.equal(windowAfterMeta.deduplicated, false);
+    assert.equal(windowAfterMeta.door.isOpen, false);
+
+    // 4. Chiusura porta (riapertura poi chiusura) + reconcileFromGateways() skippa packet_id invariato
     nowMs += 5000;
+    const reopenRes = await svc.handleBthomeEvent({
+      mac: 'aa:bb:cc:dd:ee:ff',
+      window: true,
+      packet_id: 1019
+    }, 'test-secret-offline');
+    assert.equal(reopenRes.door.isOpen, true);
+    nowMs += 2000;
     const closeRes = await svc.handleBthomeEvent({
       mac: 'aa:bb:cc:dd:ee:ff',
       window: false,
@@ -13171,12 +13193,32 @@ test('Shelly BLU Door/Window BTHome (#278): deduplica packet_id, stato porta, al
     assert.equal(closeRes.success, true);
     assert.equal(closeRes.door.isOpen, false);
     assert.equal(closeRes.door.batteryPct, 93);
-    assert.equal(doorEvents.length, 2);
+    assert.equal(closeRes.door.lastPacketId, 102);
 
-    // 5. Generatore script BTHome per Shelly Gen3
+    const savedLastEventAt = svc.getDoorState('porta_ingresso').lastEventAt;
+    svc.deps.shellyEnergy = {
+      config: { devices: [{ id: 'gw1', host: '192.0.2.59', enabled: true }] }
+    };
+    svc.http = {
+      get: async () => ({
+        data: {
+          components: [
+            { key: 'bthomedevice:200', config: { addr: 'aa:bb:cc:dd:ee:ff' }, status: { packet_id: 102, rssi: -60 } },
+            { key: 'bthomesensor:202', config: { addr: 'aa:bb:cc:dd:ee:ff', obj_id: 45 }, status: { value: false } }
+          ]
+        }
+      })
+    };
+    const recUpdates = await svc.reconcileFromGateways();
+    assert.equal(recUpdates.length, 0, 'reconcileFromGateways deve saltare packet_id invariato');
+    assert.equal(svc.getDoorState('porta_ingresso').lastEventAt, savedLastEventAt);
+
+    // 5. Generatore script BTHome per Shelly Gen3 (con debounce Timer.set)
     const scriptText = svc.buildGatewayScript('http://192.0.2.10:3000/api/shelly/bthome-event', 'test-secret-offline');
     assert.ok(scriptText.includes('Shelly.addStatusHandler'), 'Script deve usare Shelly.addStatusHandler');
     assert.ok(scriptText.includes('bthomesensor:'), 'Script deve gestire componenti bthomesensor:*');
+    assert.ok(scriptText.includes('Timer.set(200'), 'Script deve usare debounce Timer.set(200)');
+    assert.ok(scriptText.includes('false);'), 'bthomedevice:* non deve inviare HTTP direttamente (shouldSend=false)');
 
     // 6. Conformità #244 pause() / resume()
     svc.start();

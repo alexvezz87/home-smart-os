@@ -341,6 +341,25 @@ class FloorplanEngine {
           }
         } catch (_) {}
       });
+      es.addEventListener('shelly:door:changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const doorPin = pins.find((p) => p.shellyDoorId && p.shellyDoorId === d.id);
+          if (!doorPin) return;
+          doorPin.isOpen = Boolean(d.isOpen);
+          doorPin.isOn = Boolean(d.isOpen);
+          doorPin.online = true;
+          doorPin.statusLabel = doorPin.isOpen ? 'Porta Aperta' : 'Porta Chiusa';
+          if (d.batteryPct !== undefined) doorPin.batteryPct = d.batteryPct;
+          if (d.rotationDeg !== undefined) doorPin.rotationDeg = d.rotationDeg;
+          if (d.ts) doorPin.lastEventAt = d.ts;
+          this.render();
+        } catch (_) {}
+      });
       es.addEventListener('notifications:updated', () => {
         window.notificationsManager?.refreshBadgeAndFeed(true);
       });

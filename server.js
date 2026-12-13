@@ -303,7 +303,7 @@ async function bootstrap() {
   bgInit(modOn('cinema_media'), () => services.samsungTvLocal.init(), 'Samsung TV Local');
   bgInit(modOn('cinema_media'), () => services.smartthings.init(), 'SmartThings');
   bgInit(modOn('twinkly'), () => services.twinklyLocal.init(), 'Twinkly');
-  services.serviceStatus.init(services).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
+  services.serviceStatus.init({ ...services, db }).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
   if (modOn('meross_plugs')) services.merossEnergy.init();
   bgInit(modOn('shelly_energy'), () => services.shellyEnergy.init(), 'ShellyEnergy');
   bgInit(modOn('shelly_door_sensor'), () => services.shellyBthome.init(services), 'ShellyBthome');
