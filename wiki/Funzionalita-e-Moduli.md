@@ -34,6 +34,7 @@ Il backend di **Home Smart OS** è strutturato in moduli indipendenti all'intern
 | **Stato Servizi (Statuspage)** | `src/service-status.js` | Aggregatore stato normalizzato (`operational`, `degraded`, `auth_expired`, `outage`), storico 36 tacche uptime su TiDB e feed incidenti (`GET /api/system/status`). |
 | **Event Logger** | `src/event-logger.js` | Registrazione centralizzata degli eventi operativi, sicurezza ed energia con bridge verso `logger.js` e TiDB. |
 | **Resilienza Stream Persistenti (`#307`)** | `src/hue-local.js`, `src/telegram-bot.js`, `src/dyson-purifier.js`, `src/meross-energy.js` | Watchdog anti-half-open (`12m` SSE/MQTT, `60s` hang / `5m` stale su Telegram `getUpdates`), TCP/MQTT keep-alive `30s`, error handler completi con backoff/throttling e `pause()`/`resume()` non distruttivo (`#244`). |
+| **Shelly Gen3 (RPC LAN & Cappa Cucina)** | `src/shelly-energy.js`, `src/routes/shelly.js` | Infrastruttura LAN locale per dispositivi **Shelly Gen3** configurabili su TiDB (`shelly-devices-config`, `host` vuoto di default per sicurezza repo pubblico), primo nodo **Presa Cappa Cucina** (`Pin #59`), polling RPC `Switch.GetStatus?id=0` con invio a `electricityHistory` (`source: 'shelly'`, `totalCounterWh`), somma su carico casa `indoorLoadW`, protezione `alwaysOn` + `powerCutProtected`, toggle switch e pannello Admin `[data-admin-card="shelly-gen3"]` (`#244`). |
 
 ---
 

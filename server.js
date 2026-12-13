@@ -22,6 +22,7 @@ const registerEvClimateEnergyRoutes = require('./src/routes/ev-climate-energy.ro
 const registerSecurityVisionNestRoutes = require('./src/routes/security-vision-nest.routes');
 const registerMailNotificationsRoutes = require('./src/routes/mail-notifications.routes');
 const registerAdminSystemRoutes = require('./src/routes/admin-system.routes');
+const registerShellyRoutes = require('./src/routes/shelly');
 
 // Protezione globale contro eccezioni o rejection non gestite in driver terzi o websocket
 process.on('uncaughtException', (err) => {
@@ -71,6 +72,7 @@ const services = {
   sandboxManager: null,
   eventLogger: null,
   merossEnergy: null,
+  shellyEnergy: null,
   securitySystem: null,
   hueLocal: null, hueSyncBox: null, samsungSoundbar: null, samsungTvLocal: null, smartthings: null, twinklyLocal: null,
   spatialEngine: null, evClimateHub: null, geminiVision: null, pantumPrinter: null,
@@ -181,6 +183,7 @@ registerEvClimateEnergyRoutes(app, services);
 registerSecurityVisionNestRoutes(app, services);
 registerMailNotificationsRoutes(app, services);
 registerAdminSystemRoutes(app, services);
+registerShellyRoutes(app, services);
 
 // Avvio server con supporto WebSocket e Multiplexing Dual HTTP/HTTPS su singola porta
 const tcpServer = net.createServer((socket) => {
@@ -225,6 +228,7 @@ async function bootstrap() {
   services.sandboxManager = require('./src/sandbox-manager');
   services.eventLogger = require('./src/event-logger');
   services.merossEnergy = require('./src/meross-energy');
+  services.shellyEnergy = require('./src/shelly-energy');
   services.electricityArchiver = require('./src/electricity-archiver');
   services.electricityHistory = require('./src/electricity-history');
   services.securitySystem = require('./src/security-system');
@@ -301,7 +305,7 @@ async function bootstrap() {
   bgInit(modOn('twinkly'), () => services.twinklyLocal.init(), 'Twinkly');
   services.serviceStatus.init({
     db, aiGateway: services.aiGateway, iliadboxClient: services.iliadboxClient, mcp: services.mcp,
-    hueLocal: services.hueLocal, merossEnergy: services.merossEnergy, evClimateHub: services.evClimateHub,
+    hueLocal: services.hueLocal, merossEnergy: services.merossEnergy, shellyEnergy: services.shellyEnergy, evClimateHub: services.evClimateHub,
     securitySystem: services.securitySystem, dysonPurifier: services.dysonPurifier, haierAc: services.haierAc,
     lgThinq: services.lgThinq, pantumPrinter: services.pantumPrinter, samsungTvLocal: services.samsungTvLocal, smartthings: services.smartthings,
     volvoTripsSync: services.volvoTripsSync, wallboxSync: services.wallboxSync,
@@ -311,6 +315,7 @@ async function bootstrap() {
     moduleRegistry: services.moduleRegistry
   }).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
   if (modOn('meross_plugs')) services.merossEnergy.init();
+  bgInit(modOn('shelly_energy'), () => services.shellyEnergy.init(), 'ShellyEnergy');
   if (modOn('hue_lights')) services.hueLocal.init();
   services.securitySystem.initHueSentinel(services.hueLocal, services.iliadboxClient);
   bgInit(true, () => services.webPushManager.init(), 'WebPush');
@@ -332,7 +337,7 @@ async function bootstrap() {
   bgInit(modOn('calendar_hub'), () => services.calendarHub.init({ gmailHub: services.gmailHub, deliveryBillingParser: services.deliveryBillingParser, notifier: services.notifier }), 'CalendarHub');
   bgInit(true, () => services.emailSender.init(), 'EmailSender');
   services.powerWatchdog.init({
-    iliadboxClient: services.iliadboxClient, hueLocal: services.hueLocal, merossEnergy: services.merossEnergy,
+    iliadboxClient: services.iliadboxClient, hueLocal: services.hueLocal, merossEnergy: services.merossEnergy, shellyEnergy: services.shellyEnergy,
     evClimateHub: services.evClimateHub, securitySystem: services.securitySystem, notifier: services.notifier,
     emailSender: services.emailSender, eventBus: services.eventBus, moduleRegistry: services.moduleRegistry
   }).catch((err) => console.warn('⚠️ [PowerWatchdog] Init background:', err.message));

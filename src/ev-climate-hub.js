@@ -5,6 +5,10 @@ const axios = require('axios');
 const WebSocket = require('ws');
 const eventLogger = require('./event-logger');
 const merossEnergy = require('./meross-energy');
+let shellyEnergy = null;
+try {
+  shellyEnergy = require('./shelly-energy');
+} catch (_) {}
 const db = require('./db');
 const dolomitiBillsSync = require('./dolomiti-bills-sync');
 
@@ -341,7 +345,8 @@ class EvClimateHub {
 
   getUnifiedStatus(homeSnapshot = null) {
     const merossStatus = typeof merossEnergy.getStatus === 'function' ? merossEnergy.getStatus() : {};
-    const housePlugsWatts = Number(homeSnapshot?.energySummary?.totalPowerW || merossStatus?.totalPowerW || 0);
+    const shellyWatts = typeof shellyEnergy?.getTotalPowerW === 'function' ? Number(shellyEnergy.getTotalPowerW() || 0) : 0;
+    const housePlugsWatts = Number(homeSnapshot?.energySummary?.totalPowerW || merossStatus?.totalPowerW || 0) + shellyWatts;
     const wallboxWatts = this.wallboxState.connected && this.wallboxState.isCharging
       ? Number(this.wallboxState.powerW || 0)
       : 0;

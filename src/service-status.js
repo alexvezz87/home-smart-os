@@ -265,6 +265,31 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const shellySvc = modules.shellyEnergy;
+  const shellySt = safeCall(() => shellySvc?.getStatus?.(), null);
+  let shellyStatus = 'degraded';
+  let shellyDetail = 'Nessun dispositivo Shelly Gen3 configurato';
+  if (shellySt) {
+    if (shellySt.configuredCount === 0) {
+      shellyStatus = 'unconfigured';
+      shellyDetail = 'Nessun host Shelly Gen3 configurato';
+    } else if (shellySt.onlineCount > 0) {
+      shellyStatus = 'operational';
+      shellyDetail = `${shellySt.onlineCount}/${shellySt.configuredCount} dispositivi online (${Math.round(shellySt.totalPowerW || 0)}W)`;
+    } else {
+      shellyStatus = 'degraded';
+      shellyDetail = `0/${shellySt.configuredCount} dispositivi raggiungibili in LAN`;
+    }
+  }
+  services.push({
+    id: 'shelly',
+    category: 'lan',
+    name: 'Shelly Gen3 (RPC LAN)',
+    status: shellyStatus,
+    detail: shellyDetail,
+    actionArea: 'admin'
+  });
+
   const evHub = modules.evClimateHub;
   const evUnified = modules.evUnified || safeCall(() => evHub?.getUnifiedStatus?.(), null);
 

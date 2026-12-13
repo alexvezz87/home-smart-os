@@ -182,6 +182,21 @@ const MODULES_CATALOG = [
     adminCard: 'meross-plugs'
   },
   {
+    id: 'shelly_energy',
+    name: 'Shelly Gen3 (RPC LAN)',
+    description: 'Dispositivi Shelly Gen3 in LAN locale (es. Presa Cappa Cucina), telemetria Watt/Wh e controllo switch.',
+    icon: 'fa-bolt',
+    group: 'energy',
+    tier: 'ecosystem',
+    toggleable: true,
+    pins: [59],
+    serviceStatusIds: ['shelly'],
+    aiTools: [],
+    serviceKeys: ['shellyEnergy'],
+    adminTab: 'energy',
+    adminCard: 'shelly-gen3'
+  },
+  {
     id: 'dolomiti_bills',
     name: 'Bollette Dolomiti Energia',
     description: 'Sincronizzazione Google Drive fatture luce/gas e analisi costi energetici.',

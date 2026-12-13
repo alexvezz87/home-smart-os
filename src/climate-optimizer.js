@@ -420,6 +420,12 @@ class ClimateOptimizer {
     const merossRaw = merossStatus?.totalWatts ?? merossStatus?.totalPowerW ?? unified?.loadBalance?.houseWatts ?? 0;
     const merossPlugsW = Number.isFinite(Number(merossRaw)) ? Math.max(0, Number(merossRaw)) : 0;
 
+    const shellyEnergySvc = this._resolveDep('shellyEnergy', './shelly-energy');
+    const shellyEnergyRaw = (!shellyEnergySvc?._paused && typeof shellyEnergySvc?.getTotalPowerW === 'function')
+      ? shellyEnergySvc.getTotalPowerW()
+      : 0;
+    const shellyEnergyW = Number.isFinite(Number(shellyEnergyRaw)) ? Math.max(0, Number(shellyEnergyRaw)) : 0;
+
     let shellyMeasuredAcW = 0;
     if (typeof this.acPowerProvider?.getUnitPower === 'function') {
       const pSalone = Number(this.acPowerProvider.getUnitPower('salone')?.powerW || 0);
@@ -450,10 +456,11 @@ class ClimateOptimizer {
     const maxBreakerWatts = Number.isFinite(Number(maxBreakerRaw)) ? Number(maxBreakerRaw) : 6000;
 
     const dysonExtraEstimatedW = dysonMeasuredFromPlug ? 0 : dysonHeatW;
-    const indoorLoadW = Math.round(merossPlugsW + shellyMeasuredAcW + dysonExtraEstimatedW);
+    const indoorLoadW = Math.round(merossPlugsW + shellyEnergyW + shellyMeasuredAcW + dysonExtraEstimatedW);
     const mainMeterTotalW = Math.round(indoorLoadW + wallboxWatts);
     return {
       merossPlugsW,
+      shellyEnergyW,
       shellyMeasuredAcW,
       dysonHeatW,
       dysonHeatActive: dysonHeatW > 0,
