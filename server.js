@@ -71,8 +71,7 @@ const services = {
   nestCaster: null,
   sandboxManager: null,
   eventLogger: null,
-  merossEnergy: null,
-  shellyEnergy: null,
+  merossEnergy: null, shellyEnergy: null, shellyBthome: null,
   securitySystem: null,
   hueLocal: null, hueSyncBox: null, samsungSoundbar: null, samsungTvLocal: null, smartthings: null, twinklyLocal: null,
   spatialEngine: null, evClimateHub: null, geminiVision: null, pantumPrinter: null,
@@ -132,9 +131,10 @@ app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 1. Rotte pubbliche (Healthcheck, Auth, OAuth callbacks, Google Fulfillment)
+// 1. Rotte pubbliche (Healthcheck, Auth, OAuth callbacks, Google Fulfillment, Shelly BTHome webhook)
 registerPublicAuthRoutes(app, services);
 registerGoogleSmartHomeRoutes(app, services);
+registerShellyRoutes.registerShellyWebhookRoute(app, services);
 
 // 2. Protezione obbligatoria per tutte le altre API (/api/*)
 app.use(auth.middleware());
@@ -228,7 +228,7 @@ async function bootstrap() {
   services.sandboxManager = require('./src/sandbox-manager');
   services.eventLogger = require('./src/event-logger');
   services.merossEnergy = require('./src/meross-energy');
-  services.shellyEnergy = require('./src/shelly-energy');
+  services.shellyEnergy = require('./src/shelly-energy'); services.shellyBthome = require('./src/shelly-bthome');
   services.electricityArchiver = require('./src/electricity-archiver');
   services.electricityHistory = require('./src/electricity-history');
   services.securitySystem = require('./src/security-system');
@@ -303,19 +303,10 @@ async function bootstrap() {
   bgInit(modOn('cinema_media'), () => services.samsungTvLocal.init(), 'Samsung TV Local');
   bgInit(modOn('cinema_media'), () => services.smartthings.init(), 'SmartThings');
   bgInit(modOn('twinkly'), () => services.twinklyLocal.init(), 'Twinkly');
-  services.serviceStatus.init({
-    db, aiGateway: services.aiGateway, iliadboxClient: services.iliadboxClient, mcp: services.mcp,
-    hueLocal: services.hueLocal, merossEnergy: services.merossEnergy, shellyEnergy: services.shellyEnergy, evClimateHub: services.evClimateHub,
-    securitySystem: services.securitySystem, dysonPurifier: services.dysonPurifier, haierAc: services.haierAc,
-    lgThinq: services.lgThinq, pantumPrinter: services.pantumPrinter, samsungTvLocal: services.samsungTvLocal, smartthings: services.smartthings,
-    volvoTripsSync: services.volvoTripsSync, wallboxSync: services.wallboxSync,
-    dolomitiBillsSync: services.dolomitiBillsSync, telegramBot: services.telegramBot,
-    webPushManager: services.webPushManager, gmailHub: services.gmailHub,
-    emailSender: services.emailSender, powerWatchdog: services.powerWatchdog,
-    moduleRegistry: services.moduleRegistry
-  }).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
+  services.serviceStatus.init({ ...services, db }).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
   if (modOn('meross_plugs')) services.merossEnergy.init();
   bgInit(modOn('shelly_energy'), () => services.shellyEnergy.init(), 'ShellyEnergy');
+  bgInit(modOn('shelly_door_sensor'), () => services.shellyBthome.init(services), 'ShellyBthome');
   if (modOn('hue_lights')) services.hueLocal.init();
   services.securitySystem.initHueSentinel(services.hueLocal, services.iliadboxClient);
   bgInit(true, () => services.webPushManager.init(), 'WebPush');

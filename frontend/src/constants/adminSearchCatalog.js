@@ -187,6 +187,17 @@ export const ADMIN_SEARCH_CATALOG = [
     keywords: 'iliadbox router wifi mac presence presenza alex cinzia'
   },
   {
+    id: 'shelly-door-sensor',
+    title: "Sensore Porta d'Ingresso (Shelly BLU)",
+    subtitle: 'Shelly BLU Door/Window BTHome (Pin #60), alert away e benvenuto',
+    tab: 'security',
+    tabLabel: 'Sicurezza & Presenza',
+    moduleId: 'shelly_door_sensor',
+    targetSelector: '[data-admin-card="shelly-door-sensor"]',
+    icon: 'fa-door-open',
+    keywords: 'shelly blu door window bthome porta ingresso pin 60 sensore apertura batteria away benvenuto'
+  },
+  {
     id: 'power-watchdog',
     title: 'Watchdog Blackout & Email SMTP',
     subtitle: 'Probe LAN 30s, isteresi blackout e allerte email',

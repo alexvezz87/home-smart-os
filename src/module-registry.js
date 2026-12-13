@@ -287,6 +287,21 @@ const MODULES_CATALOG = [
     adminCard: 'iliadbox-presence'
   },
   {
+    id: 'shelly_door_sensor',
+    name: "Sensore Porta d'Ingresso (Shelly BLU)",
+    description: 'Sensore magnetico Shelly BLU Door/Window via BTHome, alert away, watchdog porta aperta e benvenuto immediato.',
+    icon: 'fa-door-open',
+    group: 'security',
+    tier: 'device',
+    toggleable: true,
+    pins: [60],
+    serviceStatusIds: ['shelly_bthome'],
+    aiTools: [],
+    serviceKeys: ['shellyBthome'],
+    adminTab: 'security',
+    adminCard: 'shelly-door-sensor'
+  },
+  {
     id: 'calendar_hub',
     name: 'Calendario Famiglia',
     description: 'Agenda Google Calendar condivisa, reminder consegne e vista Calendario.',

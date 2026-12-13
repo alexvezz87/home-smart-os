@@ -313,7 +313,7 @@ class FloorplanEngine {
       const updateSensorPin = (patch) => {
         const pins = window.homeData?.spatial?.pins;
         if (!Array.isArray(pins)) return;
-        const sensorPin = pins.find((x) => x.category === 'sensor' || x.pin === 8);
+        const sensorPin = pins.find((x) => (x.category === 'sensor' && !x.shellyDoorId) || x.pin === 8);
         if (!sensorPin) return;
         Object.assign(sensorPin, patch);
         this.render();
@@ -339,6 +339,25 @@ class FloorplanEngine {
           if (msg.data?.lux !== undefined) {
             updateSensorPin({ lux: msg.data.lux, dark: msg.data.dark });
           }
+        } catch (_) {}
+      });
+      es.addEventListener('shelly:door:changed', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          const pins = window.homeData?.spatial?.pins;
+          if (!Array.isArray(pins)) return;
+          const doorPin = pins.find((p) => p.shellyDoorId && p.shellyDoorId === d.id);
+          if (!doorPin) return;
+          doorPin.isOpen = Boolean(d.isOpen);
+          doorPin.isOn = Boolean(d.isOpen);
+          doorPin.online = true;
+          doorPin.statusLabel = doorPin.isOpen ? 'Porta Aperta' : 'Porta Chiusa';
+          if (d.batteryPct !== undefined) doorPin.batteryPct = d.batteryPct;
+          if (d.rotationDeg !== undefined) doorPin.rotationDeg = d.rotationDeg;
+          if (d.ts) doorPin.lastEventAt = d.ts;
+          this.render();
         } catch (_) {}
       });
       es.addEventListener('notifications:updated', () => {
@@ -2155,6 +2174,18 @@ class FloorplanEngine {
           ? (p.isOn ? (p.syncBox?.mode ? String(p.syncBox.mode).toUpperCase().slice(0, 4) : 'SYNC') : 'SYNC')
           : 'TV';
       }
+    } else if (p.category === 'sensor' && p.shellyDoorId) {
+      iconGlyph = p.isOpen ? '&#xf52b;' : '&#xf52a;';
+      if (p.isOpen) {
+        iconColor = '#fbbf24';
+        fill = '#78350f';
+        stroke = isSelected ? '#22d3ee' : '#f59e0b';
+      } else {
+        iconColor = '#34d399';
+        fill = '#064e3b';
+        stroke = isSelected ? '#22d3ee' : '#10b981';
+      }
+      badgeText = p.isOpen ? 'APERTA' : 'CHIUSA';
     } else if (p.category === 'sensor') {
       iconGlyph = '&#xf09e;';
       if (p.motion) {
