@@ -1065,7 +1065,8 @@ window.loadShellyGen3Panel = async function() {
       </div>
     `).join('');
   } catch (err) {
-    listEl.innerHTML = `<div class="col-span-full text-xs text-rose-400">Errore caricamento Shelly: ${err.message}</div>`;
+    const safeMsg = String(err?.message || 'Errore').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    listEl.innerHTML = `<div class="col-span-full text-xs text-rose-400">Errore caricamento Shelly: ${safeMsg}</div>`;
   }
 };
 

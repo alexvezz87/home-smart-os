@@ -725,6 +725,10 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       const enriched = merossEnergy.enrichDevices(snapshot.devices);
       snapshot.devices = enriched.devices;
       snapshot.energySummary = modOn('meross_plugs') ? enriched.energySummary : null;
+      if (snapshot.energySummary && modOn('shelly_energy') && services.shellyEnergy) {
+        services.shellyEnergy.mergeIntoEnergySummary?.(snapshot.energySummary);
+      }
+      snapshot.shelly = (modOn('shelly_energy') && services.shellyEnergy) ? services.shellyEnergy.getStatus?.() : null;
       const rawSec = securitySystem.getStatus();
       if (rawSec && Array.isArray(rawSec.cameras)) {
         rawSec.cameras = rawSec.cameras.filter((cam) => {

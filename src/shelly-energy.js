@@ -190,6 +190,7 @@ class ShellyEnergyService {
 
     try {
       const res = await this.http.get(`http://${host}/rpc/Switch.GetStatus?id=0`, { timeout: RPC_TIMEOUT_MS });
+      if (this._paused) return null;
       const data = res?.data || {};
       let isOn = Boolean(data.output);
       const powerW = Number(data.apower) || 0;
@@ -265,6 +266,7 @@ class ShellyEnergyService {
 
       return nextState;
     } catch (err) {
+      if (this._paused) return null;
       const offlineState = {
         ...(prev || {}),
         id: device.id,
@@ -397,6 +399,7 @@ class ShellyEnergyService {
   }
 
   getTotalPowerW() {
+    if (this._paused) return 0;
     let sum = 0;
     for (const dev of this.config.devices || []) {
       if (dev.enabled === false || dev.includeInHouseSum === false) continue;
@@ -406,6 +409,39 @@ class ShellyEnergyService {
       }
     }
     return +sum.toFixed(1);
+  }
+
+  /**
+   * Unisce la potenza dei dispositivi Shelly Gen3 attivi dentro energySummary / meterGuard
+   * (usato da /api/energy/intelligence e /api/home|/api/dashboard).
+   */
+  mergeIntoEnergySummary(summary) {
+    if (!summary || typeof summary !== 'object' || this._paused) return summary;
+    const shellyW = this.getTotalPowerW();
+    const baseTotalW = Number(summary.totalWatts || 0);
+    const mergedTotalW = +(baseTotalW + shellyW).toFixed(1);
+
+    summary.shellyWatts = shellyW;
+    summary.totalWatts = mergedTotalW;
+
+    if (summary.meterGuard && typeof summary.meterGuard === 'object') {
+      const limitW = Number(summary.meterGuard.limitW) || 3000;
+      const overloadW = Number(summary.meterGuard.overloadW) || 2600;
+      summary.meterGuard.currentW = mergedTotalW;
+      summary.meterGuard.loadPercent = Math.min(100, Math.round((mergedTotalW / limitW) * 100));
+      summary.meterGuard.status = mergedTotalW >= overloadW
+        ? 'CRITICAL'
+        : mergedTotalW >= 2100
+          ? 'WARNING'
+          : 'SAFE';
+      summary.meterGuard.availableW = Math.max(0, Math.round(limitW - mergedTotalW));
+    }
+
+    if (summary.tariff && typeof summary.tariff === 'object' && Number.isFinite(Number(summary.tariff.priceKwh))) {
+      summary.tariff.currentHourlyCostEur = +((mergedTotalW / 1000) * Number(summary.tariff.priceKwh)).toFixed(3);
+    }
+
+    return summary;
   }
 
   getStatus() {

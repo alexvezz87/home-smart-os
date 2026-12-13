@@ -12986,6 +12986,20 @@ test('Shelly Gen3 Cappa Cucina & Architettura Carichi (#273): RPC, recordSample,
     assert.equal(cappaSample.totalCounterWh, 12345.67);
     assert.equal(svc.getTotalPowerW(), 145.6);
 
+    // 1b. mergeIntoEnergySummary() somma shellyWatts e aggiorna meterGuard
+    const summaryMock = {
+      totalWatts: 500,
+      meterGuard: { limitW: 3000, overloadW: 2600, currentW: 500, loadPercent: 17, status: 'SAFE', availableW: 2500 },
+      tariff: { priceKwh: 0.2, currentHourlyCostEur: 0.1 }
+    };
+    svc.mergeIntoEnergySummary(summaryMock);
+    assert.equal(summaryMock.shellyWatts, 145.6);
+    assert.equal(summaryMock.totalWatts, 645.6);
+    assert.equal(summaryMock.meterGuard.currentW, 645.6);
+    assert.equal(summaryMock.meterGuard.loadPercent, 22);
+    assert.equal(summaryMock.meterGuard.availableW, 2354);
+    assert.equal(summaryMock.tariff.currentHourlyCostEur, 0.129);
+
     // 2. Protezione alwaysOn + powerCutProtected: auto-ripristino in pollDevice e blocco spegnimento in setSwitch
     assert.ok(
       rpcCalls.some((u) => u.includes('192.0.2.60/rpc/Switch.Set?id=0&on=true')),
