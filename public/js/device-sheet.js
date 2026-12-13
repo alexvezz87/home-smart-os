@@ -1410,10 +1410,17 @@ async function toggleLightPin(pinNum, turnOn) {
       window.deviceSheet.open(p);
     }
 
-    const res = await fetch(`/api/device/${encodeURIComponent(targetName)}/toggle`, {
+    const url = p?.shellyId
+      ? `/api/shelly/devices/${encodeURIComponent(p.shellyId)}/toggle`
+      : `/api/device/${encodeURIComponent(targetName)}/toggle`;
+    const payload = p?.shellyId
+      ? { on: Boolean(turnOn) }
+      : { targetState: Boolean(turnOn), state: Boolean(turnOn) };
+
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetState: Boolean(turnOn), state: Boolean(turnOn) })
+      body: JSON.stringify(payload)
     });
     const json = await res.json();
     if (json.success) {
@@ -1831,10 +1838,17 @@ async function togglePlugPin(pinNum, turnOn) {
       window.deviceSheet.open(p);
     }
 
-    const res = await fetch(`/api/device/${encodeURIComponent(targetName)}/toggle`, {
+    const url = p?.shellyId
+      ? `/api/shelly/devices/${encodeURIComponent(p.shellyId)}/toggle`
+      : `/api/device/${encodeURIComponent(targetName)}/toggle`;
+    const payload = p?.shellyId
+      ? { on: Boolean(turnOn) }
+      : { targetState: Boolean(turnOn), state: Boolean(turnOn) };
+
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetState: Boolean(turnOn), state: Boolean(turnOn) })
+      body: JSON.stringify(payload)
     });
     const json = await res.json();
     if (json.success) {

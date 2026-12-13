@@ -10405,9 +10405,9 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
 
   // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
-  assert.equal(MODULES_CATALOG.length, 20, 'Devono esistere 20 moduli nel catalogo');
+  assert.equal(MODULES_CATALOG.length, 21, 'Devono esistere 21 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 58, 'spatialEngine.defaultPins deve contenere 58 pin');
+  assert.equal(allDefaultPins.length, 59, 'spatialEngine.defaultPins deve contenere 59 pin');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
@@ -10495,7 +10495,7 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
 
   // 1. 100% Pin Coverage
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 58, 'Devono esistere 58 pin di default');
+  assert.equal(allDefaultPins.length, 59, 'Devono esistere 59 pin di default');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
@@ -12874,5 +12874,166 @@ test('Persistent Streams Watchdog & #244 Pause/Resume (#307): Hue SSE, Telegram,
     assert.equal(disconnectedAll, true);
     assert.equal(merossSvc.meross, null);
     assert.equal(merossSvc.isConnected, false);
+  }
+});
+
+test('Shelly Gen3 Cappa Cucina & Architettura Carichi (#273): RPC, recordSample, Always-ON, #244 pause/resume e catalogo', async () => {
+  const { ShellyEnergyService } = require('../src/shelly-energy');
+  const { HomeEventBus } = require('../src/event-bus');
+  const moduleRegistry = require('../src/module-registry');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+  const spatialEngine = require('../src/spatial-engine');
+  const fs = require('fs');
+  const path = require('path');
+
+  const recordedSamples = [];
+  const dbStore = new Map();
+  const bus = new HomeEventBus(50);
+  const rpcCalls = [];
+
+  const mockHttp = {
+    get: async (url) => {
+      rpcCalls.push(url);
+      if (url.includes('/rpc/Switch.GetStatus')) {
+        if (url.includes('192.0.2.60')) {
+          // Simula dispositivo Always-ON spento da proteggere/ripristinare
+          return {
+            data: {
+              output: false,
+              apower: 0,
+              voltage: 231.2,
+              current: 0,
+              aenergy: { total: 500.5 },
+              temperature: { tC: 34.1 }
+            }
+          };
+        }
+        return {
+          data: {
+            output: true,
+            apower: 145.6,
+            voltage: 230.4,
+            current: 0.65,
+            aenergy: { total: 12345.67 },
+            temperature: { tC: 36.2 }
+          }
+        };
+      }
+      if (url.includes('/rpc/Switch.Set')) {
+        return { data: { was_on: false } };
+      }
+      if (url.includes('/rpc/Shelly.GetDeviceInfo')) {
+        return { data: { id: 'shelly1pmg3-test', model: 'S3SW-001P16EU', ver: '1.4.4' } };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }
+  };
+
+  const svc = new ShellyEnergyService({
+    db: {
+      get: async (k) => dbStore.get(k) || null,
+      set: async (k, v) => { dbStore.set(k, v); }
+    },
+    axios: mockHttp,
+    eventBus: bus,
+    electricityHistory: {
+      recordSample: (sample) => { recordedSamples.push(sample); }
+    }
+  });
+
+  try {
+    // 1. Configurazione con IP RFC 5737 (192.0.2.x) + recordSample verso electricityHistory
+    await svc.updateConfig({
+      pollIntervalMs: 15000,
+      devices: [
+        {
+          id: 'cappa_cucina',
+          name: 'Presa Cappa Cucina',
+          room: 'Cucina',
+          host: '192.0.2.59',
+          model: 'S3SW-001P16EU',
+          pin: 59,
+          alwaysOn: false,
+          powerCutProtected: false,
+          includeInHouseSum: true,
+          enabled: true
+        },
+        {
+          id: 'caldaia_shelly',
+          name: 'Presa Caldaia',
+          room: 'Lavanderia',
+          host: '192.0.2.60',
+          model: 'S3SW-001P16EU',
+          pin: null,
+          alwaysOn: true,
+          powerCutProtected: true,
+          includeInHouseSum: true,
+          enabled: true
+        }
+      ]
+    });
+
+    while (svc._polling) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    recordedSamples.length = 0;
+    await svc.pollAll();
+    assert.ok(recordedSamples.length >= 2);
+    const cappaSample = recordedSamples.find((s) => s.deviceId === 'cappa_cucina');
+    assert.ok(cappaSample, 'Deve registrare campione per cappa_cucina');
+    assert.equal(cappaSample.source, 'shelly');
+    assert.equal(cappaSample.powerW, 145.6);
+    assert.equal(cappaSample.totalCounterWh, 12345.67);
+    assert.equal(svc.getTotalPowerW(), 145.6);
+
+    // 2. Protezione alwaysOn + powerCutProtected: auto-ripristino in pollDevice e blocco spegnimento in setSwitch
+    assert.ok(
+      rpcCalls.some((u) => u.includes('192.0.2.60/rpc/Switch.Set?id=0&on=true')),
+      'pollDevice deve tentare auto-ripristino su dispositivo alwaysOn + powerCutProtected spento'
+    );
+    const blockedRes = await svc.setSwitch('caldaia_shelly', false);
+    assert.equal(blockedRes.success, false);
+    assert.equal(blockedRes.blocked, true);
+
+    // Toggle consentito su cappa_cucina
+    const toggleRes = await svc.setSwitch('cappa_cucina', false);
+    assert.equal(toggleRes.success, true);
+    assert.equal(toggleRes.isOn, false);
+
+    // 3. Conformità #244 pause() / resume()
+    assert.ok(svc.pollTimer, 'pollTimer deve essere attivo prima di pause()');
+    svc.pause();
+    assert.equal(svc._paused, true);
+    assert.equal(svc.pollTimer, null, 'pause() deve fermare pollTimer');
+    const pausedPoll = await svc.pollAll();
+    assert.deepEqual(pausedPoll, [], 'pollAll() non deve eseguire richieste durante pause()');
+    assert.equal(svc.config.devices.length, 2, 'pause() non deve cancellare la configurazione');
+
+    svc.resume();
+    assert.equal(svc._paused, false);
+    assert.ok(svc.pollTimer, 'resume() deve riavviare pollTimer');
+
+    // 4. Verifica ModuleRegistry, SpatialEngine Pin #59, ServiceStatus e adminSearchCatalog
+    const modDef = (moduleRegistry.MODULES_CATALOG || []).find((m) => m.id === 'shelly_energy');
+    assert.ok(modDef, 'shelly_energy deve essere registrato in ModuleRegistry');
+    assert.equal(modDef.group, 'energy');
+    assert.deepEqual(modDef.pins, [59]);
+    assert.deepEqual(modDef.serviceStatusIds, ['shelly']);
+    assert.equal(modDef.adminCard, 'shelly-gen3');
+
+    const pin59 = spatialEngine.pins.find((p) => p.pin === 59);
+    assert.ok(pin59, 'Pin #59 deve esistere in spatial-engine.js');
+    assert.equal(pin59.shellyId, 'cappa_cucina');
+
+    const snap = evaluateServicesSnapshot({ shellyEnergy: svc });
+    const shellyService = snap.find((s) => s.id === 'shelly');
+    assert.ok(shellyService, 'Servizio shelly deve essere presente in ServiceStatus');
+    assert.equal(shellyService.status, 'operational');
+
+    const catalogSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'constants', 'adminSearchCatalog.js'), 'utf8');
+    assert.ok(catalogSrc.includes("id: 'shelly-gen3'"), 'shelly-gen3 deve essere presente in adminSearchCatalog.js');
+    assert.ok(catalogSrc.includes("moduleId: 'shelly_energy'"), 'shelly_energy deve essere referenziato in adminSearchCatalog.js');
+  } finally {
+    svc.pause();
   }
 });

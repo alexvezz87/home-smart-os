@@ -162,6 +162,7 @@ Object.assign(window.AdminManager.prototype, {
   renderEnergyPane(data) {
     const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
     const merossMarkup = modOn('meross_plugs') ? this.renderPlugsPane(data) : '';
+    const shellyMarkup = modOn('shelly_energy') ? this.renderShellyGen3Pane(data) : '';
     const dolomitiMarkup = modOn('dolomiti_bills') ? `
       <div data-admin-card="dolomiti-bills" class="glass-card rounded-2xl p-5 border border-amber-500/25 space-y-3 transition-all">
         <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
@@ -181,7 +182,83 @@ Object.assign(window.AdminManager.prototype, {
         </div>
       </div>
     ` : '';
-    return `<div class="space-y-5">${merossMarkup}${dolomitiMarkup}</div>`;
+    return `<div class="space-y-5">${merossMarkup}${shellyMarkup}${dolomitiMarkup}</div>`;
+  },
+
+  renderShellyGen3Pane() {
+    setTimeout(() => {
+      if (typeof window.loadShellyGen3Panel === 'function') window.loadShellyGen3Panel();
+    }, 0);
+    return `
+      <div data-admin-card="shelly-gen3" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-5 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 flex items-center justify-center text-2xl">
+              <i class="fa-solid fa-bolt"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-white tracking-tight">Shelly Gen3 (RPC LAN)</h3>
+                <span id="admin-shelly-summary-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">Caricamento...</span>
+              </div>
+              <p class="text-xs text-slate-400">Dispositivi Shelly Gen3 locali via HTTP RPC (es. Presa Cappa Cucina Pin #59)</p>
+            </div>
+          </div>
+          <div class="text-right">
+            <span class="text-xs text-slate-400 block font-medium">Potenza Shelly:</span>
+            <span id="admin-shelly-total-w" class="text-2xl font-black text-cyan-300 font-mono">0 W</span>
+          </div>
+        </div>
+
+        <div id="admin-shelly-devices-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-400">
+          Caricamento dispositivi Shelly...
+        </div>
+
+        <div class="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-3">
+          <div class="text-xs font-bold text-slate-200 uppercase tracking-wider">Aggiungi / Aggiorna Dispositivo Shelly Gen3</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">ID dispositivo</label>
+              <input id="shelly-form-id" type="text" value="cappa_cucina" placeholder="es. cappa_cucina" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Nome</label>
+              <input id="shelly-form-name" type="text" value="Presa Cappa Cucina" placeholder="Nome dispositivo" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Stanza</label>
+              <input id="shelly-form-room" type="text" value="Cucina" placeholder="es. Cucina" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Host / IP LAN</label>
+              <input id="shelly-form-host" type="text" placeholder="es. 192.0.2.59" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+            </div>
+          </div>
+          <div class="flex items-center flex-wrap gap-4 text-xs text-slate-300 pt-1">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="shelly-form-always-on" type="checkbox" class="rounded border-slate-600 bg-slate-950" />
+              <span>Always-ON</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="shelly-form-protected" type="checkbox" class="rounded border-slate-600 bg-slate-950" />
+              <span>Protetto (auto-ripristino)</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="shelly-form-include-sum" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+              <span>Includi in carico casa 3 kW</span>
+            </label>
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-2">
+            <button type="button" onclick="window.testShellyGen3Device?.()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xs font-semibold">
+              Testa RPC
+            </button>
+            <button type="button" onclick="window.saveShellyGen3Device?.()" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold">
+              Salva Configurazione
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
   },
 
   // =========================================================================
@@ -935,5 +1012,140 @@ window.saveHueSensorConfig = async function() {
     }
   } catch (err) {
     if (typeof showToast === 'function') showToast('Errore Sensore Hue: ' + err.message, 'error');
+  }
+};
+
+window._shellyDevicesCache = [];
+
+window.loadShellyGen3Panel = async function() {
+  const listEl = document.getElementById('admin-shelly-devices-list');
+  if (!listEl) return;
+  try {
+    const json = await fetch('/api/shelly/status').then((r) => r.json());
+    if (!json.success) throw new Error(json.error || 'Errore stato Shelly');
+    const st = json.data || {};
+    const devices = Array.isArray(st.devices) ? st.devices : [];
+    window._shellyDevicesCache = devices;
+
+    const badgeEl = document.getElementById('admin-shelly-summary-badge');
+    if (badgeEl) {
+      badgeEl.textContent = st.configuredCount > 0
+        ? `${st.onlineCount || 0}/${st.configuredCount} Online`
+        : 'Non configurato';
+    }
+    const totalEl = document.getElementById('admin-shelly-total-w');
+    if (totalEl) totalEl.textContent = `${Math.round(st.totalPowerW || 0)} W`;
+
+    if (devices.length === 0) {
+      listEl.innerHTML = '<div class="col-span-full text-xs text-slate-500">Nessun dispositivo Shelly configurato.</div>';
+      return;
+    }
+
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    listEl.innerHTML = devices.map((d) => `
+      <div class="p-3.5 rounded-xl bg-slate-900/70 border ${d.online ? (d.isOn ? 'border-emerald-500/30' : 'border-slate-700') : 'border-slate-800'} space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="font-bold text-white text-xs truncate">${esc(d.name)} ${d.pin ? `<span class="text-[10px] text-cyan-400">#${esc(d.pin)}</span>` : ''}</div>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${d.online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}">
+            ${d.online ? 'Online' : (d.configured ? 'Offline' : 'Host mancante')}
+          </span>
+        </div>
+        <div class="text-[11px] text-slate-400 flex items-center justify-between">
+          <span>${esc(d.room)} · <code class="text-slate-300">${esc(d.host || '—')}</code></span>
+          <span class="font-mono text-cyan-300 font-bold">${Math.round(d.powerW || 0)} W</span>
+        </div>
+        <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-1.5 text-[10px]">
+            ${d.alwaysOn ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">Always-ON</span>' : ''}
+          </div>
+          <button type="button" onclick="window.toggleShellyGen3Device?.('${esc(d.id)}', ${!d.isOn})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${d.isOn ? 'bg-rose-600/80 hover:bg-rose-500 text-white' : 'bg-emerald-600/80 hover:bg-emerald-500 text-white'}">
+            ${d.isOn ? 'Spegni (OFF)' : 'Accendi (ON)'}
+          </button>
+        </div>
+      </div>
+    `).join('');
+  } catch (err) {
+    listEl.innerHTML = `<div class="col-span-full text-xs text-rose-400">Errore caricamento Shelly: ${err.message}</div>`;
+  }
+};
+
+window.testShellyGen3Device = async function() {
+  const host = (document.getElementById('shelly-form-host')?.value || '').trim();
+  if (!host) {
+    if (typeof showToast === 'function') showToast('Inserisci un Host/IP LAN prima del test', 'warning');
+    return;
+  }
+  try {
+    const json = await fetch('/api/shelly/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host })
+    }).then((r) => r.json());
+    if (!json.success) throw new Error(json.error || 'Test RPC fallito');
+    if (typeof showToast === 'function') {
+      showToast(`✅ Shelly OK (${json.info?.model || 'Gen3'}): ${json.status?.isOn ? 'ON' : 'OFF'} · ${Math.round(json.status?.powerW || 0)}W`, 'success');
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore test Shelly: ${err.message}`, 'error');
+  }
+};
+
+window.saveShellyGen3Device = async function() {
+  const id = (document.getElementById('shelly-form-id')?.value || '').trim().toLowerCase();
+  const name = (document.getElementById('shelly-form-name')?.value || '').trim();
+  const room = (document.getElementById('shelly-form-room')?.value || 'Casa').trim();
+  const host = (document.getElementById('shelly-form-host')?.value || '').trim();
+  const alwaysOn = Boolean(document.getElementById('shelly-form-always-on')?.checked);
+  const powerCutProtected = Boolean(document.getElementById('shelly-form-protected')?.checked);
+  const includeInHouseSum = document.getElementById('shelly-form-include-sum')?.checked !== false;
+
+  if (!id || !name) {
+    if (typeof showToast === 'function') showToast('ID e Nome sono obbligatori', 'warning');
+    return;
+  }
+
+  const list = Array.isArray(window._shellyDevicesCache) ? [...window._shellyDevicesCache] : [];
+  const idx = list.findIndex((d) => d.id === id);
+  const nextDev = {
+    id,
+    name,
+    room,
+    host,
+    model: (idx >= 0 && list[idx].model) || 'S3SW-001P16EU',
+    pin: idx >= 0 ? list[idx].pin : (id === 'cappa_cucina' ? 59 : null),
+    alwaysOn,
+    powerCutProtected,
+    includeInHouseSum,
+    enabled: true
+  };
+  if (idx >= 0) list[idx] = nextDev;
+  else list.push(nextDev);
+
+  try {
+    const json = await fetch('/api/shelly/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ devices: list })
+    }).then((r) => r.json());
+    if (!json.success) throw new Error(json.error || 'Errore salvataggio');
+    if (typeof showToast === 'function') showToast('✅ Configurazione Shelly Gen3 salvata', 'success');
+    await window.loadShellyGen3Panel();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore salvataggio Shelly: ${err.message}`, 'error');
+  }
+};
+
+window.toggleShellyGen3Device = async function(deviceId, turnOn) {
+  try {
+    const json = await fetch(`/api/shelly/devices/${encodeURIComponent(deviceId)}/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ on: Boolean(turnOn) })
+    }).then((r) => r.json());
+    if (!json.success) throw new Error(json.error || 'Comando fallito');
+    if (typeof showToast === 'function') showToast(`Shelly ${deviceId}: ${turnOn ? 'ON' : 'OFF'}`, 'success');
+    await window.loadShellyGen3Panel();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore toggle Shelly: ${err.message}`, 'error');
   }
 };

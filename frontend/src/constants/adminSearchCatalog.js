@@ -220,6 +220,17 @@ export const ADMIN_SEARCH_CATALOG = [
     keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer storico consumi elettricità picchi quiete baseload archivio json retention'
   },
   {
+    id: 'shelly-gen3',
+    title: 'Shelly Gen3 (RPC LAN)',
+    subtitle: 'Presa Cappa Cucina (Pin #59) e carichi Shelly locali',
+    tab: 'energy',
+    tabLabel: 'Energia',
+    moduleId: 'shelly_energy',
+    targetSelector: '[data-admin-card="shelly-gen3"]',
+    icon: 'fa-bolt',
+    keywords: 'shelly gen3 1pm cappa cucina rpc lan presa watt wh pin 59 always on'
+  },
+  {
     id: 'dolomiti-bills',
     title: 'Sync Bollette Dolomiti Energia',
     subtitle: 'Cartelle Google Drive Luce & Gas e tariffe',
