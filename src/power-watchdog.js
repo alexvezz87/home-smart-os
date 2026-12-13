@@ -31,6 +31,7 @@ class PowerOutageWatchdog {
     this.iliadboxClient = options.iliadboxClient || null;
     this.hueLocal = options.hueLocal || null;
     this.merossEnergy = options.merossEnergy || null;
+    this.shellyEnergy = options.shellyEnergy || null;
     this.evClimateHub = options.evClimateHub || null;
     this.securitySystem = options.securitySystem || null;
     this.notifier = options.notifier || null;
@@ -66,7 +67,7 @@ class PowerOutageWatchdog {
 
   async init(deps = {}) {
     const keys = [
-      'probeFn', 'iliadboxClient', 'hueLocal', 'merossEnergy',
+      'probeFn', 'iliadboxClient', 'hueLocal', 'merossEnergy', 'shellyEnergy',
       'evClimateHub', 'securitySystem', 'notifier', 'emailSender', 'eventBus', 'moduleRegistry'
     ];
     for (const k of keys) {
@@ -217,7 +218,8 @@ class PowerOutageWatchdog {
 
     // 3. Carichi elettrici e stato ricarica Volvo EX30 (Meross Cloud NON conta come nodo LAN)
     const merossStatus = this.merossEnergy?.getStatus?.() || null;
-    const housePowerW = Number(merossStatus?.totalWatts ?? merossStatus?.totalPowerW ?? 0);
+    const shellyPowerW = Number(this.shellyEnergy?.getTotalPowerW?.() || 0);
+    const housePowerW = Number(merossStatus?.totalWatts ?? merossStatus?.totalPowerW ?? 0) + shellyPowerW;
     const wallboxPowerW = Number(this.evClimateHub?.wallboxState?.powerW || 0);
     const volvoChargingStatus = String(this.evClimateHub?.volvoState?.chargingStatus || '').toUpperCase();
     const volvoCharging = volvoChargingStatus === 'CHARGING';

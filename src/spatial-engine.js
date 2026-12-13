@@ -836,6 +836,18 @@ class SpatialEngine {
         x: 15.6,
         y: 38.6,
         nearbyPins: [57]
+      },
+      {
+        pin: 59,
+        name: 'Presa Cappa Cucina',
+        room: 'Cucina',
+        microZone: 'cucina_operativa',
+        category: 'plug',
+        vendor: 'Shelly 1PM Gen3',
+        shellyId: 'cappa_cucina',
+        x: 61.0,
+        y: 63.5,
+        nearbyPins: [29, 31, 32, 55]
       }
     ];
 
@@ -1546,6 +1558,21 @@ class SpatialEngine {
         clone.capabilities = { color: anyBulbColor, colorTemp: true };
         const activeColorHex = bulbs.find(b => b.isOn && b.colorHex)?.colorHex || bulbs.find(b => b.colorHex)?.colorHex || null;
         if (activeColorHex) clone.colorHex = activeColorHex;
+      } else if (p.category === 'plug' && p.shellyId) {
+        let shellySvc = null;
+        try { shellySvc = require('./shelly-energy'); } catch (_) {}
+        const sState = shellySvc?.getDeviceState?.(p.shellyId) || null;
+        clone.shellyId = p.shellyId;
+        clone.online = Boolean(sState?.online);
+        clone.isOn = Boolean(sState?.isOn);
+        clone.powerW = sState?.online ? (sState.powerW || 0) : 0;
+        clone.voltageV = sState?.voltageV ?? 230;
+        clone.currentA = sState?.currentA ?? 0;
+        clone.totalCounterWh = sState?.totalCounterWh ?? null;
+        clone.temperatureC = sState?.temperatureC ?? null;
+        clone.deviceId = p.shellyId;
+        clone.alwaysOn = Boolean(p.alwaysOn || sState?.alwaysOn);
+        clone.powerCutProtected = Boolean(p.powerCutProtected || sState?.powerCutProtected);
       } else if (p.category === 'plug') {
         const mPlug = plugs.find(pl => {
           const n = pl.name.toLowerCase();

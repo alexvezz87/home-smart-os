@@ -609,6 +609,11 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
     try {
       const snapshot = await services.mcp.getHomeSnapshot().catch(() => ({ devices: [] }));
       const summary = services.merossEnergy.getIntelligenceSummary(snapshot.devices || []);
+      const shellyEnabled = !services.moduleRegistry || services.moduleRegistry.isEnabled('shelly_energy');
+      if (shellyEnabled && services.shellyEnergy) {
+        services.shellyEnergy.mergeIntoEnergySummary?.(summary);
+        summary.shellyStatus = services.shellyEnergy.getStatus?.() || null;
+      }
       if (services.electricityHistory && typeof services.electricityHistory.getTodaySummary === 'function') {
         summary.todayMeasured = await services.electricityHistory.getTodaySummary().catch(() => summary.todayMeasured || null);
       }
