@@ -313,7 +313,7 @@ class FloorplanEngine {
       const updateSensorPin = (patch) => {
         const pins = window.homeData?.spatial?.pins;
         if (!Array.isArray(pins)) return;
-        const sensorPin = pins.find((x) => x.category === 'sensor' || x.pin === 8);
+        const sensorPin = pins.find((x) => (x.category === 'sensor' && !x.shellyDoorId) || x.pin === 8);
         if (!sensorPin) return;
         Object.assign(sensorPin, patch);
         this.render();
@@ -2155,6 +2155,18 @@ class FloorplanEngine {
           ? (p.isOn ? (p.syncBox?.mode ? String(p.syncBox.mode).toUpperCase().slice(0, 4) : 'SYNC') : 'SYNC')
           : 'TV';
       }
+    } else if (p.category === 'sensor' && p.shellyDoorId) {
+      iconGlyph = p.isOpen ? '&#xf52b;' : '&#xf52a;';
+      if (p.isOpen) {
+        iconColor = '#fbbf24';
+        fill = '#78350f';
+        stroke = isSelected ? '#22d3ee' : '#f59e0b';
+      } else {
+        iconColor = '#34d399';
+        fill = '#064e3b';
+        stroke = isSelected ? '#22d3ee' : '#10b981';
+      }
+      badgeText = p.isOpen ? 'APERTA' : 'CHIUSA';
     } else if (p.category === 'sensor') {
       iconGlyph = '&#xf09e;';
       if (p.motion) {

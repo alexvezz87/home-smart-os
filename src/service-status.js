@@ -290,6 +290,32 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const bthomeSvc = modules.shellyBthome;
+  const bthomeSt = safeCall(() => bthomeSvc?.getStatus?.(), null);
+  let bthomeStatus = 'degraded';
+  let bthomeDetail = 'Sensore porta Shelly BLU non configurato';
+  if (bthomeSt) {
+    if (bthomeSt.configuredCount === 0) {
+      bthomeStatus = 'unconfigured';
+      bthomeDetail = 'MAC sensore porta non configurato';
+    } else if (bthomeSt.withTelemetryCount > 0) {
+      const door0 = bthomeSt.doors?.[0];
+      bthomeStatus = 'operational';
+      bthomeDetail = `${door0?.isOpen ? 'Aperta' : 'Chiusa'}${door0?.batteryPct != null ? ` · Bat ${door0.batteryPct}%` : ''}`;
+    } else {
+      bthomeStatus = 'degraded';
+      bthomeDetail = 'MAC configurato, in attesa di eventi BTHome';
+    }
+  }
+  services.push({
+    id: 'shelly_bthome',
+    category: 'lan',
+    name: 'Shelly BLU Door/Window (BTHome)',
+    status: bthomeStatus,
+    detail: bthomeDetail,
+    actionArea: 'admin'
+  });
+
   const evHub = modules.evClimateHub;
   const evUnified = modules.evUnified || safeCall(() => evHub?.getUnifiedStatus?.(), null);
 

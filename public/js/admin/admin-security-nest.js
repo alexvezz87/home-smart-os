@@ -71,6 +71,69 @@ Object.assign(window.AdminManager.prototype, {
           </div>
         </div>
 
+        <!-- Sensore Porta d'Ingresso Shelly BLU Door/Window (BTHome) -->
+        ${modOn('shelly_door_sensor') ? (() => {
+          setTimeout(() => { if (typeof window.loadShellyDoorSensorPanel === 'function') window.loadShellyDoorSensorPanel(); }, 0);
+          return `
+          <div data-admin-card="shelly-door-sensor" class="p-5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4 transition-all">
+            <div class="flex items-center justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center text-lg">
+                  <i class="fa-solid fa-door-open"></i>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h4 class="text-sm font-bold text-white">Sensore Porta d'Ingresso (Shelly BLU Door/Window)</h4>
+                    <span id="admin-shelly-door-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">Caricamento...</span>
+                  </div>
+                  <p class="text-[11px] text-slate-400">Pin #60 · BTHome via Shelly 1PM Gen3 · Alert Away &amp; Benvenuto Immediato</p>
+                </div>
+              </div>
+              <div id="admin-shelly-door-metrics" class="text-[11px] text-slate-400 font-mono">Bat: -- · RSSI: --</div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label class="block text-[11px] text-slate-400 mb-1">MAC Sensore (BTHome)</label>
+                <input id="shelly-door-mac" type="text" placeholder="es. aa:bb:cc:dd:ee:ff" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-400 mb-1">Webhook Secret (X-Shelly-Secret)</label>
+                <input id="shelly-door-secret" type="password" placeholder="Segreto condiviso LAN" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-400 mb-1">Avviso Porta Aperta (minuti)</label>
+                <input id="shelly-door-open-mins" type="number" min="0" max="120" value="5" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+              </div>
+            </div>
+
+            <div class="flex items-center flex-wrap gap-4 text-xs text-slate-300">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input id="shelly-door-alert-away" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+                <span>Allarme Sicurezza se Fuori Casa (away)</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input id="shelly-door-welcome" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+                <span>Benvenuto Nest Immediato su Apertura</span>
+              </label>
+              <button type="button" onclick="window.saveShellyDoorSensorConfig?.()" class="ml-auto px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold">
+                Salva Sensore Porta
+              </button>
+            </div>
+
+            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="text-slate-300 font-semibold">Script BTHome per Gateway Shelly Gen3 (fw 2.1.1+)</span>
+                <button type="button" onclick="window.copyShellyBthomeScript?.()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 font-semibold">
+                  Copia Script
+                </button>
+              </div>
+              <pre id="shelly-door-script-preview" class="text-[10px] text-slate-400 font-mono overflow-x-auto max-h-28 whitespace-pre-wrap">Caricamento script...</pre>
+            </div>
+          </div>
+          `;
+        })() : ''}
+
         <!-- Griglia Telecamere Salone, Letto & Baby Monitor -->
         <div data-admin-card="security-cameras" class="grid grid-cols-1 md:grid-cols-3 gap-4 rounded-2xl transition-all">
           
@@ -1058,4 +1121,94 @@ window.testGeminiVision = async function(camId) {
   } catch (err) {
     if (textEl) textEl.innerHTML = `<span class="text-rose-400">Errore: ${err.message}</span>`;
   }
+};
+
+window.loadShellyDoorSensorPanel = async function() {
+  const badgeEl = document.getElementById('admin-shelly-door-badge');
+  if (!badgeEl) return;
+  try {
+    const [stRes, scrRes] = await Promise.all([
+      fetch('/api/shelly/bthome/status').then((r) => r.json()),
+      fetch('/api/shelly/bthome/script').then((r) => r.json())
+    ]);
+    if (stRes.success && stRes.data) {
+      const st = stRes.data;
+      const door = st.doors?.[0] || {};
+      badgeEl.textContent = !door.configured
+        ? 'MAC mancante'
+        : (door.isOpen ? '🚨 APERTA' : '🔒 CHIUSA');
+      badgeEl.className = `px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+        door.isOpen
+          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+      }`;
+      const metricsEl = document.getElementById('admin-shelly-door-metrics');
+      if (metricsEl) {
+        const bat = door.batteryPct != null ? `${door.batteryPct}%` : '--';
+        const rssi = door.rssi != null ? `${door.rssi} dBm` : '--';
+        const last = door.lastEventAt ? new Date(door.lastEventAt).toLocaleString('it-IT') : 'Mai';
+        metricsEl.textContent = `Bat: ${bat} · RSSI: ${rssi} · Ultimo: ${last}`;
+      }
+      const macEl = document.getElementById('shelly-door-mac');
+      if (macEl && !macEl.value) macEl.value = door.mac || '';
+      const minsEl = document.getElementById('shelly-door-open-mins');
+      if (minsEl) minsEl.value = st.openTooLongMinutes ?? 5;
+      const awayEl = document.getElementById('shelly-door-alert-away');
+      if (awayEl) awayEl.checked = st.alertWhenAway !== false;
+      const welcomeEl = document.getElementById('shelly-door-welcome');
+      if (welcomeEl) welcomeEl.checked = st.welcomeOnDoorOpen !== false;
+    }
+    const scriptEl = document.getElementById('shelly-door-script-preview');
+    if (scriptEl && scrRes.success) {
+      scriptEl.textContent = scrRes.script || '';
+    }
+  } catch (_) {}
+};
+
+window.saveShellyDoorSensorConfig = async function() {
+  const mac = (document.getElementById('shelly-door-mac')?.value || '').trim().toLowerCase();
+  const secretVal = (document.getElementById('shelly-door-secret')?.value || '').trim();
+  const openTooLongMinutes = Number(document.getElementById('shelly-door-open-mins')?.value ?? 5);
+  const alertWhenAway = Boolean(document.getElementById('shelly-door-alert-away')?.checked);
+  const welcomeOnDoorOpen = Boolean(document.getElementById('shelly-door-welcome')?.checked);
+
+  const body = {
+    openTooLongMinutes,
+    alertWhenAway,
+    welcomeOnDoorOpen,
+    doors: [
+      {
+        id: 'porta_ingresso',
+        name: "Porta d'Ingresso",
+        room: 'Ingresso',
+        mac,
+        model: 'SBDW-002C',
+        pin: 60,
+        enabled: true
+      }
+    ]
+  };
+  if (secretVal) body.webhookSecret = secretVal;
+
+  try {
+    const res = await fetch('/api/shelly/bthome/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then((r) => r.json());
+    if (!res.success) throw new Error(res.error || 'Errore salvataggio');
+    if (typeof showToast === 'function') showToast('✅ Configurazione Sensore Porta salvata', 'success');
+    await window.loadShellyDoorSensorPanel();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore salvataggio porta: ${err.message}`, 'error');
+  }
+};
+
+window.copyShellyBthomeScript = async function() {
+  const text = document.getElementById('shelly-door-script-preview')?.textContent || '';
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (typeof showToast === 'function') showToast('📋 Script Shelly BTHome copiato!', 'success');
+  } catch (_) {}
 };

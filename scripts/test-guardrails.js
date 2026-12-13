@@ -10405,9 +10405,9 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
 
   // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
-  assert.equal(MODULES_CATALOG.length, 21, 'Devono esistere 21 moduli nel catalogo');
+  assert.equal(MODULES_CATALOG.length, 22, 'Devono esistere 22 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 59, 'spatialEngine.defaultPins deve contenere 59 pin');
+  assert.equal(allDefaultPins.length, 60, 'spatialEngine.defaultPins deve contenere 60 pin');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
@@ -10495,7 +10495,7 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
 
   // 1. 100% Pin Coverage
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 59, 'Devono esistere 59 pin di default');
+  assert.equal(allDefaultPins.length, 60, 'Devono esistere 60 pin di default');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
@@ -13047,6 +13047,170 @@ test('Shelly Gen3 Cappa Cucina & Architettura Carichi (#273): RPC, recordSample,
     const catalogSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'constants', 'adminSearchCatalog.js'), 'utf8');
     assert.ok(catalogSrc.includes("id: 'shelly-gen3'"), 'shelly-gen3 deve essere presente in adminSearchCatalog.js');
     assert.ok(catalogSrc.includes("moduleId: 'shelly_energy'"), 'shelly_energy deve essere referenziato in adminSearchCatalog.js');
+  } finally {
+    svc.pause();
+  }
+});
+
+test('Shelly BLU Door/Window BTHome (#278): deduplica packet_id, stato porta, alert away, welcome, #244 e catalogo', async () => {
+  const { ShellyBthomeService } = require('../src/shelly-bthome');
+  const { HomeEventBus } = require('../src/event-bus');
+  const moduleRegistry = require('../src/module-registry');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+  const spatialEngine = require('../src/spatial-engine');
+  const fs = require('fs');
+  const path = require('path');
+
+  const dbStore = new Map();
+  const bus = new HomeEventBus(50);
+  const doorEvents = [];
+  bus.on('shelly:door:changed', (evt) => doorEvents.push(evt.data));
+
+  const notifiedAlerts = [];
+  const capturedSnapshots = [];
+  let welcomeFlushed = 0;
+  let nowMs = 1700000000000;
+
+  const svc = new ShellyBthomeService({
+    db: {
+      get: async (k) => dbStore.get(k) || null,
+      set: async (k, v) => { dbStore.set(k, v); }
+    },
+    eventBus: bus,
+    nowFn: () => nowMs,
+    securitySystem: {
+      _isCasaAway: () => true,
+      isTrustedGuestActive: () => false,
+      cameras: [{ id: 'cam_salone', room: 'Salone', name: 'Salone 4k' }],
+      captureSnapshot: async (camId, reason) => {
+        capturedSnapshots.push({ camId, reason });
+      }
+    },
+    iliadboxClient: {
+      presence: { anyHome: false },
+      getActiveTrustedGuests: () => []
+    },
+    notifier: {
+      notify: async (payload) => {
+        notifiedAlerts.push(payload);
+      }
+    },
+    nestCaster: {
+      pendingWelcomeArrivals: new Map([['alex', { person: 'Alex' }]]),
+      flushPendingWelcomeArrivals: async () => {
+        welcomeFlushed += 1;
+        return { announced: true };
+      }
+    }
+  });
+
+  try {
+    await svc.updateConfig({
+      webhookSecret: 'test-secret-offline',
+      openTooLongMinutes: 5,
+      welcomeOnDoorOpen: true,
+      alertWhenAway: true,
+      doors: [
+        {
+          id: 'porta_ingresso',
+          name: "Porta d'Ingresso",
+          room: 'Ingresso',
+          mac: 'AA:BB:CC:DD:EE:FF',
+          model: 'SBDW-002C',
+          pin: 60,
+          enabled: true
+        }
+      ]
+    });
+
+    // 1. Secret errato -> 401
+    const badAuth = await svc.handleBthomeEvent({ mac: 'aa:bb:cc:dd:ee:ff', window: true, packet_id: 1 }, 'wrong');
+    assert.equal(badAuth.success, false);
+    assert.equal(badAuth.statusCode, 401);
+
+    // 2. Apertura porta valida -> aggiorna stato, batteria, alert away, snapshot e flush welcome
+    const openRes = await svc.handleBthomeEvent({
+      mac: 'aa:bb:cc:dd:ee:ff',
+      window: true,
+      battery: 94,
+      rotation: 28,
+      rssi: -62,
+      packet_id: 101,
+      gatewayHost: '192.0.2.59'
+    }, 'test-secret-offline');
+    assert.equal(openRes.success, true);
+    assert.equal(openRes.deduplicated, false);
+    assert.equal(openRes.door.isOpen, true);
+    assert.equal(openRes.door.batteryPct, 94);
+    assert.equal(openRes.door.rotationDeg, 28);
+    assert.equal(doorEvents.length, 1);
+    assert.equal(notifiedAlerts.length, 1);
+    assert.equal(notifiedAlerts[0].severity, 'critical');
+    assert.equal(capturedSnapshots.length, 1);
+    assert.equal(welcomeFlushed, 1);
+
+    // 3. Deduplica stesso packet_id entro 15s
+    const dupRes = await svc.handleBthomeEvent({
+      mac: 'aa:bb:cc:dd:ee:ff',
+      window: true,
+      packet_id: 101
+    }, 'test-secret-offline');
+    assert.equal(dupRes.success, true);
+    assert.equal(dupRes.deduplicated, true);
+    assert.equal(doorEvents.length, 1);
+
+    // 4. Chiusura porta
+    nowMs += 5000;
+    const closeRes = await svc.handleBthomeEvent({
+      mac: 'aa:bb:cc:dd:ee:ff',
+      window: false,
+      battery: 93,
+      rotation: 0,
+      packet_id: 102
+    }, 'test-secret-offline');
+    assert.equal(closeRes.success, true);
+    assert.equal(closeRes.door.isOpen, false);
+    assert.equal(closeRes.door.batteryPct, 93);
+    assert.equal(doorEvents.length, 2);
+
+    // 5. Generatore script BTHome per Shelly Gen3
+    const scriptText = svc.buildGatewayScript('http://192.0.2.10:3000/api/shelly/bthome-event', 'test-secret-offline');
+    assert.ok(scriptText.includes('Shelly.addStatusHandler'), 'Script deve usare Shelly.addStatusHandler');
+    assert.ok(scriptText.includes('bthomesensor:'), 'Script deve gestire componenti bthomesensor:*');
+
+    // 6. Conformità #244 pause() / resume()
+    svc.start();
+    assert.ok(svc.reconcileTimer, 'reconcileTimer deve essere attivo dopo start()');
+    svc.pause();
+    assert.equal(svc._paused, true);
+    assert.equal(svc.reconcileTimer, null, 'pause() deve fermare reconcileTimer');
+    const pausedEvt = await svc.handleBthomeEvent({ mac: 'aa:bb:cc:dd:ee:ff', window: true, packet_id: 103 }, 'test-secret-offline');
+    assert.equal(pausedEvt.success, false);
+    assert.equal(pausedEvt.statusCode, 503);
+    svc.resume();
+    assert.equal(svc._paused, false);
+    assert.ok(svc.reconcileTimer, 'resume() deve riavviare reconcileTimer');
+
+    // 7. ModuleRegistry, SpatialEngine Pin #60, ServiceStatus e adminSearchCatalog
+    const modDef = (moduleRegistry.MODULES_CATALOG || []).find((m) => m.id === 'shelly_door_sensor');
+    assert.ok(modDef, 'shelly_door_sensor deve essere registrato in ModuleRegistry');
+    assert.equal(modDef.group, 'security');
+    assert.deepEqual(modDef.pins, [60]);
+    assert.deepEqual(modDef.serviceStatusIds, ['shelly_bthome']);
+    assert.equal(modDef.adminCard, 'shelly-door-sensor');
+
+    const pin60 = spatialEngine.pins.find((p) => p.pin === 60);
+    assert.ok(pin60, 'Pin #60 deve esistere in spatial-engine.js');
+    assert.equal(pin60.shellyDoorId, 'porta_ingresso');
+
+    const snap = evaluateServicesSnapshot({ shellyBthome: svc });
+    const bthomeService = snap.find((s) => s.id === 'shelly_bthome');
+    assert.ok(bthomeService, 'Servizio shelly_bthome deve essere presente in ServiceStatus');
+    assert.equal(bthomeService.status, 'operational');
+
+    const catalogSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'constants', 'adminSearchCatalog.js'), 'utf8');
+    assert.ok(catalogSrc.includes("id: 'shelly-door-sensor'"), 'shelly-door-sensor deve essere presente in adminSearchCatalog.js');
+    assert.ok(catalogSrc.includes("moduleId: 'shelly_door_sensor'"), 'shelly_door_sensor deve essere referenziato in adminSearchCatalog.js');
   } finally {
     svc.pause();
   }
