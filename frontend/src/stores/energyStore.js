@@ -554,7 +554,7 @@ export const useEnergyStore = defineStore('energy', {
         name: cleanName,
         identifier,
         isOn: Boolean(isOn),
-        isKitchen: Boolean(isKitchen || cleanName.toLowerCase().includes('cucina')),
+        isKitchen: Boolean(isKitchen || cleanName.trim().toLowerCase() === 'presa cucina'),
         timeframe: tf,
         data: null
       };
@@ -603,10 +603,17 @@ export const useEnergyStore = defineStore('energy', {
 
       this.busyActionKey = actionKey;
       try {
-        const res = await fetch(`/api/device/${encodeURIComponent(identifier)}/toggle`, {
+        const isShelly = plug?.provider === 'shelly';
+        const url = isShelly
+          ? `/api/shelly/devices/${encodeURIComponent(identifier)}/toggle`
+          : `/api/device/${encodeURIComponent(identifier)}/toggle`;
+        const payload = isShelly
+          ? { on: targetState }
+          : { targetState, state: targetState };
+        const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ targetState, state: targetState })
+          body: JSON.stringify(payload)
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json?.success) {

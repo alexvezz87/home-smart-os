@@ -1362,13 +1362,53 @@ class ElectricityHistoryService {
       ? this.archiver.getCutoffDateKey(retentionDays)
       : '1970-01-01';
 
-    const dbDaily = await this.db.queryElectricityDaily({ startDate, endDate });
+    const dbDaily = (this.db && typeof this.db.queryElectricityDaily === 'function')
+      ? await this.db.queryElectricityDaily({ startDate, endDate })
+      : [];
     let archDaily = [];
     if (this.archiver && typeof this.archiver.queryArchivedRange === 'function' && startDate <= cutoffDateKey) {
       const archRes = this.archiver.queryArchivedRange({ startDate, endDate, needHourly: false });
       archDaily = archRes?.dailyRows || [];
     }
     return this._mergeDailyWithArchiveAndPending(dbDaily, archDaily, [], startDate, endDate);
+  }
+
+  /**
+   * Restituisce la serie storica giornaliera di un singolo dispositivo (DB/cache + archivio + delta pendenti oggi).
+   */
+  async getDeviceDailySeries(source, deviceId, days = 30) {
+    this._ensureDeps();
+    const cleanSource = String(source || '').trim();
+    const cleanId = String(deviceId || '').trim();
+    if (!cleanSource || !cleanId) return [];
+
+    const todayKey = getRomeDateTimeParts(new Date(this.nowFn())).dateKey;
+    const safeDays = Number.isFinite(Number(days)) && Number(days) > 0
+      ? Math.min(3650, Math.floor(Number(days)))
+      : 30;
+    const startDate = addDaysToDateKey(todayKey, -(safeDays - 1));
+
+    const mergedDaily = await this._queryMergedDailyRange(startDate, todayKey);
+    const byDate = new Map();
+
+    for (const row of mergedDaily) {
+      if (String(row?.source || '') !== cleanSource || String(row?.device_id || '') !== cleanId) continue;
+      const dateKey = String(row?.date_key || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+      const prev = byDate.get(dateKey) || { date: dateKey, kwh: 0, costEur: 0 };
+      prev.kwh += Number(row.kwh) || 0;
+      prev.costEur += Number(row.cost_eur) || 0;
+      byDate.set(dateKey, prev);
+    }
+
+    return Array.from(byDate.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((item) => ({
+        date: item.date,
+        wh: Math.round(item.kwh * 1000),
+        kwh: +item.kwh.toFixed(3),
+        costEur: +item.costEur.toFixed(2)
+      }));
   }
 
   _buildBoschGasMaps(boschHistory = null) {

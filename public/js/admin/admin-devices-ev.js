@@ -265,8 +265,8 @@ Object.assign(window.AdminManager.prototype, {
   // SCHEDA 3: ⚡ PRESE & CARICHI MEROSS SMART PLUG
   // =========================================================================
   renderPlugsPane(data) {
-    const plugs = data.energySummary?.plugs || [];
-    const totalW = Math.round(data.energySummary?.totalPowerW || 0);
+    const plugs = (data.energySummary?.plugs || []).filter((p) => p?.provider !== 'shelly');
+    const totalW = Math.round(plugs.reduce((sum, p) => sum + (Number(p?.powerW) || 0), 0));
 
     return `
       <div data-admin-card="meross-plugs" class="glass-card rounded-2xl p-6 border border-slate-800 space-y-6 transition-all">
@@ -281,7 +281,7 @@ Object.assign(window.AdminManager.prototype, {
               <div class="flex items-center gap-2">
                 <h3 class="text-base font-bold text-white tracking-tight">Prese Smart Meross &amp; Monitoraggio Carichi</h3>
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>7 Prese Online
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>${plugs.length} Prese Online
                 </span>
               </div>
               <p class="text-xs text-slate-400">Telemetria in tempo reale (Watt, Volt, Ampere), chip di memoria persistente e anti-distacco contatore</p>

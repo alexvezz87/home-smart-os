@@ -228,7 +228,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'meross_plugs',
     targetSelector: '[data-admin-card="meross-plugs"]',
     icon: 'fa-plug',
-    keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer storico consumi elettricità picchi quiete baseload archivio json retention'
+    keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer storico consumi elettricità picchi quiete baseload archivio json retention standby vampire csv'
   },
   {
     id: 'shelly-gen3',
@@ -239,7 +239,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'shelly_energy',
     targetSelector: '[data-admin-card="shelly-gen3"]',
     icon: 'fa-bolt',
-    keywords: 'shelly gen3 1pm cappa cucina rpc lan presa watt wh pin 59 always on'
+    keywords: 'shelly gen3 1pm cappa cucina rpc lan presa watt wh pin 59 always on prese smart energy intelligence standby csv'
   },
   {
     id: 'dolomiti-bills',
