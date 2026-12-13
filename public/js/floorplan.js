@@ -2185,7 +2185,7 @@ class FloorplanEngine {
         fill = '#064e3b';
         stroke = isSelected ? '#22d3ee' : '#10b981';
       }
-      badgeText = p.isOpen ? 'APERTA' : 'CHIUSA';
+      subBadge = p.isOpen ? 'APERTA' : 'CHIUSA';
     } else if (p.category === 'sensor') {
       iconGlyph = '&#xf09e;';
       if (p.motion) {
