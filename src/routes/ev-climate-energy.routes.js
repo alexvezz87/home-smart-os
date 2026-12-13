@@ -600,6 +600,190 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
     }
   });
 
+  const isModEnabled = (id) => !services.moduleRegistry || services.moduleRegistry.isEnabled(id);
+
+  const buildEmptyIntelligenceSummary = () => {
+    const tariff = services.merossEnergy?.getCurrentTariffBand?.() || {
+      band: 'F2',
+      label: 'Fascia F2 (Intermedia Sera/Sabato)',
+      priceKwh: 0.25,
+      color: 'amber',
+      source: 'default'
+    };
+    const allBands = services.merossEnergy?.getEffectiveTariffs?.() || {
+      F1: 0.29,
+      F2: 0.25,
+      F3: 0.21,
+      baseRate: 0.25,
+      source: 'default'
+    };
+    const meterLimitW = Number(services.merossEnergy?.meterLimitW) || 3000;
+    const overloadW = Number(services.merossEnergy?.overloadThresholdW) || 2850;
+    return {
+      isConfigured: false,
+      isConnected: false,
+      lastMessageAt: null,
+      totalWatts: 0,
+      meterGuard: {
+        limitW: meterLimitW,
+        overloadW,
+        currentW: 0,
+        loadPercent: 0,
+        status: 'SAFE',
+        availableW: meterLimitW
+      },
+      tariff: {
+        ...tariff,
+        allBands,
+        currentHourlyCostEur: 0,
+        advice: ''
+      },
+      vampireAnalysis: {
+        standbyWatts: 0,
+        annualWasteKwh: 0,
+        annualWasteEur: 0,
+        vampireDevices: []
+      },
+      plugs: [],
+      washerTracker: null,
+      smartAppliances: [],
+      todayMeasured: null
+    };
+  };
+
+  const buildUnifiedPlugsReport = async (timeframe = '30d') => {
+    const merossEnabled = isModEnabled('meross_plugs');
+    const shellyEnabled = isModEnabled('shelly_energy');
+    const tariff = services.merossEnergy?.getCurrentTariffBand?.() || {
+      band: 'F2',
+      priceKwh: 0.25
+    };
+    const defaultPriceKwh = Number(tariff.priceKwh) || 0.25;
+
+    let baseReport = null;
+    if (merossEnabled && services.merossEnergy && typeof services.merossEnergy.getAllPlugsReport === 'function') {
+      baseReport = await services.merossEnergy.getAllPlugsReport(timeframe);
+    }
+    if (!baseReport || typeof baseReport !== 'object') {
+      baseReport = {
+        success: true,
+        timeframe,
+        timeframeLabel: services.merossEnergy?.getTimeframeLabel?.(timeframe) || 'Ultimi 30 Giorni (Mese)',
+        availableTimeframes: [
+          { id: 'today', label: 'Oggi' },
+          { id: '7d', label: '7 Giorni' },
+          { id: '14d', label: '14 Giorni' },
+          { id: '30d', label: '30 Giorni' },
+          { id: 'all', label: 'Tutto' }
+        ],
+        priceKwh: defaultPriceKwh,
+        tariffBand: tariff.band || 'F2',
+        summary: {
+          grandTotalKwh: 0,
+          grandTotalWh: 0,
+          grandTotalCostEur: 0,
+          grandTotalPowerW: 0,
+          dailyAverageKwh: 0,
+          dailyAverageCostEur: 0,
+          daysCount: 0,
+          topConsumer: null,
+          topVampire: null
+        },
+        plugs: [],
+        comparisonChart: { labels: [], dates: [], datasets: [] }
+      };
+    }
+
+    const priceKwh = Number(baseReport.priceKwh) || defaultPriceKwh;
+    const rawPlugs = (Array.isArray(baseReport.plugs) ? baseReport.plugs : []).map((p) => ({
+      ...p,
+      provider: p.provider || 'meross'
+    }));
+
+    if (shellyEnabled && services.shellyEnergy && typeof services.shellyEnergy.getPlugsReportEntries === 'function') {
+      const shellyEntries = await services.shellyEnergy.getPlugsReportEntries(timeframe, { priceKwh });
+      const existingIds = new Set(rawPlugs.map((p) => p?.uuid || p?.id).filter(Boolean));
+      for (const entry of shellyEntries) {
+        const entryId = entry?.uuid || entry?.id;
+        if (entryId && !existingIds.has(entryId)) {
+          rawPlugs.push(entry);
+          existingIds.add(entryId);
+        }
+      }
+    }
+
+    rawPlugs.sort((a, b) => (Number(b.periodKwh) || 0) - (Number(a.periodKwh) || 0));
+
+    const grandTotalWh = rawPlugs.reduce((acc, p) => acc + (Number(p.periodWh) || 0), 0);
+    const grandTotalKwh = +(grandTotalWh / 1000).toFixed(2);
+    const grandTotalCostEur = +(grandTotalKwh * priceKwh).toFixed(2);
+    const grandTotalPowerW = +(rawPlugs.reduce((acc, p) => acc + (Number(p.live?.powerW) || 0), 0)).toFixed(1);
+    const maxPeriodKwh = rawPlugs.length > 0 ? Math.max(...rawPlugs.map((p) => Number(p.periodKwh) || 0)) : 1;
+
+    for (const p of rawPlugs) {
+      const kwh = Number(p.periodKwh) || 0;
+      p.sharePercent = grandTotalKwh > 0 ? Math.round((kwh / grandTotalKwh) * 100) : 0;
+      p.barRelativePercent = maxPeriodKwh > 0 ? Math.round((kwh / maxPeriodKwh) * 100) : 0;
+    }
+
+    const dateSet = new Set();
+    for (const p of rawPlugs) {
+      for (const d of (Array.isArray(p.daily) ? p.daily : [])) {
+        if (d?.date) dateSet.add(d.date);
+      }
+    }
+    const allDates = Array.from(dateSet).sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+    const chartLabels = allDates.map((dt) => {
+      const parts = dt.split('-');
+      return `${parts[2]}/${parts[1]}`;
+    });
+    const palette = [
+      'rgba(99, 102, 241, 0.85)',
+      'rgba(14, 165, 233, 0.85)',
+      'rgba(245, 158, 11, 0.85)',
+      'rgba(16, 185, 129, 0.85)',
+      'rgba(236, 72, 153, 0.85)',
+      'rgba(168, 85, 247, 0.85)'
+    ];
+    const chartDatasets = rawPlugs.map((p, idx) => {
+      const dayMap = new Map((Array.isArray(p.daily) ? p.daily : []).map((d) => [d.date, d.kwh]));
+      return {
+        label: p.name,
+        data: allDates.map((dt) => dayMap.get(dt) || 0),
+        backgroundColor: palette[idx % palette.length],
+        borderRadius: 4
+      };
+    });
+
+    const daysCount = allDates.length || 1;
+    const topConsumer = rawPlugs[0] || null;
+    const topVampire = [...rawPlugs].sort((a, b) => (Number(b.live?.powerW) || 0) - (Number(a.live?.powerW) || 0))[0] || null;
+
+    return {
+      ...baseReport,
+      success: true,
+      timeframe,
+      priceKwh,
+      summary: {
+        grandTotalKwh,
+        grandTotalWh,
+        grandTotalCostEur,
+        grandTotalPowerW,
+        dailyAverageKwh: +(grandTotalKwh / daysCount).toFixed(2),
+        dailyAverageCostEur: +((grandTotalKwh / daysCount) * priceKwh).toFixed(2),
+        daysCount: allDates.length,
+        topConsumer: topConsumer ? { name: topConsumer.name, kwh: topConsumer.periodKwh, sharePercent: topConsumer.sharePercent } : null,
+        topVampire: topVampire ? { name: topVampire.name, powerW: topVampire.live?.powerW || 0 } : null
+      },
+      plugs: rawPlugs,
+      comparisonChart: {
+        labels: chartLabels,
+        dates: allDates,
+        datasets: chartDatasets
+      }
+    };
+  };
+
   // 1b. Dati energetici live Meross & Energy Intelligence
   app.get('/api/energy', (req, res) => {
     res.json({ success: true, data: services.merossEnergy.getStatus() });
@@ -607,9 +791,14 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
 
   app.get('/api/energy/intelligence', async (req, res) => {
     try {
-      const snapshot = await services.mcp.getHomeSnapshot().catch(() => ({ devices: [] }));
-      const summary = services.merossEnergy.getIntelligenceSummary(snapshot.devices || []);
-      const shellyEnabled = !services.moduleRegistry || services.moduleRegistry.isEnabled('shelly_energy');
+      const merossEnabled = isModEnabled('meross_plugs');
+      const shellyEnabled = isModEnabled('shelly_energy');
+      const snapshot = merossEnabled
+        ? await services.mcp.getHomeSnapshot().catch(() => ({ devices: [] }))
+        : { devices: [] };
+      const summary = (merossEnabled && services.merossEnergy)
+        ? services.merossEnergy.getIntelligenceSummary(snapshot.devices || [])
+        : buildEmptyIntelligenceSummary();
       if (shellyEnabled && services.shellyEnergy) {
         services.shellyEnergy.mergeIntoEnergySummary?.(summary);
         summary.shellyStatus = services.shellyEnergy.getStatus?.() || null;
@@ -671,11 +860,11 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
     }
   });
 
-  // 1c. Report completo aggregato consumi di tutte le prese Meross con filtro temporale
+  // 1c. Report completo aggregato consumi di tutte le prese smart (Meross + Shelly Gen3) con filtro temporale
   app.get('/api/energy/report', async (req, res) => {
     try {
       const timeframe = req.query.timeframe || '30d';
-      const report = await services.merossEnergy.getAllPlugsReport(timeframe);
+      const report = await buildUnifiedPlugsReport(timeframe);
       res.json(report);
     } catch (error) {
       console.error('[API /api/energy/report Error]:', error.message);
@@ -687,7 +876,7 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
   app.get('/api/energy/export-csv', async (req, res) => {
     try {
       const timeframe = req.query.timeframe || '30d';
-      const report = await services.merossEnergy.getAllPlugsReport(timeframe);
+      const report = await buildUnifiedPlugsReport(timeframe);
 
       let csv = `Dispositivo,Stanza,Modello,Potenza_Live_W,Tensione_V,Corrente_A,Consumo_${timeframe}_kWh,Costo_Stimato_EUR,Media_Giornaliera_kWh,Media_Giornaliera_EUR,Quota_Percentuale,Giorno_Picco_Data,Giorno_Picco_kWh\n`;
       for (const p of report.plugs) {
@@ -696,18 +885,29 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
       csv += `\n"TOTALE GENERALE","Casetta","--",${report.summary.grandTotalPowerW},--,--,${report.summary.grandTotalKwh},${report.summary.grandTotalCostEur},${report.summary.dailyAverageKwh},${report.summary.dailyAverageCostEur},"100%","--",--\n`;
 
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="report-consumi-meross-${timeframe}.csv"`);
+      res.setHeader('Content-Disposition', `attachment; filename="report-consumi-prese-${timeframe}.csv"`);
       res.send('\uFEFF' + csv);
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
     }
   });
 
-  // 1e. Dettaglio presa con storico e telemetria per grafici (con supporto timeframe)
+  // 1e. Dettaglio presa con storico e telemetria per grafici (Shelly Gen3 + Meross)
   app.get('/api/device/:identifier/energy-detail', async (req, res) => {
     try {
       const { identifier } = req.params;
       const timeframe = req.query.timeframe || '30d';
+      const shellyEnabled = isModEnabled('shelly_energy');
+      if (shellyEnabled && services.shellyEnergy && typeof services.shellyEnergy.getDeviceEnergyDetail === 'function') {
+        const tariff = services.merossEnergy?.getCurrentTariffBand?.() || { priceKwh: 0.25, band: 'F2' };
+        const shellyDetail = await services.shellyEnergy.getDeviceEnergyDetail(identifier, timeframe, {
+          priceKwh: Number(tariff.priceKwh) || 0.25,
+          tariffBand: tariff.band || 'F2'
+        });
+        if (shellyDetail) {
+          return res.json(shellyDetail);
+        }
+      }
       const detail = await services.merossEnergy.getDeviceEnergyDetail(identifier, timeframe);
       res.json(detail);
     } catch (error) {

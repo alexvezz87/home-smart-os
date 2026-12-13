@@ -65,6 +65,7 @@ class ShellyEnergyService {
 
     this.config = createDefaultConfig();
     this.statesById = new Map();
+    this.rollingHistoryById = new Map();
     this.pollTimer = null;
     this._paused = false;
     this._polling = false;
@@ -112,6 +113,9 @@ class ShellyEnergyService {
     const validIds = new Set(this.config.devices.map((d) => d.id));
     for (const key of this.statesById.keys()) {
       if (!validIds.has(key)) this.statesById.delete(key);
+    }
+    for (const key of this.rollingHistoryById.keys()) {
+      if (!validIds.has(key)) this.rollingHistoryById.delete(key);
     }
 
     await this.db.set(CONFIG_DB_KEY, this.config, false).catch((err) => {
@@ -233,6 +237,16 @@ class ShellyEnergyService {
         lastError: null
       };
       this.statesById.set(device.id, nextState);
+
+      let rolling = this.rollingHistoryById.get(device.id);
+      if (!Array.isArray(rolling)) {
+        rolling = [];
+        this.rollingHistoryById.set(device.id, rolling);
+      }
+      rolling.push({ ts: Date.now(), powerW: nextState.powerW });
+      if (rolling.length > 60) {
+        rolling.shift();
+      }
 
       const history = this._getHistory();
       if (history && typeof history.recordSample === 'function') {
@@ -412,7 +426,7 @@ class ShellyEnergyService {
   }
 
   /**
-   * Unisce la potenza dei dispositivi Shelly Gen3 attivi dentro energySummary / meterGuard
+   * Unisce la potenza dei dispositivi Shelly Gen3 attivi dentro energySummary / meterGuard / plugs / vampireAnalysis
    * (usato da /api/energy/intelligence e /api/home|/api/dashboard).
    */
   mergeIntoEnergySummary(summary) {
@@ -441,7 +455,309 @@ class ShellyEnergyService {
       summary.tariff.currentHourlyCostEur = +((mergedTotalW / 1000) * Number(summary.tariff.priceKwh)).toFixed(3);
     }
 
+    const priceKwh = Number(summary.tariff?.priceKwh) || 0.25;
+    const configuredDevices = (this.config.devices || []).filter((dev) => dev.enabled !== false && normalizeHost(dev.host));
+    const shellyPlugs = [];
+
+    for (const dev of configuredDevices) {
+      const st = this.statesById.get(dev.id) || null;
+      const online = Boolean(st?.online);
+      const powerW = online ? +(Number(st.powerW) || 0).toFixed(1) : 0;
+      const alwaysOn = Boolean(dev.alwaysOn);
+      const powerCutProtected = Boolean(dev.powerCutProtected);
+      const isStandbyVampire = !(alwaysOn || powerCutProtected) && online && powerW > 0.4 && powerW <= 18;
+      const annualStandbyKwh = +((powerW * 24 * 365) / 1000).toFixed(1);
+
+      shellyPlugs.push({
+        id: dev.id,
+        uuid: dev.id,
+        name: dev.name,
+        room: dev.room,
+        model: dev.model || 'Shelly 1PM Gen3',
+        provider: 'shelly',
+        vendor: 'Shelly Gen3',
+        powerW,
+        voltageV: st?.voltageV ?? 230,
+        currentA: st?.currentA ?? 0,
+        isOn: Boolean(st?.isOn),
+        online,
+        alwaysOn,
+        powerCutProtected,
+        isStandbyVampire,
+        hourlyCostEur: +((powerW / 1000) * priceKwh).toFixed(4),
+        annualProjectionEur: +(annualStandbyKwh * 0.25).toFixed(2),
+        updatedAt: st?.lastSeen ? new Date(st.lastSeen).getTime() : Date.now()
+      });
+    }
+
+    if (!Array.isArray(summary.plugs)) {
+      summary.plugs = [];
+    }
+    const shellyIds = new Set(shellyPlugs.map((p) => p.id));
+    summary.plugs = summary.plugs.filter((p) => !shellyIds.has(p?.id) && !shellyIds.has(p?.uuid));
+    summary.plugs.push(...shellyPlugs);
+    summary.plugs.sort((a, b) => (Number(b?.powerW) || 0) - (Number(a?.powerW) || 0));
+
+    if (summary.vampireAnalysis && typeof summary.vampireAnalysis === 'object') {
+      if (!Array.isArray(summary.vampireAnalysis.vampireDevices)) {
+        summary.vampireAnalysis.vampireDevices = [];
+      }
+      const existingVampireIds = new Set(
+        summary.vampireAnalysis.vampireDevices
+          .map((d) => d?.id || d?.uuid)
+          .filter(Boolean)
+      );
+      let addedStandbyW = 0;
+      for (const sp of shellyPlugs) {
+        if (sp.isStandbyVampire && !existingVampireIds.has(sp.id)) {
+          summary.vampireAnalysis.vampireDevices.push(sp);
+          existingVampireIds.add(sp.id);
+          addedStandbyW += sp.powerW;
+        }
+      }
+      if (addedStandbyW > 0) {
+        const nextStandbyW = +((Number(summary.vampireAnalysis.standbyWatts) || 0) + addedStandbyW).toFixed(1);
+        const rawAnnualKwh = (nextStandbyW * 24 * 365) / 1000;
+        const baseRate = Number(summary.tariff?.allBands?.baseRate ?? summary.tariff?.priceKwh) || 0.25;
+        summary.vampireAnalysis.standbyWatts = nextStandbyW;
+        summary.vampireAnalysis.annualWasteKwh = +rawAnnualKwh.toFixed(1);
+        summary.vampireAnalysis.annualWasteEur = +(rawAnnualKwh * baseRate).toFixed(2);
+      }
+    }
+
     return summary;
+  }
+
+  _filterDailyByTimeframe(daily, timeframe = '30d') {
+    if (!Array.isArray(daily) || daily.length === 0) return [];
+    const sorted = [...daily].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    switch (timeframe) {
+      case 'today':
+        return sorted.slice(-1);
+      case 'yesterday':
+        return sorted.slice(-2, -1);
+      case '7d':
+        return sorted.slice(-7);
+      case '14d':
+        return sorted.slice(-14);
+      case 'all':
+        return sorted;
+      case '30d':
+      default:
+        return sorted.slice(-30);
+    }
+  }
+
+  _getTimeframeLabel(timeframe) {
+    switch (timeframe) {
+      case 'today': return 'Oggi (Ultime 24h)';
+      case '7d': return 'Ultimi 7 Giorni (Settimana)';
+      case '14d': return 'Ultimi 14 Giorni (2 Settimane)';
+      case 'all': return 'Intero Storico Registrato';
+      case '30d':
+      default: return 'Ultimi 30 Giorni (Mese)';
+    }
+  }
+
+  _findDeviceByIdentifier(identifier) {
+    const term = String(identifier || '').trim().toLowerCase();
+    if (!term) return null;
+    return (this.config.devices || []).find((d) => (
+      String(d.id || '').trim().toLowerCase() === term
+      || String(d.name || '').trim().toLowerCase() === term
+    )) || null;
+  }
+
+  _getTodayAndYesterdayKeys(history) {
+    const nowMs = typeof history?.nowFn === 'function' ? history.nowFn() : Date.now();
+    const formatKey = (ms) => {
+      if (typeof defaultElectricityHistory?.getRomeDateTimeParts === 'function') {
+        return defaultElectricityHistory.getRomeDateTimeParts(new Date(ms)).dateKey;
+      }
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date(ms));
+    };
+    return {
+      todayStr: formatKey(nowMs),
+      yesterdayStr: formatKey(nowMs - 86400000)
+    };
+  }
+
+  async getDeviceEnergyDetail(identifier, timeframe = '30d', { priceKwh = 0.25, tariffBand = 'F2' } = {}) {
+    const dev = this._findDeviceByIdentifier(identifier);
+    if (!dev) return null;
+
+    const history = this._getHistory();
+    const daysCount = timeframe === 'all' ? 365 : 30;
+    const rawDaily = (history && typeof history.getDeviceDailySeries === 'function')
+      ? await history.getDeviceDailySeries('shelly', dev.id, daysCount)
+      : [];
+
+    const safePriceKwh = Number(priceKwh) || 0.25;
+    const allDaily = (Array.isArray(rawDaily) ? rawDaily : []).map((d) => {
+      const kwh = Number(d.kwh) || 0;
+      const wh = Number.isFinite(Number(d.wh)) ? Number(d.wh) : Math.round(kwh * 1000);
+      const costEur = d.costEur !== undefined ? Number(d.costEur) : +(kwh * safePriceKwh).toFixed(2);
+      return {
+        date: d.date,
+        wh,
+        kwh: +kwh.toFixed(3),
+        costEur: +costEur.toFixed(2)
+      };
+    });
+
+    const filteredDaily = this._filterDailyByTimeframe(allDaily, timeframe);
+    const { todayStr, yesterdayStr } = this._getTodayAndYesterdayKeys(history);
+
+    const todayItem = allDaily.find((d) => d.date === todayStr);
+    const yesterdayItem = allDaily.find((d) => d.date === yesterdayStr);
+    const todayKwh = todayItem ? todayItem.kwh : 0;
+    const yesterdayKwh = yesterdayItem ? yesterdayItem.kwh : 0;
+
+    const last7DaysKwh = +(allDaily.slice(-7).reduce((acc, curr) => acc + curr.kwh, 0)).toFixed(2);
+    const last14DaysKwh = +(allDaily.slice(-14).reduce((acc, curr) => acc + curr.kwh, 0)).toFixed(2);
+    const last30DaysKwh = +(allDaily.slice(-30).reduce((acc, curr) => acc + curr.kwh, 0)).toFixed(2);
+
+    const periodWh = filteredDaily.reduce((acc, curr) => acc + curr.wh, 0);
+    const periodKwh = +(periodWh / 1000).toFixed(3);
+    const periodCostEur = +(periodKwh * safePriceKwh).toFixed(2);
+    const daysDiv = Math.max(1, filteredDaily.length);
+    const dailyAvgKwh = +(periodKwh / daysDiv).toFixed(2);
+    const dailyAvgCostEur = +(dailyAvgKwh * safePriceKwh).toFixed(2);
+
+    let peakDay = null;
+    let lowestDay = null;
+    if (filteredDaily.length > 0) {
+      const byKwh = [...filteredDaily].sort((a, b) => b.kwh - a.kwh);
+      peakDay = byKwh[0];
+      lowestDay = byKwh[byKwh.length - 1];
+    }
+
+    const st = this.statesById.get(dev.id) || null;
+    const live = {
+      name: dev.name,
+      uuid: dev.id,
+      powerW: st?.online ? (st.powerW || 0) : 0,
+      voltageV: st?.voltageV ?? 230,
+      currentA: st?.currentA ?? 0,
+      isOn: Boolean(st?.isOn),
+      online: Boolean(st?.online),
+      updatedAt: st?.lastSeen ? new Date(st.lastSeen).getTime() : Date.now()
+    };
+
+    return {
+      success: true,
+      timeframe,
+      timeframeLabel: this._getTimeframeLabel(timeframe),
+      device: {
+        name: dev.name,
+        uuid: dev.id,
+        room: dev.room,
+        model: dev.model || 'Shelly 1PM Gen3',
+        provider: 'shelly'
+      },
+      live,
+      realtimeHistory: [...(this.rollingHistoryById.get(dev.id) || [])],
+      daily: filteredDaily,
+      allDaily,
+      stats: {
+        todayKwh,
+        yesterdayKwh,
+        last7DaysKwh,
+        last14DaysKwh,
+        last30DaysKwh,
+        periodKwh,
+        periodCostEur,
+        dailyAvgKwh,
+        dailyAvgCostEur,
+        peakDay,
+        lowestDay,
+        currentBand: tariffBand,
+        currentPriceKwh: safePriceKwh,
+        estimatedCostMonth: +(last30DaysKwh * safePriceKwh).toFixed(2)
+      }
+    };
+  }
+
+  async getPlugsReportEntries(timeframe = '30d', { priceKwh = 0.25 } = {}) {
+    if (this._paused) return [];
+    const safePriceKwh = Number(priceKwh) || 0.25;
+    const history = this._getHistory();
+    const daysFetch = timeframe === 'all' ? 365 : 30;
+    const devices = (this.config.devices || []).filter((dev) => dev.enabled !== false && normalizeHost(dev.host));
+
+    const entries = await Promise.all(devices.map(async (dev) => {
+      const st = this.statesById.get(dev.id) || null;
+      const online = Boolean(st?.online);
+      const powerW = online ? +(Number(st.powerW) || 0).toFixed(1) : 0;
+      const rawDaily = (history && typeof history.getDeviceDailySeries === 'function')
+        ? await history.getDeviceDailySeries('shelly', dev.id, daysFetch)
+        : [];
+      const sortedDaily = (Array.isArray(rawDaily) ? rawDaily : []).map((d) => {
+        const kwh = Number(d.kwh) || 0;
+        const wh = Number.isFinite(Number(d.wh)) ? Number(d.wh) : Math.round(kwh * 1000);
+        return {
+          date: d.date,
+          wh,
+          kwh: +kwh.toFixed(3),
+          costEur: d.costEur !== undefined ? Number(d.costEur) : +(kwh * safePriceKwh).toFixed(2)
+        };
+      });
+
+      const filtered = this._filterDailyByTimeframe(sortedDaily, timeframe);
+      const periodWh = filtered.reduce((acc, curr) => acc + curr.wh, 0);
+      const periodKwh = +(periodWh / 1000).toFixed(3);
+      const periodCostEur = +(periodKwh * safePriceKwh).toFixed(2);
+      const daysCount = Math.max(1, filtered.length);
+      const dailyAvgKwh = +(periodKwh / daysCount).toFixed(2);
+      const dailyAvgCostEur = +(dailyAvgKwh * safePriceKwh).toFixed(2);
+
+      let peakDay = null;
+      let lowestDay = null;
+      if (filtered.length > 0) {
+        const byKwh = [...filtered].sort((a, b) => b.kwh - a.kwh);
+        peakDay = byKwh[0];
+        lowestDay = byKwh[byKwh.length - 1];
+      }
+
+      const alwaysOn = Boolean(dev.alwaysOn);
+      const powerCutProtected = Boolean(dev.powerCutProtected);
+      const isStandbyVampire = !(alwaysOn || powerCutProtected) && online && powerW > 0.4 && powerW <= 18;
+      const annualProjectionEur = +(((powerW * 24 * 365) / 1000) * safePriceKwh).toFixed(2);
+
+      return {
+        id: dev.id,
+        uuid: dev.id,
+        name: dev.name,
+        room: dev.room,
+        model: dev.model || 'Shelly 1PM Gen3',
+        provider: 'shelly',
+        vendor: 'Shelly Gen3',
+        alwaysOn,
+        powerCutProtected,
+        live: {
+          powerW,
+          voltageV: st?.voltageV ?? 230,
+          currentA: st?.currentA ?? 0,
+          isOn: Boolean(st?.isOn),
+          online,
+          updatedAt: st?.lastSeen ? new Date(st.lastSeen).getTime() : Date.now()
+        },
+        periodWh,
+        periodKwh,
+        periodCostEur,
+        daysCount,
+        dailyAvgKwh,
+        dailyAvgCostEur,
+        peakDay,
+        lowestDay,
+        isStandbyVampire,
+        annualProjectionEur,
+        daily: filtered
+      };
+    }));
+
+    return entries;
   }
 
   getStatus() {

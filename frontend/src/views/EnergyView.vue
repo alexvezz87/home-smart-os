@@ -39,11 +39,13 @@ const isModOn = (id) => {
   return (typeof window !== 'undefined' && typeof window.isModuleEnabled === 'function') ? window.isModuleEnabled(id) : true;
 };
 
+const hasAnyPlugs = computed(() => isModOn('meross_plugs') || isModOn('shelly_energy'));
+
 const tabs = computed(() => {
   const list = [
     { id: 'overview', label: 'Panoramica Consumi', icon: 'fa-gauge-high', color: 'text-amber-400' }
   ];
-  if (isModOn('meross_plugs') || isModOn('abb_wallbox')) {
+  if (hasAnyPlugs.value || isModOn('abb_wallbox')) {
     list.push({ id: 'electricity', label: 'Elettricità & Storico', icon: 'fa-chart-column', color: 'text-cyan-400' });
   }
   if (isModOn('bosch_climate')) {
@@ -52,8 +54,8 @@ const tabs = computed(() => {
   if (isModOn('abb_wallbox') || isModOn('volvo_ev')) {
     list.push({ id: 'ev', label: 'Ricarica EV & Risparmio', icon: 'fa-charging-station', color: 'text-emerald-400' });
   }
-  if (isModOn('meross_plugs')) {
-    list.push({ id: 'plugs', label: 'Prese Smart Meross', icon: 'fa-plug', color: 'text-cyan-400' });
+  if (hasAnyPlugs.value) {
+    list.push({ id: 'plugs', label: 'Prese Smart', icon: 'fa-plug', color: 'text-cyan-400' });
   }
   if (isModOn('bosch_climate') || isModOn('haier_ac')) {
     list.push({ id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' });
@@ -125,7 +127,7 @@ const ovGasCost = computed(() => (
     : 0
 ));
 const ovElecCost = computed(() => (
-  isModOn('meross_plugs')
+  hasAnyPlugs.value
     ? (Number(ov.value?.electricityHouse?.costEur ?? store.overviewStats.elecCostToday) || 0)
     : 0
 ));
@@ -138,7 +140,7 @@ const ovMixPcts = computed(() => {
   if (tot <= 0) return { gas: 0, elec: 0, wb: 0 };
   const gas = isModOn('bosch_climate') ? Math.round((ovGasCost.value / tot) * 100) : 0;
   const wb = ovWbActive.value ? Math.round((ovWbCost.value / tot) * 100) : 0;
-  const elec = isModOn('meross_plugs') ? Math.max(0, 100 - gas - wb) : 0;
+  const elec = hasAnyPlugs.value ? Math.max(0, 100 - gas - wb) : 0;
   return { gas, elec, wb };
 });
 const ovPeakTodayW = computed(() => (
@@ -157,7 +159,7 @@ const ovChartData = computed(() => {
       stack: 'euro'
     });
   }
-  if (isModOn('meross_plugs')) {
+  if (hasAnyPlugs.value) {
     datasets.push({
       label: 'Luce Casa (€)',
       data: ch.elecEur || [],
@@ -625,7 +627,7 @@ function activePlugLive(plug) {
               Live 100ms
             </span>
           </div>
-          <p class="text-xs text-slate-400">Monitoraggio carichi 3 kW, Gas Bosch, Ricarica EV, Prese Meross &amp; Analisi Termica</p>
+          <p class="text-xs text-slate-400">Monitoraggio carichi 3 kW, Gas Bosch, Ricarica EV, Prese Smart (Meross &amp; Shelly) &amp; Analisi Termica</p>
         </div>
       </div>
 
@@ -821,7 +823,7 @@ function activePlugLive(plug) {
                   </button>
 
                   <button
-                    v-if="isModOn('meross_plugs')"
+                    v-if="hasAnyPlugs"
                     type="button"
                     @click="store.selectTab('electricity')"
                     class="text-left bg-slate-900/80 hover:bg-slate-900 p-3.5 rounded-xl border border-slate-800 hover:border-cyan-500/40 transition"
@@ -863,14 +865,14 @@ function activePlugLive(plug) {
                     <span>Mix Spesa</span>
                     <span class="font-mono">
                       <template v-if="isModOn('bosch_climate')">Gas {{ ovMixPcts.gas }}%</template>
-                      <template v-if="isModOn('bosch_climate') && isModOn('meross_plugs')"> · </template>
-                      <template v-if="isModOn('meross_plugs')">Luce {{ ovMixPcts.elec }}%</template>
+                      <template v-if="isModOn('bosch_climate') && hasAnyPlugs"> · </template>
+                      <template v-if="hasAnyPlugs">Luce {{ ovMixPcts.elec }}%</template>
                       <template v-if="ovWbActive"> · EV {{ ovMixPcts.wb }}%</template>
                     </span>
                   </div>
                   <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden flex">
                     <div v-if="isModOn('bosch_climate')" class="bg-rose-500 h-full transition-all" :style="{ width: ovMixPcts.gas + '%' }"></div>
-                    <div v-if="isModOn('meross_plugs')" class="bg-cyan-400 h-full transition-all" :style="{ width: ovMixPcts.elec + '%' }"></div>
+                    <div v-if="hasAnyPlugs" class="bg-cyan-400 h-full transition-all" :style="{ width: ovMixPcts.elec + '%' }"></div>
                     <div v-if="ovWbActive" class="bg-emerald-400 h-full transition-all" :style="{ width: ovMixPcts.wb + '%' }"></div>
                   </div>
                 </div>
@@ -922,7 +924,7 @@ function activePlugLive(plug) {
                 </div>
 
                 <!-- Efficienza & Risparmio -->
-                <div v-if="isModOn('meross_plugs')" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-2.5">
+                <div v-if="hasAnyPlugs" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-2.5">
                   <div class="flex items-center justify-between">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🌙 Efficienza &amp; Risparmio</h4>
                     <span class="text-xs font-mono text-amber-300">{{ store.vampireAnalysis.standbyWatts || 0 }} W</span>
@@ -957,7 +959,7 @@ function activePlugLive(plug) {
               <!-- FASCIA 3: Operatività & Copertura -->
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <!-- Elettrodomestici Smart & Top 3 Carichi -->
-                <div v-if="isModOn('meross_plugs')" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                <div v-if="hasAnyPlugs" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
                   <div class="flex items-center justify-between gap-2">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧺 Elettrodomestici Smart &amp; Top 3 Carichi</h4>
                     <button
@@ -965,7 +967,7 @@ function activePlugLive(plug) {
                       @click="store.selectTab('plugs')"
                       class="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
                     >
-                      Prese Smart Meross →
+                      Prese Smart →
                     </button>
                   </div>
 
@@ -1009,7 +1011,7 @@ function activePlugLive(plug) {
                 </div>
 
                 <!-- Copertura Monitoraggio vs Bolletta / Ripartizione Fasce -->
-                <div v-if="isModOn('meross_plugs')" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
+                <div v-if="hasAnyPlugs" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
                   <template v-if="store.overviewPeriod !== 'today' && ov?.crossCheck?.hasBillsData && isModOn('dolomiti_bills')">
                     <div class="flex items-center justify-between gap-2">
                       <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">🧾 Copertura Monitoraggio vs Bolletta</h4>
@@ -1665,12 +1667,12 @@ function activePlugLive(plug) {
               </div>
             </template>
 
-            <!-- 4. PRESE SMART MEROSS -->
+            <!-- 4. PRESE SMART (MEROSS & SHELLY) -->
             <template v-else-if="tab.id === 'plugs'">
               <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
                 <div class="flex items-center justify-between flex-wrap gap-3">
                   <div>
-                    <h3 class="text-base font-bold text-white">Prese Smart Meross ({{ store.plugs.length }})</h3>
+                    <h3 class="text-base font-bold text-white">Prese Smart ({{ store.plugs.length }})</h3>
                     <p class="text-xs text-slate-400">Clicca su una presa per aprire lo storico consumi giornalieri</p>
                   </div>
                   <a
@@ -1683,7 +1685,7 @@ function activePlugLive(plug) {
                 </div>
 
                 <div v-if="store.plugs.length === 0" class="text-xs text-slate-500 py-6 text-center">
-                  Nessuna presa Meross rilevata.
+                  Nessuna presa smart rilevata.
                 </div>
                 <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div
@@ -1691,9 +1693,9 @@ function activePlugLive(plug) {
                     :key="p.uuid || p.id || p.name"
                     role="button"
                     tabindex="0"
-                    @click="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
-                    @keydown.enter.self="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
-                    @keydown.space.self.prevent="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), String(p.name || '').toLowerCase().includes('cucina'))"
+                    @click="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), p.provider !== 'shelly' && String(p.name || '').trim().toLowerCase() === 'presa cucina')"
+                    @keydown.enter.self="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), p.provider !== 'shelly' && String(p.name || '').trim().toLowerCase() === 'presa cucina')"
+                    @keydown.space.self.prevent="store.openPlugDetail(p.name, p.uuid || p.id, activePlugLive(p), p.provider !== 'shelly' && String(p.name || '').trim().toLowerCase() === 'presa cucina')"
                     :class="[
                       'p-4 rounded-xl bg-slate-900/75 hover:bg-slate-800/80 border text-left space-y-2 transition-all cursor-pointer',
                       activePlugLive(p) ? 'border-emerald-500/30' : 'border-slate-800'
@@ -1701,7 +1703,17 @@ function activePlugLive(plug) {
                   >
                     <div class="flex items-start justify-between gap-2">
                       <div class="min-w-0">
-                        <div class="text-xs font-bold text-white truncate">{{ p.name }}</div>
+                        <div class="flex items-center gap-1.5">
+                          <span class="text-xs font-bold text-white truncate">{{ p.name }}</span>
+                          <span
+                            class="px-1.5 py-0.5 rounded text-[9px] font-semibold border shrink-0"
+                            :class="p.provider === 'shelly'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                              : 'bg-slate-800/90 text-slate-400 border-slate-700'"
+                          >
+                            {{ p.provider === 'shelly' ? 'Shelly' : 'Meross' }}
+                          </span>
+                        </div>
                         <span
                           v-if="p.isStandbyVampire"
                           class="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30"
@@ -1779,7 +1791,7 @@ function activePlugLive(plug) {
                       <span v-if="p.hourlyCostEur !== undefined">{{ Number(p.hourlyCostEur).toFixed(3) }} €/h</span>
                     </div>
                     <div
-                      v-if="String(p.name || '').toLowerCase().includes('cucina')"
+                      v-if="p.provider !== 'shelly' && String(p.name || '').trim().toLowerCase() === 'presa cucina'"
                       class="text-[10px] text-amber-300/90 pt-1 border-t border-slate-800"
                     >
                       ☕ Angolo Snack &amp; Colazione
@@ -1992,7 +2004,7 @@ function activePlugLive(plug) {
       </div>
     </div>
 
-    <!-- Modale Dettaglio Presa Meross -->
+    <!-- Modale Dettaglio Presa Smart -->
     <div
       v-if="store.plugDetailModal.open"
       @click.self="store.closePlugDetail()"

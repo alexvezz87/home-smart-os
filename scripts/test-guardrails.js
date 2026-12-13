@@ -13282,3 +13282,327 @@ test('#311 FloorplanEngine.buildPinVisualMeta gestisce shellyDoorId con subBadge
   const closedMeta = inst.buildPinVisualMeta({ category: 'sensor', shellyDoorId: 'porta_ingresso', isOpen: false }, false);
   assert.equal(closedMeta.subBadge, 'CHIUSA');
 });
+
+test('#312 Unificazione Prese Smart Meross + Shelly Gen3 (summary.plugs, vampireAnalysis, getDeviceDailySeries, detail/report/CSV e Vue 3)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { ShellyEnergyService } = require('../src/shelly-energy');
+  const { ElectricityHistoryService } = require('../src/electricity-history');
+  const registerEvClimateEnergyRoutes = require('../src/routes/ev-climate-energy.routes');
+  const db = require('../src/db');
+
+  db.memoryElectricityHourly.clear();
+  db.memoryElectricityDaily.clear();
+
+  const fixedNowMs = new Date('2026-12-13T14:30:00+01:00').getTime();
+  const mockDb = { get: async () => null, set: async () => true };
+
+  try {
+    // 1. ElectricityHistoryService.getDeviceDailySeries('shelly', 'cappa_cucina', 30)
+    await db.upsertElectricityDaily([
+      {
+        source: 'shelly',
+        device_id: 'cappa_cucina',
+        date_key: '2026-12-11',
+        device_name: 'Presa Cappa Cucina',
+        room: 'Cucina',
+        kwh: 0.42,
+        cost_eur: 0.11,
+        is_always_on: 0,
+        include_in_house_sum: 1
+      },
+      {
+        source: 'shelly',
+        device_id: 'cappa_cucina',
+        date_key: '2026-12-12',
+        device_name: 'Presa Cappa Cucina',
+        room: 'Cucina',
+        kwh: 0.85,
+        cost_eur: 0.21,
+        is_always_on: 0,
+        include_in_house_sum: 1
+      },
+      {
+        source: 'meross',
+        device_id: 'cappa_cucina',
+        date_key: '2026-12-12',
+        device_name: 'Altro Device',
+        room: 'Cucina',
+        kwh: 9.99,
+        cost_eur: 2.50,
+        is_always_on: 0,
+        include_in_house_sum: 1
+      }
+    ]);
+
+    const historySvc = new ElectricityHistoryService({
+      db,
+      archiver: { retentionDays: 60, getCutoffDateKey: () => '1970-01-01' },
+      dolomitiBillsSync: { getElectricityRateForMonth: () => ({ pricePerKwh: 0.25, source: 'default' }) },
+      nowFn: () => fixedNowMs
+    });
+
+    // Simula due campioni Shelly oggi (non ancora flushati in daily) con totalCounterWh crescente
+    historySvc.recordSample({
+      source: 'shelly',
+      deviceId: 'cappa_cucina',
+      deviceName: 'Presa Cappa Cucina',
+      room: 'Cucina',
+      powerW: 120,
+      totalCounterWh: 1000,
+      ts: fixedNowMs - 60000
+    });
+    historySvc.recordSample({
+      source: 'shelly',
+      deviceId: 'cappa_cucina',
+      deviceName: 'Presa Cappa Cucina',
+      room: 'Cucina',
+      powerW: 120,
+      totalCounterWh: 1500,
+      ts: fixedNowMs
+    });
+
+    const cappaSeries = await historySvc.getDeviceDailySeries('shelly', 'cappa_cucina', 30);
+    assert.equal(cappaSeries.length, 3);
+    assert.equal(cappaSeries[0].date, '2026-12-11');
+    assert.equal(cappaSeries[1].date, '2026-12-12');
+    assert.equal(cappaSeries[1].kwh, 0.85);
+    assert.equal(cappaSeries[2].date, '2026-12-13');
+    assert.equal(cappaSeries[2].kwh, 0.5);
+    assert.equal(cappaSeries[2].wh, 500);
+
+    // 2. ShellyEnergyService: rollingHistoryById, mergeIntoEnergySummary, getDeviceEnergyDetail, getPlugsReportEntries
+    const mockHttp = {
+      get: async (url) => {
+        if (url.includes('192.0.2.59')) {
+          return { data: { output: true, apower: 5.2, voltage: 231.0, current: 0.03, aenergy: { total: 1500 } } };
+        }
+        if (url.includes('192.0.2.60')) {
+          return { data: { output: true, apower: 10.0, voltage: 230.0, current: 0.05, aenergy: { total: 2000 } } };
+        }
+        throw new Error('Unexpected URL');
+      }
+    };
+
+    const shellySvc = new ShellyEnergyService({
+      db: mockDb,
+      axios: mockHttp,
+      eventBus: { publish: () => {} },
+      electricityHistory: historySvc
+    });
+
+    await shellySvc.updateConfig({
+      pollIntervalMs: 15000,
+      devices: [
+        {
+          id: 'cappa_cucina',
+          name: 'Presa Cappa Cucina',
+          room: 'Cucina',
+          host: '192.0.2.59',
+          model: 'S3SW-001P16EU',
+          pin: 59,
+          alwaysOn: false,
+          powerCutProtected: false,
+          includeInHouseSum: true,
+          enabled: true
+        },
+        {
+          id: 'caldaia_shelly',
+          name: 'Presa Caldaia',
+          room: 'Lavanderia',
+          host: '192.0.2.60',
+          model: 'S3SW-001P16EU',
+          pin: null,
+          alwaysOn: true,
+          powerCutProtected: true,
+          includeInHouseSum: true,
+          enabled: true
+        }
+      ]
+    });
+
+    while (shellySvc._polling) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await shellySvc.pollAll();
+    const rollingCappa = shellySvc.rollingHistoryById.get('cappa_cucina') || [];
+    assert.ok(rollingCappa.length >= 1, 'pollDevice deve popolare rollingHistoryById');
+    assert.equal(rollingCappa[0].powerW, 5.2);
+
+    const summary = {
+      totalWatts: 100,
+      meterGuard: { limitW: 3000, overloadW: 2600, currentW: 100, loadPercent: 3, status: 'SAFE', availableW: 2900 },
+      tariff: { band: 'F2', priceKwh: 0.25, currentHourlyCostEur: 0.025, allBands: { baseRate: 0.25 } },
+      vampireAnalysis: { standbyWatts: 4.0, annualWasteKwh: 35.0, annualWasteEur: 8.75, vampireDevices: [{ uuid: 'm1', name: 'TV', powerW: 4.0 }] },
+      plugs: [{ uuid: 'm1', name: 'TV', powerW: 4.0, provider: 'meross' }]
+    };
+
+    shellySvc.mergeIntoEnergySummary(summary);
+    assert.equal(summary.shellyWatts, 15.2);
+    assert.equal(summary.totalWatts, 115.2);
+    assert.equal(summary.meterGuard.currentW, 115.2);
+    assert.equal(summary.plugs.length, 3);
+    assert.equal(summary.plugs[0].id, 'caldaia_shelly');
+    assert.equal(summary.plugs[0].provider, 'shelly');
+    assert.equal(summary.plugs[1].id, 'cappa_cucina');
+    assert.equal(summary.plugs[1].isStandbyVampire, true);
+    assert.equal(summary.plugs[0].isStandbyVampire, false, 'alwaysOn non deve essere marcato standby vampire');
+
+    // vampireAnalysis: aggiunge cappa_cucina (5.2W) ma esclude caldaia_shelly (alwaysOn)
+    assert.equal(summary.vampireAnalysis.vampireDevices.length, 2);
+    assert.equal(summary.vampireAnalysis.standbyWatts, 9.2);
+    assert.equal(summary.vampireAnalysis.annualWasteKwh, +((9.2 * 24 * 365) / 1000).toFixed(1));
+    assert.equal(summary.vampireAnalysis.annualWasteEur, +(((9.2 * 24 * 365) / 1000) * 0.25).toFixed(2));
+
+    // Idempotenza su doppia chiamata mergeIntoEnergySummary
+    shellySvc.mergeIntoEnergySummary(summary);
+    assert.equal(summary.plugs.length, 3, 'mergeIntoEnergySummary non deve duplicare le prese');
+    assert.equal(summary.vampireAnalysis.vampireDevices.length, 2);
+
+    // getDeviceEnergyDetail per id e per nome esatto; nessuna collisione con "Presa cucina"
+    const detailById = await shellySvc.getDeviceEnergyDetail('cappa_cucina', '30d', { priceKwh: 0.25, tariffBand: 'F2' });
+    assert.ok(detailById && detailById.success);
+    assert.equal(detailById.device.provider, 'shelly');
+    assert.equal(detailById.device.uuid, 'cappa_cucina');
+    assert.equal(detailById.stats.todayKwh, 0.5);
+    assert.equal(detailById.stats.yesterdayKwh, 0.85);
+    assert.equal(detailById.stats.periodKwh, 1.77);
+    assert.ok(detailById.realtimeHistory.length >= 1);
+
+    const detailByName = await shellySvc.getDeviceEnergyDetail('Presa Cappa Cucina', '7d');
+    assert.ok(detailByName && detailByName.device.uuid === 'cappa_cucina');
+    assert.equal(await shellySvc.getDeviceEnergyDetail('Presa cucina', '30d'), null);
+
+    const shellyReportEntries = await shellySvc.getPlugsReportEntries('30d', { priceKwh: 0.25 });
+    assert.equal(shellyReportEntries.length, 2);
+    assert.equal(shellyReportEntries.find((e) => e.id === 'cappa_cucina').periodKwh, 1.77);
+
+    // 3. Route unificate in src/routes/ev-climate-energy.routes.js
+    const routes = { get: new Map(), post: new Map() };
+    const mockApp = {
+      get: (p, h) => { if (typeof p === 'string') routes.get.set(p, h); },
+      post: (p, h) => { if (typeof p === 'string') routes.post.set(p, h); }
+    };
+    const merossMock = {
+      meterLimitW: 3000,
+      overloadThresholdW: 2850,
+      getCurrentTariffBand: () => ({ band: 'F2', label: 'Fascia F2', priceKwh: 0.25 }),
+      getEffectiveTariffs: () => ({ F1: 0.29, F2: 0.25, F3: 0.21, baseRate: 0.25 }),
+      getIntelligenceSummary: () => ({
+        isConfigured: true,
+        isConnected: true,
+        totalWatts: 100,
+        meterGuard: { limitW: 3000, overloadW: 2850, currentW: 100, loadPercent: 3, status: 'SAFE', availableW: 2900 },
+        tariff: { band: 'F2', priceKwh: 0.25, currentHourlyCostEur: 0.025, allBands: { baseRate: 0.25 } },
+        vampireAnalysis: { standbyWatts: 0, annualWasteKwh: 0, annualWasteEur: 0, vampireDevices: [] },
+        plugs: [{ uuid: 'meross-cucina', name: 'Presa cucina', powerW: 100 }]
+      }),
+      getAllPlugsReport: async () => ({
+        success: true,
+        timeframe: '30d',
+        timeframeLabel: 'Ultimi 30 Giorni (Mese)',
+        priceKwh: 0.25,
+        tariffBand: 'F2',
+        plugs: [{
+          uuid: 'meross-cucina',
+          name: 'Presa cucina',
+          room: 'Cucina',
+          model: 'mss310',
+          live: { powerW: 100, voltageV: 230, currentA: 0.43, isOn: true },
+          periodWh: 1770,
+          periodKwh: 1.77,
+          periodCostEur: 0.44,
+          dailyAvgKwh: 0.89,
+          dailyAvgCostEur: 0.22,
+          peakDay: { date: '2026-12-12', kwh: 1.0 },
+          daily: [{ date: '2026-12-12', kwh: 1.0 }]
+        }]
+      }),
+      getDeviceEnergyDetail: async (id) => ({
+        success: true,
+        device: { name: id, uuid: 'meross-cucina', provider: 'meross' },
+        daily: [],
+        stats: { todayKwh: 0 }
+      })
+    };
+
+    let merossOn = false;
+    registerEvClimateEnergyRoutes(mockApp, {
+      db: mockDb,
+      getRequestBaseUrl: () => 'http://localhost:3000',
+      mcp: { getHomeSnapshot: async () => ({ devices: [] }) },
+      merossEnergy: merossMock,
+      shellyEnergy: shellySvc,
+      electricityHistory: historySvc,
+      moduleRegistry: { isEnabled: (id) => (id === 'meross_plugs' ? merossOn : id === 'shelly_energy') }
+    });
+
+    const invokeRoute = async (method, routePath, { params = {}, query = {} } = {}) => {
+      const headers = {};
+      let statusCode = 200;
+      let body = null;
+      const res = {
+        status(c) { statusCode = c; return this; },
+        setHeader(k, v) { headers[k.toLowerCase()] = v; },
+        json(d) { body = d; return this; },
+        send(d) { body = d; return this; }
+      };
+      await routes[method].get(routePath)({ params, query }, res);
+      return { statusCode, headers, body };
+    };
+
+    // 3a. /api/energy/intelligence con meross_plugs OFF e shelly_energy ON
+    const intelRes = await invokeRoute('get', '/api/energy/intelligence');
+    assert.equal(intelRes.statusCode, 200);
+    assert.equal(intelRes.body.success, true);
+    assert.equal(intelRes.body.data.plugs.length, 2);
+    assert.equal(intelRes.body.data.totalWatts, 15.2);
+
+    // 3b. /api/device/:identifier/energy-detail instrada Shelly vs fallback Meross
+    merossOn = true;
+    const shellyDetailRes = await invokeRoute('get', '/api/device/:identifier/energy-detail', {
+      params: { identifier: 'cappa_cucina' },
+      query: { timeframe: '30d' }
+    });
+    assert.equal(shellyDetailRes.body.device.provider, 'shelly');
+
+    const merossDetailRes = await invokeRoute('get', '/api/device/:identifier/energy-detail', {
+      params: { identifier: 'Presa cucina' },
+      query: { timeframe: '30d' }
+    });
+    assert.equal(merossDetailRes.body.device.provider, 'meross');
+
+    // 3c. /api/energy/report e /api/energy/export-csv unificati
+    const reportRes = await invokeRoute('get', '/api/energy/report', { query: { timeframe: '30d' } });
+    assert.equal(reportRes.body.success, true);
+    assert.equal(reportRes.body.plugs.length, 3);
+    assert.equal(reportRes.body.summary.grandTotalKwh, 3.54);
+    assert.equal(reportRes.body.summary.grandTotalPowerW, 115.2);
+    const merossEntry = reportRes.body.plugs.find((p) => p.uuid === 'meross-cucina');
+    const cappaEntry = reportRes.body.plugs.find((p) => p.uuid === 'cappa_cucina');
+    assert.equal(merossEntry.sharePercent, 50);
+    assert.equal(cappaEntry.sharePercent, 50);
+
+    const csvRes = await invokeRoute('get', '/api/energy/export-csv', { query: { timeframe: '30d' } });
+    assert.ok(String(csvRes.headers['content-disposition']).includes('report-consumi-prese-30d.csv'));
+    assert.ok(String(csvRes.body).includes('Presa Cappa Cucina'));
+    assert.ok(String(csvRes.body).includes('Presa cucina'));
+
+    // 4. Verifica statica Vue 3 (EnergyView.vue & energyStore.js)
+    const root = path.join(__dirname, '..');
+    const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+    const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+    assert.ok(viewSrc.includes('hasAnyPlugs'));
+    assert.ok(viewSrc.includes("label: 'Prese Smart'"));
+    assert.ok(viewSrc.includes('Prese Smart ({{ store.plugs.length }})'));
+    assert.ok(viewSrc.includes("p.provider === 'shelly'"));
+    assert.ok(viewSrc.includes("p.provider !== 'shelly' && String(p.name || '').trim().toLowerCase() === 'presa cucina'"));
+    assert.ok(storeSrc.includes('/api/shelly/devices/${encodeURIComponent(identifier)}/toggle'));
+    assert.ok(storeSrc.includes("cleanName.trim().toLowerCase() === 'presa cucina'"));
+
+    shellySvc.pause();
+  } finally {
+    db.memoryElectricityHourly.clear();
+    db.memoryElectricityDaily.clear();
+  }
+});
