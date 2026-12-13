@@ -848,6 +848,18 @@ class SpatialEngine {
         x: 61.0,
         y: 63.5,
         nearbyPins: [29, 31, 32, 55]
+      },
+      {
+        pin: 60,
+        name: "Porta d'Ingresso",
+        room: 'Ingresso',
+        microZone: 'ingresso',
+        category: 'sensor',
+        vendor: 'Shelly BLU Door/Window',
+        shellyDoorId: 'porta_ingresso',
+        x: 41.2,
+        y: 53.5,
+        nearbyPins: [16, 17, 18]
       }
     ];
 
@@ -1763,6 +1775,22 @@ class SpatialEngine {
           ? (clone.isOn ? (clone.autoMode ? 'Auto' : (clone.nightMode ? 'Notte' : `Vel. ${clone.speed || 'ON'}`)) : 'Standby')
           : (clone.isOn ? 'Attivo (Cloud)' : 'Standby');
         applyLinkedPlugState(clone, dysonPlug, 53, 'Spina Dyson');
+      } else if (p.category === 'sensor' && p.shellyDoorId) {
+        let bthomeSvc = null;
+        try { bthomeSvc = require('./shelly-bthome'); } catch (_) {}
+        const doorSt = bthomeSvc?.getDoorState?.(p.shellyDoorId) || null;
+        clone.shellyDoorId = p.shellyDoorId;
+        clone.isOpen = Boolean(doorSt?.isOpen);
+        clone.batteryPct = doorSt?.batteryPct ?? null;
+        clone.rotationDeg = doorSt?.rotationDeg ?? null;
+        clone.rssi = doorSt?.rssi ?? null;
+        clone.gatewayHost = doorSt?.gatewayHost || null;
+        clone.lastEventAt = doorSt?.lastEventAt || null;
+        clone.lastOpenedAt = doorSt?.lastOpenedAt || null;
+        clone.lastClosedAt = doorSt?.lastClosedAt || null;
+        clone.online = Boolean(doorSt?.lastEventAt);
+        clone.isOn = clone.isOpen;
+        clone.statusLabel = clone.isOpen ? 'Porta Aperta' : 'Porta Chiusa';
       } else if (p.category === 'sensor') {
         const dMatch = devices.find(d => d.category === 'sensor');
         const hueS = hueLocal.motionSensor || {};
