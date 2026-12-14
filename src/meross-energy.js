@@ -641,7 +641,7 @@ class MerossEnergyService {
       energySummary: {
         isConfigured: this.isConfigured,
         isConnected: this.isConnected,
-        totalWatts: +totalWatts.toFixed(1),
+        totalWatts: intelligence.totalWatts,
         monitoredDevicesCount: this.metricsByName.size,
         meterGuard: intelligence.meterGuard,
         tariff: intelligence.tariff,

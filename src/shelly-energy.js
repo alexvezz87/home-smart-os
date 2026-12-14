@@ -432,7 +432,7 @@ class ShellyEnergyService {
   mergeIntoEnergySummary(summary) {
     if (!summary || typeof summary !== 'object' || this._paused) return summary;
     const shellyW = this.getTotalPowerW();
-    const baseTotalW = Number(summary.totalWatts || 0);
+    const baseTotalW = Number(summary.meterGuard?.currentW ?? summary.totalWatts ?? 0);
     const mergedTotalW = +(baseTotalW + shellyW).toFixed(1);
 
     summary.merossWatts = +baseTotalW.toFixed(1);
