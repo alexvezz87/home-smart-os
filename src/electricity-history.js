@@ -887,6 +887,29 @@ class ElectricityHistoryService {
     return Array.from(map.values());
   }
 
+  _normalizeDailyRowBands(row) {
+    const kwh = Math.max(0, Number(row?.kwh) || 0);
+    let f1 = Math.max(0, Number(row?.kwh_f1) || 0);
+    let f2 = Math.max(0, Number(row?.kwh_f2) || 0);
+    let f3 = Math.max(0, Number(row?.kwh_f3) || 0);
+    const sum = f1 + f2 + f3;
+    if (kwh <= 0) return { f1: 0, f2: 0, f3: 0 };
+    if (sum > 0 && Math.abs(kwh - sum) > 1e-5) {
+      const scale = kwh / sum;
+      f1 = f1 * scale;
+      f2 = f2 * scale;
+      f3 = Math.max(0, kwh - f1 - f2);
+    } else if (sum <= 0) {
+      const p = parseDateKey(row?.date_key);
+      const isHolidayOrSunday = p
+        ? (new Date(Date.UTC(p.year, p.month - 1, p.day, 12, 0, 0)).getUTCDay() === 0 || isItalianPublicHoliday(p.year, p.month, p.day))
+        : false;
+      if (isHolidayOrSunday) f3 = kwh;
+      else f2 = kwh;
+    }
+    return { f1, f2, f3 };
+  }
+
   _computeCrossCheck(period, houseDailyRows, wallboxDailyRows) {
     if (!['month', 'year', 'years'].includes(period.timeframe)) {
       return null;
@@ -1150,9 +1173,10 @@ class ElectricityHistoryService {
         const band = ['F1', 'F2', 'F3'].includes(r.tariff_band) ? r.tariff_band : 'F2';
         byBand[band][idx] += kwh;
       } else {
-        byBand.F1[idx] += Number(r.kwh_f1) || 0;
-        byBand.F2[idx] += Number(r.kwh_f2) || 0;
-        byBand.F3[idx] += Number(r.kwh_f3) || 0;
+        const nb = this._normalizeDailyRowBands(r);
+        byBand.F1[idx] += nb.f1;
+        byBand.F2[idx] += nb.f2;
+        byBand.F3[idx] += nb.f3;
       }
     }
 
@@ -1237,11 +1261,12 @@ class ElectricityHistoryService {
     let shiftableKwh = 0;
 
     for (const r of houseDailyRows) {
-      f1Kwh += Number(r.kwh_f1) || 0;
-      f2Kwh += Number(r.kwh_f2) || 0;
-      f3Kwh += Number(r.kwh_f3) || 0;
+      const nb = this._normalizeDailyRowBands(r);
+      f1Kwh += nb.f1;
+      f2Kwh += nb.f2;
+      f3Kwh += nb.f3;
       if (isShiftableDeviceName(r.device_name)) {
-        shiftableKwh += (Number(r.kwh_f1) || 0) + (Number(r.kwh_f2) || 0);
+        shiftableKwh += nb.f1 + nb.f2;
       }
     }
 

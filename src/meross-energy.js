@@ -35,6 +35,8 @@ class MerossEnergyService {
     };
     this.meterLimitW = 3000; // Contatore standard 3 kW (3300W tolleranza)
     this.overloadThresholdW = 2850;
+    this.overloadPersistMs = 15000;
+    this.overloadSinceAt = null;
     this.lastOverloadAlertAt = 0;
 
     // Stato monitoraggio intelligente ciclo Lavatrice
@@ -386,7 +388,7 @@ class MerossEnergyService {
     }
   }
 
-  checkMeterGuard() {
+  checkMeterGuard(now = Date.now()) {
     let totalW = 0;
     const activeHeavy = [];
     for (const m of this.metricsByName.values()) {
@@ -397,15 +399,23 @@ class MerossEnergyService {
     }
 
     if (totalW >= this.overloadThresholdW) {
-      const now = Date.now();
-      if (now - this.lastOverloadAlertAt > 120000) {
+      if (!this.overloadSinceAt) {
+        this.overloadSinceAt = now;
+        return false;
+      }
+      if ((now - this.overloadSinceAt) >= this.overloadPersistMs && (now - this.lastOverloadAlertAt) > 120000) {
         this.lastOverloadAlertAt = now;
         eventLogger.log('security', `⚠️ ALLERTA CONTATORE 3 kW: Assorbimento critico a ${Math.round(totalW)} W! Carichi attivi: ${activeHeavy.join(', ')}`, {
           source: 'Guardia Contatore 3kW',
           value: totalW
         });
+        return true;
       }
+      return false;
     }
+
+    this.overloadSinceAt = null;
+    return false;
   }
 
   disconnectMeross() {
@@ -720,7 +730,7 @@ class MerossEnergyService {
   isAlwaysOnProtectedPlug(deviceName) {
     const n = String(deviceName || '').trim().toLowerCase();
     if (!n) return false;
-    return n.includes('frigo') || n.includes('freezer');
+    return n.includes('frigo');
   }
 
   enforceAlwaysOnPlug(deviceId, device, name, relayOn) {

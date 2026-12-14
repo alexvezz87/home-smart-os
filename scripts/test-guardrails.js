@@ -10891,19 +10891,19 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
   assert.equal(pin55.room, 'Cucina');
   assert.equal(pin56.room, 'Cucina');
   assert.equal(pin55.alwaysOn, true);
-  assert.equal(pin56.alwaysOn, true);
+  assert.equal(pin56.alwaysOn, false);
   assert.equal(pin55.powerCutProtected, true);
-  assert.equal(pin56.powerCutProtected, true);
+  assert.equal(pin56.powerCutProtected, false);
 
   const merossMod = moduleRegistry.MODULES_CATALOG.find((m) => m.id === 'meross_plugs');
   assert.ok(merossMod && merossMod.pins.includes(55), 'meross_plugs.pins deve includere Pin #55');
   assert.ok(merossMod && merossMod.pins.includes(56), 'meross_plugs.pins deve includere Pin #56');
 
-  // 2. Room mapping & isAlwaysOnProtectedPlug
+  // 2. Room mapping & isAlwaysOnProtectedPlug (Spina Frigo protetta, Spina Freezer sbloccata #318)
   assert.equal(merossEnergy.getPlugRoomName('Spina Frigo'), 'Cucina');
   assert.equal(merossEnergy.getPlugRoomName('Spina Freezer'), 'Cucina');
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Frigo'), true);
-  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Freezer'), true);
+  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Freezer'), false);
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Presa cucina'), false);
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Dyson'), false);
 
@@ -10937,29 +10937,30 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
       /Protezione alimenti attiva/,
       'togglePlugByName(Spina Frigo, false) deve rifiutare lo spegnimento'
     );
-    await assert.rejects(
-      () => merossEnergy.togglePlugByName('Spina Freezer', false),
-      /Protezione alimenti attiva/,
-      'togglePlugByName(Spina Freezer, false) deve rifiutare lo spegnimento'
-    );
-    assert.equal(toggleCalls.length, 0, 'Nessuna chiamata controlToggleX(0, false) deve partire per prese Always-ON');
+    assert.equal(toggleCalls.length, 0, 'Nessuna chiamata controlToggleX(0, false) deve partire per Spina Frigo Always-ON');
+
+    // Spina Freezer è sbloccata (#318): toggle OFF consentito per verifica forno
+    const freezerOffRes = await merossEnergy.togglePlugByName('Spina Freezer', false);
+    assert.equal(freezerOffRes.success, true);
+    assert.equal(toggleCalls.length, 1);
+    assert.equal(toggleCalls[0].state, false);
 
     // Accensione (targetState = true) resta consentita
     const onRes = await merossEnergy.togglePlugByName('Spina Frigo', true);
     assert.equal(onRes.success, true);
-    assert.equal(toggleCalls.length, 1);
-    assert.equal(toggleCalls[0].state, true);
+    assert.equal(toggleCalls.length, 2);
+    assert.equal(toggleCalls[1].state, true);
 
-    // 4. Auto-ripristino Self-Healing (enforceAlwaysOnPlug) e cooldown anti-loop
+    // 4. Auto-ripristino Self-Healing (enforceAlwaysOnPlug) e cooldown anti-loop su Spina Frigo
     toggleCalls.length = 0;
     merossEnergy.lastAutoRestoreAt.clear();
-    const restored1 = merossEnergy.enforceAlwaysOnPlug('uuid-freezer', merossEnergy.devicesMap.get('uuid-freezer').device, 'Spina Freezer', false);
+    const restored1 = merossEnergy.enforceAlwaysOnPlug('uuid-frigo', merossEnergy.devicesMap.get('uuid-frigo').device, 'Spina Frigo', false);
     assert.equal(restored1, true, 'enforceAlwaysOnPlug deve riaccendere quando relayOn === false');
     assert.equal(toggleCalls.length, 1);
     assert.equal(toggleCalls[0].state, true);
-    assert.equal(merossEnergy.relayStateByName.get('spina freezer'), true);
+    assert.equal(merossEnergy.relayStateByName.get('spina frigo'), true);
 
-    const restored2 = merossEnergy.enforceAlwaysOnPlug('uuid-freezer', merossEnergy.devicesMap.get('uuid-freezer').device, 'Spina Freezer', false);
+    const restored2 = merossEnergy.enforceAlwaysOnPlug('uuid-frigo', merossEnergy.devicesMap.get('uuid-frigo').device, 'Spina Frigo', false);
     assert.equal(restored2, false, 'enforceAlwaysOnPlug deve rispettare il cooldown 30s anti-loop');
     assert.equal(toggleCalls.length, 1);
 
@@ -11000,8 +11001,8 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
     );
 
     const ai = new AIOrchestrator({ merossEnergy });
-    const aiRes = await ai.executeAction({ tool: 'controlMerossPlug', args: { name: 'Spina Freezer', on: false } });
-    assert.equal(aiRes.blocked, true, 'AI Orchestrator deve bloccare controlMerossPlug OFF su Spina Freezer');
+    const aiRes = await ai.executeAction({ tool: 'controlMerossPlug', args: { name: 'Spina Frigo', on: false } });
+    assert.equal(aiRes.blocked, true, 'AI Orchestrator deve bloccare controlMerossPlug OFF su Spina Frigo');
   } finally {
     merossEnergy.devicesMap = prevDevicesMap;
     merossEnergy.metricsByName = prevMetrics;
@@ -14147,5 +14148,86 @@ test('#85 Audio unico MP3 ffmpeg su Cast, chiusura su status, diagnostica benven
     for (const f of [testChimePath, testSpeechPath, ...createdCombos]) {
       try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {}
     }
+  }
+});
+
+test('#318 Sblocco Spina Freezer, riallineamento proporzionale fasce F1/F2/F3 e persistenza 15s Guardia 3kW', async () => {
+  const db = require('../src/db');
+  const merossEnergy = require('../src/meross-energy');
+  const { ElectricityHistoryService } = require('../src/electricity-history');
+
+  db.memoryElectricityDaily.clear();
+
+  // 1. Riconciliazione proporzionale F1/F2/F3 quando ConsumptionX supera kwh da samples
+  await db.upsertElectricityDaily([
+    {
+      source: 'meross',
+      device_id: 'm-reconcile',
+      date_key: '2026-12-10',
+      device_name: 'Lavatrice',
+      room: 'Bagno Alex',
+      kwh: 1.5,
+      kwh_f1: 1.0,
+      kwh_f2: 0.0,
+      kwh_f3: 0.5,
+      peak_w: 2000,
+      min_w: 0,
+      avg_w: 500,
+      cost_eur: 0.35,
+      reconciled_source: 'samples'
+    }
+  ]);
+  await db.upsertElectricityDaily([
+    {
+      source: 'meross',
+      device_id: 'm-reconcile',
+      date_key: '2026-12-10',
+      device_name: 'Lavatrice',
+      room: 'Bagno Alex',
+      kwh: 3.0,
+      kwh_f1: 0,
+      kwh_f2: 3.0,
+      kwh_f3: 0,
+      peak_w: 0,
+      min_w: 0,
+      avg_w: 0,
+      cost_eur: 0.72,
+      reconciled_source: 'consumptionx'
+    }
+  ]);
+  const recRow = (await db.queryElectricityDaily({ startDate: '2026-12-10', endDate: '2026-12-10' }))
+    .find((r) => r.device_id === 'm-reconcile');
+  assert.equal(recRow.kwh, 3.0);
+  assert.ok(Math.abs((recRow.kwh_f1 + recRow.kwh_f2 + recRow.kwh_f3) - 3.0) < 1e-5, 'F1+F2+F3 deve coincidere con kwh totale');
+  assert.ok(Math.abs(recRow.kwh_f1 - 2.0) < 1e-4 && Math.abs(recRow.kwh_f3 - 1.0) < 1e-4, 'Rapporto F1:F3 (2:1) preservato');
+
+  const svc = new ElectricityHistoryService({ db, nowFn: () => new Date('2026-12-10T12:00:00Z').getTime() });
+  const analytics = await svc.getAnalytics({ timeframe: 'month', date: '2026-12-10' });
+  const sumBands = analytics.tariffBreakdown.F1.kwh + analytics.tariffBreakdown.F2.kwh + analytics.tariffBreakdown.F3.kwh;
+  assert.ok(Math.abs(sumBands - analytics.kpis.totalKwh) < 0.01, 'tariffBreakdown deve sommare al totale kWh');
+
+  // 2. Filtro anti-spunto 15s su checkMeterGuard()
+  const prevMetrics = new Map(merossEnergy.metricsByName);
+  const prevLastAlert = merossEnergy.lastOverloadAlertAt;
+  const prevOverloadSince = merossEnergy.overloadSinceAt;
+  try {
+    merossEnergy.metricsByName.clear();
+    merossEnergy.lastOverloadAlertAt = 0;
+    merossEnergy.overloadSinceAt = null;
+    merossEnergy.metricsByName.set('spina dyson', { name: 'Spina Dyson', powerW: 3100 });
+
+    const t0 = 1_700_000_000_000;
+    assert.equal(merossEnergy.checkMeterGuard(t0), false, 'Singolo picco a t0 non deve generare alert');
+    assert.equal(merossEnergy.checkMeterGuard(t0 + 5000), false, 'Picco < 15s non deve generare alert');
+    assert.equal(merossEnergy.checkMeterGuard(t0 + 16000), true, 'Sovraccarico sostenuto >= 15s deve generare alert');
+
+    merossEnergy.metricsByName.set('spina dyson', { name: 'Spina Dyson', powerW: 1200 });
+    assert.equal(merossEnergy.checkMeterGuard(t0 + 20000), false, 'Calo sotto soglia azzera timer persistenza');
+    assert.equal(merossEnergy.overloadSinceAt, null);
+  } finally {
+    merossEnergy.metricsByName = prevMetrics;
+    merossEnergy.lastOverloadAlertAt = prevLastAlert;
+    merossEnergy.overloadSinceAt = prevOverloadSince;
+    db.memoryElectricityDaily.clear();
   }
 });

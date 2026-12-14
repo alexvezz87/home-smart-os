@@ -809,8 +809,8 @@ class SpatialEngine {
         category: 'plug',
         vendor: 'Meross Smart Plug',
         merossName: 'Spina Freezer',
-        alwaysOn: true,
-        powerCutProtected: true,
+        alwaysOn: false,
+        powerCutProtected: false,
         x: 64.5,
         y: 71.5,
         nearbyPins: [55, 32, 31, 48, 29]
