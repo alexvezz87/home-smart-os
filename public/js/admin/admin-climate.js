@@ -1007,7 +1007,7 @@ AdminManager.prototype.renderClimateOptimizerPanel = function() {
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div class="text-[11px] font-semibold text-cyan-300">❄️🔥 Climatizzazione Ibrida (Bosch + Haier · Quadro 3 kW)</div>
           <div class="text-[10px] font-mono ${managed.length > 0 ? 'text-emerald-300' : 'text-slate-400'}">
-            ${managedText} · Carico casa: ${hyb.indoorLoadW ?? 0}W
+            ${managedText} · Carico casa: ${hyb.indoorLoadW ?? 0}W${Number(hyb.acSaloneEstimatedW || 0) > 0 ? ` <span class="text-amber-300">(incl. stima Salone +${hyb.acSaloneEstimatedW}W pre-Shelly)</span>` : ''}
           </div>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
@@ -1040,6 +1040,25 @@ AdminManager.prototype.renderClimateOptimizerPanel = function() {
             <input type="checkbox" ${cfg.allowCamerettaNightAc ? 'checked' : ''} onchange="window.toggleClimateOptimizer({ allowCamerettaNightAc: this.checked })" />
             <span>Consenti Cameretta Notte 20–08</span>
           </label>
+          <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input type="checkbox" ${cfg.blockHybridOnlyCinzia ? 'checked' : ''} onchange="window.toggleClimateOptimizer({ blockHybridOnlyCinzia: this.checked })" />
+            <span>Blocca ibrido Haier se solo Cinzia è in casa</span>
+          </label>
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Soglia esterna bypass altre zone (°C):</span>
+            <input id="opt-hybrid-bypass-other-temp" type="number" step="0.5" min="-5" max="20" value="${cfg.hybridBypassOtherHeatTempC ?? 6.0}"
+                   class="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-cyan-300 font-mono text-[11px]" />
+            <button onclick="window.toggleClimateOptimizer({ hybridBypassOtherHeatTempC: Number(document.getElementById('opt-hybrid-bypass-other-temp').value) })"
+                    class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700">OK</button>
+          </div>
+          <div class="flex items-center gap-1.5" title="Si azzera automaticamente quando lo Shelly misura potenza reale su Salone">
+            <span class="text-slate-400 text-[11px]">Stima carico Haier Salone pre-Shelly (W):</span>
+            <input id="opt-ac-salone-est-w" type="number" step="50" min="0" max="3000" value="${cfg.acSaloneEstimatedW ?? 1000}"
+                   class="w-20 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-amber-300 font-mono text-[11px]" />
+            <button onclick="window.toggleClimateOptimizer({ acSaloneEstimatedW: Number(document.getElementById('opt-ac-salone-est-w').value) })"
+                    class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700">OK</button>
+            <span class="text-[10px] text-slate-500">(auto 0W con Shelly reale)</span>
+          </div>
         </div>
         <div class="flex items-center gap-3 flex-wrap pt-1 border-t border-slate-800/40">
           <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">

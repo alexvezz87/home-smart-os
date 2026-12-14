@@ -7016,7 +7016,7 @@ test('TEST 77: Staffetta Ibrida Comfort (Haier -> Bosch), Occupazione Camera & C
   });
   boschSetCalls.length = 0;
   await opt.resetComfortAndRebalance({ reason: 'user_off', source: 'test' });
-  assert.equal(boschSetCalls.length, 0, 'resetComfortAndRebalance non deve attivare la Fase 2 Bosch');
+  assert.equal(boschSetCalls.some((c) => c.zId === 'zn10' && c.temp === 20.0), false, 'resetComfortAndRebalance non deve attivare la Fase 2 Bosch');
 
   // allAway NON attiva Fase 2
   await opt.startHybridComfortBoost('salone', {
@@ -7840,7 +7840,10 @@ test('TEST 84: Grafici Analisi Termica AC, Blocco Ibrido Solo-Cinzia & Haier AC 
     opt.config.enabled = true;
     opt.config.enableHybridAc = true;
     opt.config.allowCamerettaNightAc = false;
-    assert.equal(opt.getStatus().hybridBlockedOnlyCinzia, true);
+    assert.equal(opt.config.blockHybridOnlyCinzia, false, 'Default blockHybridOnlyCinzia deve essere false');
+    assert.equal(opt.getStatus().hybridBlockedOnlyCinzia, false, 'Con default false, solo Cinzia non blocca');
+    opt.config.blockHybridOnlyCinzia = true;
+    assert.equal(opt.getStatus().hybridBlockedOnlyCinzia, true, 'Con blockHybridOnlyCinzia=true deve bloccare');
 
     // Unità gestita da optimizer attiva con solo Cinzia -> deve fermarsi
     opt.hybridManagedUnits.set('salone', {
@@ -13663,4 +13666,232 @@ test('#315 enrichDevices totalWatts usa intelligence.totalWatts e mergeIntoEnerg
   assert.equal(enriched.energySummary.shellyWatts, 10.5);
   assert.equal(enriched.energySummary.totalWatts, 19.6);
   assert.equal(enriched.energySummary.meterGuard.currentW, 19.6);
+});
+
+test('#316 Auto-Restore post-comfort (getScheduledProgramSetpoint, TTL expiry, resetComfortAndRebalance), stima 1000W Salone, blocco Dyson su entrambi gli split e bypass noOtherHeat >=6.0C', async () => {
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const origGetPresence = iliadboxClient.getPresenceState;
+
+  try {
+    iliadboxClient.getPresenceState = () => ({
+      lastUpdated: Date.now(),
+      anyHome: true,
+      alex: { status: 'home' },
+      cinzia: { status: 'home' }
+    });
+
+    // 1. getScheduledProgramSetpoint: fasce orarie e wrap-around notturno (Europe/Rome)
+    const optSched = new ClimateOptimizer();
+    const ts1400 = Date.parse('2026-12-14T14:00:00+01:00');
+    const ts0400 = Date.parse('2026-12-14T04:00:00+01:00');
+    const ts1900 = Date.parse('2026-12-14T19:00:00+01:00');
+    assert.equal(optSched.getScheduledProgramSetpoint('zn7', ts1400), 17.5);
+    assert.equal(optSched.getScheduledProgramSetpoint('zn10', ts0400), 17.5);
+    assert.equal(optSched.getScheduledProgramSetpoint('zn10', ts1900), 20.0);
+
+    // 2. Auto-Restore alla scadenza TTL & resetComfortAndRebalance (senza loop duplicati)
+    const boschCalls = [];
+    let zn7Setpoint = 21.5;
+    let zn10Setpoint = 21.5;
+    const optRestore = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 2.0,
+            flameOn: false,
+            zones: [
+              { id: 'zn7', name: 'Camera da letto', tempActual: 19.5, tempSetpoint: zn7Setpoint, valvePosition: 40 },
+              { id: 'zn10', name: 'Salone', tempActual: 19.8, tempSetpoint: zn10Setpoint, valvePosition: 40 }
+            ]
+          }
+        }),
+        setBoschZoneSetpoint: async (zoneId, val) => {
+          boschCalls.push({ zoneId, val });
+          if (zoneId === 'zn7') zn7Setpoint = val;
+          if (zoneId === 'zn10') zn10Setpoint = val;
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    optRestore.config.enabled = true;
+    optRestore.config.enableHybridAc = false;
+
+    const tStart = ts1400;
+    optRestore.recordManualOverride('zn7', 60 * 60 * 1000, tStart, { restoreOnExpire: true, source: 'test_boost' });
+    assert.equal(optRestore.isManualOverrideActive('zn7', tStart + 30 * 60 * 1000), true);
+
+    // Scadenza TTL: primo evaluateNow ripristina zn7 -> 17.5°C senza sovrascrittura 20.5°C
+    await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 61 * 60 * 1000 });
+    assert.ok(boschCalls.some((c) => c.zoneId === 'zn7' && c.val === 17.5), 'Scadenza TTL deve ripristinare zn7 a 17.5°C');
+    assert.equal(zn7Setpoint, 17.5, 'Dopo lo sweep zn7Setpoint deve restare 17.5°C');
+    assert.equal(boschCalls.some((c) => c.zoneId === 'zn7' && c.val === 20.5), false, 'evaluateNow non deve sovrascrivere 17.5°C con 20.5°C');
+    const restoreCountAfterFirst = boschCalls.filter((c) => c.zoneId === 'zn7' && c.val === 17.5).length;
+
+    // Secondo evaluateNow ravvicinato non deve duplicare il ripristino
+    await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 61 * 60 * 1000 + 1000 });
+    const restoreCountAfterSecond = boschCalls.filter((c) => c.zoneId === 'zn7' && c.val === 17.5).length;
+    assert.equal(restoreCountAfterSecond, restoreCountAfterFirst, 'Nessun loop duplicato di auto-restore');
+
+    // Retry su errore temporaneo Bosch XMPP (max 3 tentativi)
+    let failOnce = true;
+    const origSetBosch = optRestore.evClimateHub.setBoschZoneSetpoint;
+    optRestore.evClimateHub.setBoschZoneSetpoint = async (zoneId, val) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('Bosch XMPP temporary timeout');
+      }
+      return origSetBosch(zoneId, val);
+    };
+    zn7Setpoint = 21.5;
+    boschCalls.length = 0;
+    optRestore.lastRestoreAtByZone.clear();
+    optRestore.recordManualOverride('zn7', 60 * 60 * 1000, tStart, { restoreOnExpire: true, source: 'test_retry' });
+    await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 61 * 60 * 1000 });
+    assert.equal(optRestore.overrideMetaByZone.has('zn7'), true, 'Su errore temporaneo overrideMetaByZone deve restare attiva per retry');
+    assert.equal(optRestore.overrideMetaByZone.get('zn7').retryCount, 1);
+    await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 62 * 60 * 1000 });
+    assert.equal(optRestore.overrideMetaByZone.has('zn7'), false, 'Dopo retry riuscito overrideMetaByZone viene rimossa');
+    assert.equal(zn7Setpoint, 17.5, 'Retry riuscito deve ripristinare zn7 a 17.5°C');
+    optRestore.evClimateHub.setBoschZoneSetpoint = origSetBosch;
+
+    // resetComfortAndRebalance ripristina esplicitamente zn10 al programma schedulato
+    boschCalls.length = 0;
+    zn10Setpoint = 21.5;
+    optRestore.recordManualOverride('zn10', 60 * 60 * 1000, Date.now(), { restoreOnExpire: true, source: 'test_boost' });
+    await optRestore.resetComfortAndRebalance({ zoneIds: ['zn10'], reason: 'comfort_reset', source: 'test_316' });
+    const expectedZn10Now = optRestore.getScheduledProgramSetpoint('zn10', Date.now());
+    assert.ok(boschCalls.some((c) => c.zoneId === 'zn10' && c.val === expectedZn10Now), 'resetComfortAndRebalance deve ripristinare zn10 al programma');
+    optRestore.stop();
+
+    // 3. Stima 1000W Salone pre-Shelly & Anti-double-counting
+    let shellySalonePower = 0;
+    let saloneIsOn = true;
+    const optLoad = new ClimateOptimizer({
+      haierAc: {
+        getStatus: () => ({
+          units: [{ id: 'salone', room: 'Salone', online: true, isOn: saloneIsOn, mode: 'heat', targetTemperature: 22 }]
+        })
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 500, plugs: [] }) },
+      acPowerProvider: {
+        getUnitPower: (id) => (id === 'salone' ? { powerW: shellySalonePower } : { powerW: 0 })
+      }
+    });
+    const loadsEst = optLoad.getElectricalLoads();
+    assert.equal(loadsEst.acSaloneEstimatedW, 1000);
+    assert.equal(loadsEst.indoorLoadW, 1500);
+
+    // Con Shelly reale (850W) -> acSaloneEstimatedW si azzera e usa solo 850W
+    shellySalonePower = 850;
+    const loadsReal = optLoad.getElectricalLoads();
+    assert.equal(loadsReal.acSaloneEstimatedW, 0);
+    assert.equal(loadsReal.indoorLoadW, 1350);
+
+    // Con dispositivo shellyEnergy per Clima Salone online (futuro Shelly 1PM Gen3) -> acSaloneEstimatedW si azzera
+    const optShellyDev = new ClimateOptimizer({
+      haierAc: {
+        getStatus: () => ({
+          units: [{ id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 22 }]
+        })
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 400, plugs: [] }) },
+      shellyEnergy: {
+        _paused: false,
+        getTotalPowerW: () => 780,
+        getStatus: () => ({
+          devices: [{ id: 'shelly_salone_ac', name: 'Clima Salone', room: 'Salone', enabled: true, includeInHouseSum: true, online: true, powerW: 780 }]
+        })
+      }
+    });
+    const loadsShellyDev = optShellyDev.getElectricalLoads();
+    assert.equal(loadsShellyDev.acSaloneEstimatedW, 0, 'Con dispositivo shellyEnergy Clima Salone online la stima 1000W si azzera');
+    assert.equal(loadsShellyDev.indoorLoadW, 1180);
+
+    // 4. Blocco Dyson su entrambi gli split (cameretta e salone)
+    const haierStartCalls = [];
+    const tsDay = Date.parse('2026-12-14T15:00:00+01:00');
+    const optDyson = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 10.0,
+            flameOn: false,
+            zones: [
+              { id: 'zn10', name: 'Salone', tempActual: 18.5, tempSetpoint: 20.0, valvePosition: 0 },
+              { id: 'zn3', name: 'Cameretta', tempActual: 17.5, tempSetpoint: 18.5, valvePosition: 0 }
+            ]
+          }
+        }),
+        setBoschZoneSetpoint: async () => ({})
+      },
+      haierAc: {
+        getStatus: () => ({
+          units: [
+            { id: 'salone', room: 'Salone', online: true, isOn: false, mode: 'heat', targetTemperature: 22 },
+            { id: 'cameretta', room: 'Cameretta', online: true, isOn: false, mode: 'heat', targetTemperature: 21 }
+          ]
+        }),
+        controlUnit: async (id, patch) => {
+          haierStartCalls.push({ id, patch });
+          return { success: true };
+        }
+      },
+      dysonPurifier: { getStatus: () => ({ isOn: true, heatMode: true }) },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 200, plugs: [] }) }
+    });
+    optDyson.config.enabled = true;
+    optDyson.config.enableHybridAc = true;
+    await optDyson.evaluateNow({ reason: 'scheduled', nowMs: tsDay });
+    assert.equal(haierStartCalls.filter((c) => c.patch.power === true).length, 0, 'Con Dyson in riscaldamento sia salone che cameretta restano bloccati');
+
+    // 5. Bypass noOtherHeat sopra 6.0C per Salone
+    let testOutdoorTemp = 5.0;
+    const bypassCalls = [];
+    const optBypass = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: testOutdoorTemp,
+            flameOn: true,
+            modulation: 40,
+            zones: [
+              { id: 'zn10', name: 'Salone', tempActual: 18.5, tempSetpoint: 20.0, valvePosition: 0 },
+              { id: 'zn7', name: 'Camera da letto', tempActual: 17.0, tempSetpoint: 19.5, valvePosition: 60 }
+            ]
+          }
+        }),
+        setBoschZoneSetpoint: async () => ({})
+      },
+      haierAc: {
+        getStatus: () => ({
+          units: [{ id: 'salone', room: 'Salone', online: true, isOn: false, mode: 'heat', targetTemperature: 22 }]
+        }),
+        controlUnit: async (id, patch) => {
+          bypassCalls.push({ id, patch });
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    optBypass.config.enabled = true;
+    optBypass.config.enableHybridAc = true;
+    optBypass.config.hybridSwitchoverTempC = 4.0;
+    optBypass.config.hybridBypassOtherHeatTempC = 6.0;
+
+    // Con outdoorTemp = 5.0°C (< 6.0°C) e altra zona in richiesta -> bloccato da noOtherHeat
+    await optBypass.evaluateNow({ reason: 'scheduled', nowMs: tsDay });
+    assert.equal(bypassCalls.filter((c) => c.patch.power === true).length, 0, 'Sotto 6.0C Salone resta bloccato se altra zona richiede calore');
+
+    // Con outdoorTemp = 6.5°C (>= 6.0°C) -> bypass noOtherHeat attivo, Salone si avvia
+    testOutdoorTemp = 6.5;
+    await optBypass.evaluateNow({ reason: 'scheduled', nowMs: tsDay + 60_000 });
+    assert.ok(bypassCalls.some((c) => c.id === 'salone' && c.patch.power === true), 'Sopra 6.0C Salone deve avviarsi in bypass noOtherHeat');
+  } finally {
+    iliadboxClient.getPresenceState = origGetPresence;
+  }
 });

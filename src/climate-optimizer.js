@@ -78,6 +78,7 @@ class ClimateOptimizer {
     this.dysonPurifier = options.dysonPurifier || null;
     this.dolomitiBillsSync = options.dolomitiBillsSync || null;
     this.acPowerProvider = options.acPowerProvider || null;
+    this.shellyEnergy = options.shellyEnergy || null;
 
     this.config = {
       enabled: true,
@@ -101,13 +102,19 @@ class ClimateOptimizer {
       acMinOffMinutes: 20,
       enableBagnoCinziaEco: true,
       bagnoCinziaEcoTempC: 18.5,
-      dysonHeatEstimatedW: 1600
+      dysonHeatEstimatedW: 1600,
+      blockHybridOnlyCinzia: false,
+      acSaloneEstimatedW: 1000,
+      hybridBypassOtherHeatTempC: 6.0
     };
 
     this.tempHistoryByZone = new Map(); // zoneId -> [{ ts, temp }]
     this.windowPauseByZone = new Map(); // zoneId -> { until, originalSetpoint }
     this.baselineByZone = new Map(); // zoneId -> { originalSetpoint, lastAppliedTarget }
     this.manualOverrideByZone = new Map(); // zoneId -> untilMs
+    this.overrideMetaByZone = new Map(); // zoneId -> { untilMs, restoreOnExpire, restored, source }
+    this.overrideRestoreTimers = new Map(); // zoneId -> Timeout
+    this.lastRestoreAtByZone = new Map(); // zoneId -> tsMs
     this.lastRampAtByZone = new Map(); // zoneId -> tsMs
     this.coalesceDeferCountByZone = new Map(); // zoneId -> consecutive defers
     this.lastGasTickAt = 0;
@@ -146,7 +153,7 @@ class ClimateOptimizer {
     }
   }
 
-  async init({ evClimateHub, securitySystem, thermalAnalytics, haierAc, merossEnergy, dysonPurifier, dolomitiBillsSync, acPowerProvider } = {}) {
+  async init({ evClimateHub, securitySystem, thermalAnalytics, haierAc, merossEnergy, dysonPurifier, dolomitiBillsSync, acPowerProvider, shellyEnergy } = {}) {
     if (evClimateHub) this.evClimateHub = evClimateHub;
     if (securitySystem) this.securitySystem = securitySystem;
     if (thermalAnalytics) this.thermalAnalytics = thermalAnalytics;
@@ -155,6 +162,7 @@ class ClimateOptimizer {
     if (dysonPurifier) this.dysonPurifier = dysonPurifier;
     if (dolomitiBillsSync) this.dolomitiBillsSync = dolomitiBillsSync;
     if (acPowerProvider) this.acPowerProvider = acPowerProvider;
+    if (shellyEnergy) this.shellyEnergy = shellyEnergy;
 
     try {
       const saved = await db.get(METRICS_DB_KEY);
@@ -187,6 +195,40 @@ class ClimateOptimizer {
                   : null,
                 appliedAt: Number(entry.appliedAt || 0)
               });
+            }
+          }
+        }
+        if (saved.overrideMetaByZone && typeof saved.overrideMetaByZone === 'object') {
+          for (const t of this.overrideRestoreTimers.values()) clearTimeout(t);
+          this.overrideRestoreTimers.clear();
+          this.overrideMetaByZone.clear();
+          const nowInitMs = Date.now();
+          for (const [zId, meta] of Object.entries(saved.overrideMetaByZone)) {
+            if (!meta || !Number.isFinite(Number(meta.untilMs)) || meta.restored) continue;
+            const id = String(zId);
+            const untilMs = Number(meta.untilMs);
+            const restoreOnExpire = Boolean(meta.restoreOnExpire);
+            const retryCount = Number(meta.retryCount || 0);
+            if (!restoreOnExpire && untilMs <= nowInitMs) continue;
+            if (retryCount >= 3) continue;
+            this.overrideMetaByZone.set(id, {
+              untilMs,
+              restoreOnExpire,
+              restored: false,
+              retryCount,
+              source: meta.source || null
+            });
+            if (untilMs > nowInitMs) {
+              this.manualOverrideByZone.set(id, untilMs);
+              if (restoreOnExpire) {
+                const delayMs = untilMs - nowInitMs;
+                const timer = setTimeout(() => {
+                  this.overrideRestoreTimers.delete(id);
+                  this._handleOverrideExpiry(id, Date.now()).catch(() => {});
+                }, delayMs);
+                if (typeof timer.unref === 'function') timer.unref();
+                this.overrideRestoreTimers.set(id, timer);
+              }
             }
           }
         }
@@ -274,25 +316,175 @@ class ClimateOptimizer {
     if (this.forecastTimer) clearInterval(this.forecastTimer);
     if (this.loadWatchdogTimer) clearInterval(this.loadWatchdogTimer);
     if (this._haierEvalTimer) clearTimeout(this._haierEvalTimer);
+    for (const timer of this.overrideRestoreTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.overrideRestoreTimers.clear();
     this.evaluateTimer = null;
     this.forecastTimer = null;
     this.loadWatchdogTimer = null;
     this._haierEvalTimer = null;
   }
 
-  recordManualOverride(zoneId, ttlMs = MANUAL_OVERRIDE_TTL_MS, nowMs = Date.now()) {
+  getScheduledProgramSetpoint(zoneIdOrName, nowMs = Date.now()) {
+    const key = String(zoneIdOrName || '').trim().toLowerCase();
+    if (!key) return null;
+
+    const SCHEDULES = {
+      pg1: [{ min: 7 * 60 + 30, temp: 18.5 }, { min: 22 * 60, temp: 17.5 }], // zn1, zn2, zn8
+      pg2: [{ min: 6 * 60 + 30, temp: 18.5 }, { min: 22 * 60 + 30, temp: 17.5 }], // zn4, zn6
+      pg3: [
+        { min: 7 * 60, temp: 20.0 },
+        { min: 9 * 60 + 30, temp: 18.5 },
+        { min: 12 * 60, temp: 19.5 },
+        { min: 14 * 60 + 30, temp: 18.5 },
+        { min: 19 * 60, temp: 20.0 },
+        { min: 21 * 60 + 30, temp: 17.5 }
+      ], // zn9
+      pg4: [{ min: 8 * 60, temp: 18.5 }, { min: 20 * 60, temp: 19.5 }], // zn3
+      pg5: [{ min: 8 * 60, temp: 20.0 }, { min: 21 * 60, temp: 19.0 }, { min: 22 * 60 + 30, temp: 17.5 }], // zn10
+      pg6: [{ min: 7 * 60 + 30, temp: 17.5 }, { min: 19 * 60 + 30, temp: 19.5 }, { min: 21 * 60 + 30, temp: 17.5 }], // zn7
+      pg7: [{ min: 8 * 60, temp: 17.0 }, { min: 22 * 60, temp: 16.5 }] // zn5
+    };
+
+    let programId = null;
+    if (key === 'zn1' || key === 'zn2' || key === 'zn8' || key.includes('corridoi') || key.includes('ingresso') || key.includes('disimpegno')) {
+      programId = 'pg1';
+    } else if (key === 'zn4' || key === 'zn6' || key.includes('bagno')) {
+      programId = 'pg2';
+    } else if (key === 'zn9' || key.includes('cucina')) {
+      programId = 'pg3';
+    } else if (key === 'zn3' || key.includes('cameretta')) {
+      programId = 'pg4';
+    } else if (key === 'zn10' || key.includes('salone')) {
+      programId = 'pg5';
+    } else if (key === 'zn7' || key.includes('camera da letto') || key === 'camera') {
+      programId = 'pg6';
+    } else if (key === 'zn5' || key.includes('cabina')) {
+      programId = 'pg7';
+    }
+
+    const schedule = programId ? SCHEDULES[programId] : null;
+    if (!schedule || schedule.length === 0) return null;
+
+    const clk = getRomeClock(new Date(nowMs));
+    const nowMin = clk.totalMinutes;
+    let selected = schedule[schedule.length - 1].temp; // wrap-around dopo mezzanotte
+    for (const slot of schedule) {
+      if (nowMin >= slot.min) selected = slot.temp;
+    }
+    return selected;
+  }
+
+  async _restoreZoneToScheduledSetpoint(zoneId, { reason = 'auto_restore', nowMs = Date.now(), force = false } = {}) {
+    const id = String(zoneId || '');
+    if (!id) return { restored: false, reason: 'missing_zone_id' };
+
+    const targetC = this.getScheduledProgramSetpoint(id, nowMs);
+    if (targetC === null || !Number.isFinite(targetC)) {
+      return { restored: false, reason: 'no_schedule' };
+    }
+
+    const lastAt = this.lastRestoreAtByZone.get(id) || 0;
+    if (!force && (nowMs - lastAt) < 60 * 1000) {
+      return { restored: false, reason: 'dedup_guard', targetC };
+    }
+
+    const unified = this.evClimateHub?.getUnifiedStatus?.();
+    const zones = Array.isArray(unified?.bosch?.zones) ? unified.bosch.zones : [];
+    const zone = zones.find((z) => String(z?.id) === id);
+    const currentSetpoint = zone && Number.isFinite(Number(zone.tempSetpoint)) ? Number(zone.tempSetpoint) : null;
+
+    if (currentSetpoint !== null && Math.abs(currentSetpoint - targetC) <= 0.1) {
+      return { restored: false, reason: 'already_at_scheduled', targetC };
+    }
+
+    if (typeof this.evClimateHub?.setBoschZoneSetpoint !== 'function') {
+      return { restored: false, reason: 'no_provider', targetC };
+    }
+
+    await this.evClimateHub.setBoschZoneSetpoint(id, targetC);
+    this.lastRestoreAtByZone.set(id, nowMs);
+    this.baselineByZone.delete(id);
+
+    eventLogger.log('bosch_thermo', `Auto-restore programma Bosch ${zone?.name || id}: -> ${targetC}°C (${reason})`, {
+      source: 'ClimateOptimizer',
+      zoneId: id,
+      room: zone?.name || id,
+      targetTemp: targetC,
+      previousTemp: currentSetpoint,
+      reason
+    });
+
+    return { restored: true, zoneId: id, targetC, previousSetpoint: currentSetpoint, reason };
+  }
+
+  async _handleOverrideExpiry(zoneId, nowMs = Date.now()) {
+    const id = String(zoneId || '');
+    const meta = this.overrideMetaByZone.get(id);
+    this.manualOverrideByZone.delete(id);
+    if (!meta) return { restored: false, reason: 'no_meta' };
+    if (!meta.restoreOnExpire || meta.restored) {
+      this.overrideMetaByZone.delete(id);
+      return { restored: false, reason: 'restore_not_requested' };
+    }
+    try {
+      const res = await this._restoreZoneToScheduledSetpoint(id, { reason: 'override_expired_timer', nowMs });
+      if (res?.reason !== 'dedup_guard') {
+        meta.restored = true;
+        this.overrideMetaByZone.delete(id);
+        await this.persistState();
+      }
+      return res;
+    } catch (err) {
+      meta.retryCount = Number(meta.retryCount || 0) + 1;
+      if (meta.retryCount >= 3) {
+        this.overrideMetaByZone.delete(id);
+      }
+      await this.persistState();
+      return { restored: false, reason: 'error', error: err.message, retryCount: meta.retryCount };
+    }
+  }
+
+  recordManualOverride(zoneId, ttlMs = MANUAL_OVERRIDE_TTL_MS, nowMs = Date.now(), meta = {}) {
     if (!zoneId) return;
     const id = String(zoneId);
-    this.manualOverrideByZone.set(id, nowMs + ttlMs);
+    const untilMs = nowMs + ttlMs;
+    this.manualOverrideByZone.set(id, untilMs);
     this.baselineByZone.delete(id);
     this.windowPauseByZone.delete(id);
+
+    const prevTimer = this.overrideRestoreTimers.get(id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      this.overrideRestoreTimers.delete(id);
+    }
+
+    const restoreOnExpire = Boolean(meta?.restoreOnExpire);
+    this.overrideMetaByZone.set(id, {
+      untilMs,
+      restoreOnExpire,
+      restored: false,
+      retryCount: 0,
+      source: meta?.source || null
+    });
+
+    if (restoreOnExpire && Number.isFinite(ttlMs) && ttlMs > 0) {
+      const timer = setTimeout(() => {
+        this.overrideRestoreTimers.delete(id);
+        this._handleOverrideExpiry(id, Date.now()).catch(() => {});
+      }, ttlMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      this.overrideRestoreTimers.set(id, timer);
+    }
   }
 
   isManualOverrideActive(zoneId, nowMs = Date.now()) {
-    const until = this.manualOverrideByZone.get(String(zoneId));
+    const id = String(zoneId);
+    const until = this.manualOverrideByZone.get(id);
     if (!until) return false;
     if (nowMs >= until) {
-      this.manualOverrideByZone.delete(String(zoneId));
+      this.manualOverrideByZone.delete(id);
       return false;
     }
     return true;
@@ -303,10 +495,21 @@ class ClimateOptimizer {
       let clearedCount = 0;
       for (const id of zoneIds) {
         const key = String(id);
+        const t = this.overrideRestoreTimers.get(key);
+        if (t) {
+          clearTimeout(t);
+          this.overrideRestoreTimers.delete(key);
+        }
+        this.overrideMetaByZone.delete(key);
         if (this.manualOverrideByZone.delete(key)) clearedCount += 1;
       }
       return clearedCount;
     }
+    for (const t of this.overrideRestoreTimers.values()) {
+      clearTimeout(t);
+    }
+    this.overrideRestoreTimers.clear();
+    this.overrideMetaByZone.clear();
     const clearedCount = this.manualOverrideByZone.size;
     this.manualOverrideByZone.clear();
     return clearedCount;
@@ -326,6 +529,7 @@ class ClimateOptimizer {
   }
 
   _isOnlyCinziaHome(presence) {
+    if (!this.config.blockHybridOnlyCinzia) return false;
     if (!presence || !presence.lastUpdated) return false;
     return presence.cinzia?.status === 'home' && presence.alex?.status !== 'home';
   }
@@ -359,7 +563,7 @@ class ClimateOptimizer {
     ) {
       try {
         await this.evClimateHub?.setBoschZoneSetpoint?.(entry.zoneId, entry.relayTargetC);
-        this.recordManualOverride(entry.zoneId, remainingMs, nowMs);
+        this.recordManualOverride(entry.zoneId, remainingMs, nowMs, { restoreOnExpire: true, source: 'comfort_boost_relay' });
         relayActivated = true;
         eventLogger.log('bosch_thermo', `Staffetta ibrida Fase 2: ${entry.room} impostato a ${entry.relayTargetC}°C per ${Math.round(remainingMs / 60000)}m`, {
           source: 'ClimateOptimizer',
@@ -375,12 +579,34 @@ class ClimateOptimizer {
   }
 
   async resetComfortAndRebalance({ zoneIds = null, reason = 'comfort_reset', source = 'google_smarthome' } = {}) {
+    const targetRestoreZones = new Set();
+    if (Array.isArray(zoneIds) && zoneIds.length > 0) {
+      for (const zId of zoneIds) targetRestoreZones.add(String(zId));
+    } else {
+      for (const zId of this.manualOverrideByZone.keys()) targetRestoreZones.add(String(zId));
+      for (const entry of this.hybridManagedUnits.values()) {
+        if (entry?.zoneId) targetRestoreZones.add(String(entry.zoneId));
+      }
+      const boschZones = this.evClimateHub?.getUnifiedStatus?.()?.bosch?.zones;
+      if (Array.isArray(boschZones)) {
+        for (const bz of boschZones) {
+          if (bz?.id) targetRestoreZones.add(String(bz.id));
+        }
+      }
+    }
+
     const clearedCount = this.clearManualOverrides(zoneIds);
     if (this.hybridManagedUnits.size > 0) {
       for (const unitId of Array.from(this.hybridManagedUnits.keys())) {
         await this._finishComfortBoostUnit(unitId, { activateRelay: false, reason });
       }
     }
+
+    const nowMs = Date.now();
+    for (const zId of targetRestoreZones) {
+      await this._restoreZoneToScheduledSetpoint(zId, { reason, nowMs, force: true }).catch(() => null);
+    }
+
     const evalResult = await this.evaluateNow({ reason }).catch((err) => ({ error: err.message }));
     const reply = 'Ho disattivato la modalità comfort e ripristinato il bilanciamento automatico dei termosifoni.';
     eventLogger.log('bosch_thermo', reply, { source, reason, clearedCount });
@@ -427,12 +653,40 @@ class ClimateOptimizer {
     const shellyEnergyW = Number.isFinite(Number(shellyEnergyRaw)) ? Math.max(0, Number(shellyEnergyRaw)) : 0;
 
     let shellyMeasuredAcW = 0;
+    let shellySaloneW = 0;
     if (typeof this.acPowerProvider?.getUnitPower === 'function') {
       const pSalone = Number(this.acPowerProvider.getUnitPower('salone')?.powerW || 0);
+      shellySaloneW = Number.isFinite(pSalone) ? Math.max(0, pSalone) : 0;
       const pCameretta = Number(this.acPowerProvider.getUnitPower('cameretta')?.powerW || 0);
-      shellyMeasuredAcW = (Number.isFinite(pSalone) ? Math.max(0, pSalone) : 0)
+      shellyMeasuredAcW = shellySaloneW
         + (Number.isFinite(pCameretta) ? Math.max(0, pCameretta) : 0);
     }
+
+    const haierAc = this._resolveDep('haierAc', './haier-ac');
+    const haierUnits = Array.isArray(haierAc?.getStatus?.()?.units) ? haierAc.getStatus().units : [];
+    const saloneUnit = haierUnits.find((u) => {
+      const uId = String(u?.id || '').toLowerCase();
+      const uRoom = String(u?.room || '').toLowerCase();
+      return uId === 'salone' || uRoom.includes('salone');
+    });
+    const saloneMode = String(saloneUnit?.mode || 'heat').toLowerCase();
+    const saloneThermalActive = Boolean(saloneUnit?.isOn && !['fan_only', 'fan', 'off'].includes(saloneMode));
+    const shellyDevices = Array.isArray(shellyEnergySvc?.getStatus?.()?.devices)
+      ? shellyEnergySvc.getStatus().devices
+      : [];
+    const hasShellySaloneAcDevice = !shellyEnergySvc?._paused && shellyDevices.some((d) => {
+      if (!d || d.enabled === false || d.includeInHouseSum === false || d.online === false) return false;
+      const text = `${d.id || ''} ${d.name || ''} ${d.room || ''}`.toLowerCase();
+      return text.includes('salone') && (
+        text.includes('clima')
+        || text.includes('condiz')
+        || text.includes('haier')
+        || /\bac\b/.test(text)
+      );
+    });
+    const acSaloneEstimatedW = (shellySaloneW <= 0 && !hasShellySaloneAcDevice && saloneThermalActive)
+      ? (Number.isFinite(Number(this.config.acSaloneEstimatedW)) ? Math.max(0, Math.round(Number(this.config.acSaloneEstimatedW))) : 1000)
+      : 0;
 
     const dysonSt = this._resolveDep('dysonPurifier', './dyson-purifier')?.getStatus?.();
     const dysonPlug = Array.isArray(merossStatus?.plugs)
@@ -456,12 +710,13 @@ class ClimateOptimizer {
     const maxBreakerWatts = Number.isFinite(Number(maxBreakerRaw)) ? Number(maxBreakerRaw) : 6000;
 
     const dysonExtraEstimatedW = dysonMeasuredFromPlug ? 0 : dysonHeatW;
-    const indoorLoadW = Math.round(merossPlugsW + shellyEnergyW + shellyMeasuredAcW + dysonExtraEstimatedW);
+    const indoorLoadW = Math.round(merossPlugsW + shellyEnergyW + shellyMeasuredAcW + dysonExtraEstimatedW + acSaloneEstimatedW);
     const mainMeterTotalW = Math.round(indoorLoadW + wallboxWatts);
     return {
       merossPlugsW,
       shellyEnergyW,
       shellyMeasuredAcW,
+      acSaloneEstimatedW,
       dysonHeatW,
       dysonHeatActive: dysonHeatW > 0,
       dysonMeasuredFromPlug,
@@ -920,10 +1175,50 @@ class ClimateOptimizer {
       this.metrics.savedGasM3 = 0;
     }
 
+    // Sweep scadenze override manuali con auto-restore al programma Bosch PRIMA di getUnifiedStatus()
+    const restoredTargetsByZone = new Map();
+    for (const [oZoneId, meta] of Array.from(this.overrideMetaByZone.entries())) {
+      if (nowMs >= meta.untilMs) {
+        this.manualOverrideByZone.delete(oZoneId);
+        const t = this.overrideRestoreTimers.get(oZoneId);
+        if (t) {
+          clearTimeout(t);
+          this.overrideRestoreTimers.delete(oZoneId);
+        }
+        if (!meta.restoreOnExpire || meta.restored) {
+          this.overrideMetaByZone.delete(oZoneId);
+          continue;
+        }
+        if (!dryRun) {
+          try {
+            const res = await this._restoreZoneToScheduledSetpoint(oZoneId, { reason: 'override_expired', nowMs });
+            if (res?.restored === true && Number.isFinite(res.targetC)) {
+              restoredTargetsByZone.set(oZoneId, res.targetC);
+            }
+            if (res?.reason !== 'dedup_guard') {
+              meta.restored = true;
+              this.overrideMetaByZone.delete(oZoneId);
+            }
+          } catch (_) {
+            meta.retryCount = Number(meta.retryCount || 0) + 1;
+            if (meta.retryCount >= 3) {
+              this.overrideMetaByZone.delete(oZoneId);
+            }
+          }
+        }
+      }
+    }
+
     const unified = this.evClimateHub && typeof this.evClimateHub.getUnifiedStatus === 'function'
       ? this.evClimateHub.getUnifiedStatus()
       : null;
     const zones = Array.isArray(unified?.bosch?.zones) ? unified.bosch.zones : [];
+    for (const z of zones) {
+      const zIdStr = String(z?.id || '');
+      if (restoredTargetsByZone.has(zIdStr)) {
+        z.tempSetpoint = restoredTargetsByZone.get(zIdStr);
+      }
+    }
 
     const presence = iliadboxClient.getPresenceState();
     const trustedGuestActive = this._isTrustedGuestActive();
@@ -1097,10 +1392,14 @@ class ClimateOptimizer {
           const lastStop = this.lastHybridStopAtByUnit.get(unitId) || 0;
           const cooldownOk = !lastStop || (nowMs - lastStop) >= minOffMs;
           const needsHeat = prop.currentTemp !== null && (prop.targetSetpoint - prop.currentTemp) >= 0.4;
-          const noOtherHeat = otherStrongBoschRequests(z.id) === 0 && !anyOtherFlameActive(z.id);
+          const bypassOtherHeat = unitId === 'salone'
+            && outdoorTemp !== null
+            && Number.isFinite(Number(outdoorTemp))
+            && Number(outdoorTemp) >= Number(this.config.hybridBypassOtherHeatTempC ?? 6.0);
+          const noOtherHeat = bypassOtherHeat || (otherStrongBoschRequests(z.id) === 0 && !anyOtherFlameActive(z.id));
           const outdoorOk = outdoorTemp !== null && Number.isFinite(Number(outdoorTemp)) && Number(outdoorTemp) >= switchoverC;
           const loadOk = loads.indoorLoadW < maxAutoLoadW && loads.mainMeterTotalW < (loads.maxBreakerWatts - 1000);
-          const dysonBlocked = unitId === 'cameretta' && loads.dysonHeatActive === true;
+          const dysonBlocked = (unitId === 'cameretta' || unitId === 'salone') && loads.dysonHeatActive === true;
 
           if (
             slotAllowed
@@ -1317,7 +1616,8 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
       await db.set(METRICS_DB_KEY, {
         config: this.config,
         metrics: this.metrics,
-        baselineByZone: Object.fromEntries(this.baselineByZone)
+        baselineByZone: Object.fromEntries(this.baselineByZone),
+        overrideMetaByZone: Object.fromEntries(this.overrideMetaByZone)
       }, false);
     } catch (_) {}
   }
@@ -1383,6 +1683,16 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
     if (patch.dysonHeatEstimatedW !== undefined && Number.isFinite(Number(patch.dysonHeatEstimatedW))) {
       this.config.dysonHeatEstimatedW = Math.round(Math.max(500, Math.min(2200, Number(patch.dysonHeatEstimatedW))));
     }
+    if (patch.blockHybridOnlyCinzia !== undefined) {
+      this.config.blockHybridOnlyCinzia = Boolean(patch.blockHybridOnlyCinzia);
+    }
+    if (patch.acSaloneEstimatedW !== undefined && Number.isFinite(Number(patch.acSaloneEstimatedW))) {
+      this.config.acSaloneEstimatedW = Math.round(Math.max(0, Math.min(3000, Number(patch.acSaloneEstimatedW))));
+    }
+    if (patch.hybridBypassOtherHeatTempC !== undefined && Number.isFinite(Number(patch.hybridBypassOtherHeatTempC))) {
+      const clamped = Math.max(-5.0, Math.min(20.0, Number(patch.hybridBypassOtherHeatTempC)));
+      this.config.hybridBypassOtherHeatTempC = +(Math.round(clamped * 2) / 2).toFixed(1);
+    }
     await this.persistState();
     return this.getStatus();
   }
@@ -1415,6 +1725,9 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
       hybridStatus: {
         enabled: Boolean(this.config.enableHybridAc),
         hybridBlockedOnlyCinzia: this._isOnlyCinziaHome(iliadboxClient.getPresenceState()),
+        blockHybridOnlyCinzia: Boolean(this.config.blockHybridOnlyCinzia),
+        hybridBypassOtherHeatTempC: Number(this.config.hybridBypassOtherHeatTempC ?? 6.0),
+        acSaloneEstimatedW: loads.acSaloneEstimatedW,
         indoorLoadW: loads.indoorLoadW,
         mainMeterTotalW: loads.mainMeterTotalW,
         managedUnits: Array.from(this.hybridManagedUnits.values()).map(({ boostTimer, ...rest }) => rest)
