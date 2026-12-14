@@ -13897,6 +13897,260 @@ test('#316 Auto-Restore post-comfort (getScheduledProgramSetpoint, TTL expiry, r
   }
 });
 
+test('#85 Audio unico MP3 ffmpeg su Cast, chiusura su status, diagnostica benvenuto in-app e finestra porta Shelly', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const nestCast = require('../src/security/nest-cast.provider');
+  const { NestCaster } = require('../src/nest-caster');
+  const { Notifier } = require('../src/notifier');
+  const EventEmitter = require('events');
+  const castv2 = require('castv2-client');
+  const aiGateway = require('../src/ai-gateway');
+
+  const rootDir = path.join(__dirname, '..');
+  const soundsDir = path.join(rootDir, 'public', 'sounds');
+  const ttsDir = path.join(rootDir, 'public', 'audio', 'tts');
+  fs.mkdirSync(soundsDir, { recursive: true });
+  fs.mkdirSync(ttsDir, { recursive: true });
+
+  const testChimePath = path.join(soundsDir, 'test_85_chime.wav');
+  const testSpeechPath = path.join(ttsDir, 'test_85_speech.wav');
+  fs.writeFileSync(testChimePath, Buffer.alloc(1024, 1));
+  fs.writeFileSync(testSpeechPath, Buffer.alloc(1024, 2));
+
+  const origRunFfmpeg = nestCast._runFfmpegCombo;
+  const origBuildCombo = nestCast._buildCombinedChimeSpeechMp3;
+  const origResolveIp = nestCast.resolveNestIp;
+  const origClient = castv2.Client;
+  const origSynth = aiGateway.synthesizeSpeech;
+  const createdCombos = [];
+
+  try {
+    // 1. _buildCombinedChimeSpeechMp3 + cache reuse + 1 sola player.load()
+    let ffmpegCount = 0;
+    nestCast._runFfmpegCombo = (chimeP, speechP, outP) => {
+      ffmpegCount += 1;
+      fs.writeFileSync(outP, Buffer.alloc(1024, 3));
+      createdCombos.push(outP);
+    };
+
+    const combo1 = nestCast._buildCombinedChimeSpeechMp3('/sounds/test_85_chime.wav', '/audio/tts/test_85_speech.wav', { pauseMs: 200 });
+    assert.ok(combo1 && combo1.audioUrl.startsWith('/audio/tts/combo-'));
+    assert.equal(combo1.mimeType, 'audio/mpeg');
+    assert.equal(combo1.cached, false);
+    assert.equal(ffmpegCount, 1);
+
+    const combo2 = nestCast._buildCombinedChimeSpeechMp3('/sounds/test_85_chime.wav', '/audio/tts/test_85_speech.wav', { pauseMs: 200 });
+    assert.equal(combo2.cached, true);
+    assert.equal(combo2.audioUrl, combo1.audioUrl);
+    assert.equal(ffmpegCount, 1, 'La seconda chiamata deve riusare la cache combo-*.mp3');
+
+    // Mock Client Cast per verificare 1 sola load() e chiusura reattiva su status
+    const loadCalls = [];
+    const queueCalls = [];
+    let closedCount = 0;
+    let lastPlayer = null;
+    class MockCastClient extends EventEmitter {
+      connect(ip, cb) { setImmediate(cb); }
+      launch(rec, cb) {
+        const player = new EventEmitter();
+        player.load = (media, opts, lcb) => {
+          loadCalls.push(media);
+          setImmediate(() => lcb(null));
+        };
+        player.queueLoad = (items, opts, qcb) => {
+          queueCalls.push(items);
+          setImmediate(() => qcb(null));
+        };
+        lastPlayer = player;
+        setImmediate(() => cb(null, player));
+      }
+      close() { closedCount += 1; }
+    }
+    castv2.Client = MockCastClient;
+    nestCast.resolveNestIp = () => '192.0.2.50';
+    aiGateway.synthesizeSpeech = async () => ({ audioUrl: '/audio/tts/test_85_speech.wav', mimeType: 'audio/wav', cached: true });
+
+    const annRes = await nestCast.announceToNest('Bentornato a casa UtenteA', {
+      roomName: 'Salone',
+      skipGuardrail: true,
+      chimeUrl: 'https://192.0.2.50:3000/sounds/test_85_chime.wav',
+      ttsEngine: 'gemini'
+    });
+    assert.equal(annRes.combinedAudio, true);
+    assert.equal(loadCalls.length, 1, 'Deve eseguire 1 sola player.load()');
+    assert.equal(loadCalls[0].contentType, 'audio/mpeg');
+    assert.equal(queueCalls.length, 0, 'Non deve chiamare queueLoad quando combo MP3 è disponibile');
+
+    // 2. Chiusura reattiva su player.on('status') PLAYING -> IDLE/FINISHED
+    assert.equal(closedCount, 0);
+    lastPlayer.emit('status', { playerState: 'PLAYING' });
+    assert.equal(closedCount, 0);
+    lastPlayer.emit('status', { playerState: 'IDLE', idleReason: 'FINISHED' });
+    assert.equal(closedCount, 1, 'Deve chiudere client Cast immediatamente su IDLE/FINISHED');
+
+    // Player senza .on (retrocompatibilità #86) non genera errori
+    const fakeClient = { close: () => { closedCount += 1; } };
+    nestCast._attachPlaybackAutoClose(fakeClient, {}, { fallbackMs: 60000 });
+
+    // 3. Fallback trasparente a queueLoad quando combo ritorna null
+    loadCalls.length = 0;
+    queueCalls.length = 0;
+    nestCast._buildCombinedChimeSpeechMp3 = () => null;
+    const annFallback = await nestCast.announceToNest('Test fallback coda', {
+      roomName: 'Salone',
+      skipGuardrail: true,
+      chimeUrl: 'https://192.0.2.50:3000/sounds/test_85_chime.wav',
+      ttsEngine: 'gemini'
+    });
+    assert.equal(annFallback.combinedAudio, undefined);
+    assert.equal(queueCalls.length, 1, 'Fallback deve usare queueLoad quando combo è null');
+
+    // 4. handleDoorOpened + flushPendingWelcomeArrivals + fascia silenziosa + finestra bidirezionale
+    const bus = new EventEmitter();
+    bus.publish = (ch, data) => bus.emit(ch, { data });
+
+    let nowMs = Date.parse('2026-12-14T15:00:00+01:00');
+    const speakCalls = [];
+    const mockSys = {
+      cameras: { cam_salone: { id: 'cam_salone', name: 'Salone', room: 'Salone', privacyMode: true } },
+      getNestIps: () => ({ Salone: '192.0.2.50' }),
+      resolveNestIp: () => '192.0.2.50',
+      announceToNest: async (txt) => {
+        speakCalls.push(txt);
+        return { success: true, ttsEngine: 'gemini' };
+      }
+    };
+
+    const nc = new NestCaster({
+      eventBus: bus,
+      nowFn: () => nowMs,
+      speechGapFn: () => 0,
+      db: { get: async () => null, set: async () => true },
+      aiGateway: { validateHardwareAction: () => ({ allowed: true }) },
+      securitySystem: mockSys,
+      googleFulfillment: { buildSsmlResponse: (t) => t }
+    });
+    await nc.updateConfig({
+      welcomeAnnouncementsEnabled: true,
+      welcomeDualWindowMs: 0,
+      welcomeDoorWindowMs: 20000,
+      welcomeDebugNotificationsEnabled: false,
+      personGenders: { utentea: 'male', utenteb: 'female' },
+      welcomeEnabledByPerson: { utentea: true, utenteb: true }
+    });
+
+    // Porta aperta con UtenteA + UtenteB in coda (anche con telecamera in privacyMode: true)
+    nc.pendingWelcomeArrivals.set('utentea', { person: 'UtenteA', gender: 'male', arrivedAt: nowMs, expiresAt: nowMs + 60000 });
+    nc.pendingWelcomeArrivals.set('utenteb', { person: 'UtenteB', gender: 'female', arrivedAt: nowMs, expiresAt: nowMs + 60000 });
+    const doorFlushRes = await nc.handleDoorOpened({ id: 'porta_1', name: "Porta d'Ingresso", isOpen: true });
+    assert.equal(doorFlushRes.announced, true);
+    assert.equal(speakCalls[0], 'Bentornati a casa UtenteA e UtenteB');
+
+    // Fascia silenziosa (20:05 Europe/Rome): blocca handleDoorOpened e flushPendingWelcomeArrivals
+    nowMs = Date.parse('2026-12-14T20:05:00+01:00');
+    nc.pendingWelcomeArrivals.set('utentea', { person: 'UtenteA', gender: 'male', arrivedAt: nowMs, expiresAt: nowMs + 60000 });
+    const quietDoor = await nc.handleDoorOpened({ id: 'porta_1', name: "Porta d'Ingresso", isOpen: true });
+    assert.equal(quietDoor.skipped, true);
+    assert.equal(quietDoor.reason, 'quiet_hours');
+    assert.equal(nc.pendingWelcomeArrivals.size, 0);
+
+    nc.pendingWelcomeArrivals.set('utentea', { person: 'UtenteA', gender: 'male', arrivedAt: nowMs, expiresAt: nowMs + 60000 });
+    const quietFlush = await nc.flushPendingWelcomeArrivals();
+    assert.equal(quietFlush.skipped, true);
+    assert.equal(quietFlush.reason, 'quiet_hours');
+    assert.equal(nc.pendingWelcomeArrivals.size, 0);
+
+    // Finestra bidirezionale: porta a t=0 senza coda -> UtenteA arriva via Wi-Fi a t=5s -> annuncia subito anche con privacyMode
+    nowMs = Date.parse('2026-12-14T16:00:00+01:00');
+    speakCalls.length = 0;
+    const armedRes = await nc.handleDoorOpened({ id: 'porta_1', name: "Porta d'Ingresso", isOpen: true });
+    assert.equal(armedRes.armedDoorWindow, true);
+    assert.equal(armedRes.windowMs, 20000);
+
+    nowMs += 5000;
+    const wifiInWindow = await nc.handlePresenceChanged({ person: 'UtenteA', status: 'home', previous: 'away' });
+    assert.equal(wifiInWindow.announced, true);
+    assert.equal(speakCalls[0], 'Bentornato a casa UtenteA');
+
+    // Fuori finestra (t=25s): porta aperta ma Wi-Fi arriva dopo 25s -> torna comportamento standard (camera_privacy_mode)
+    nowMs += 15 * 60 * 1000; // supera cooldown
+    await nc.handleDoorOpened({ id: 'porta_1', name: "Porta d'Ingresso", isOpen: true });
+    nowMs += 25000;
+    const wifiOutWindow = await nc.handlePresenceChanged({ person: 'UtenteA', status: 'home', previous: 'away' });
+    assert.equal(wifiOutWindow.skipped, true);
+    assert.equal(wifiOutWindow.reason, 'camera_privacy_mode');
+
+    // 5. Diagnostica in-app (welcomeDebugNotificationsEnabled) con Notifier senza Telegram/WebPush
+    const realEventBus = require('../src/event-bus');
+    let telegramCalls = 0;
+    let pushCalls = 0;
+    const notifier = new Notifier({
+      db: { get: async () => null, set: async () => true },
+      telegramBot: { sendAlert: async () => { telegramCalls += 1; } },
+      webPushManager: { sendToAll: async () => { pushCalls += 1; } }
+    });
+    notifier.feed = [];
+    notifier._attachEventListeners();
+
+    // Con flag false: nessun evento emesso
+    const diagNc = new NestCaster({
+      eventBus: realEventBus,
+      nowFn: () => nowMs,
+      speechGapFn: () => 0,
+      db: { get: async () => null, set: async () => true },
+      aiGateway: { validateHardwareAction: () => ({ allowed: true }) },
+      securitySystem: mockSys,
+      googleFulfillment: { buildSsmlResponse: (t) => t }
+    });
+    await diagNc.updateConfig({
+      welcomeDebugNotificationsEnabled: false,
+      welcomeDualWindowMs: 0,
+      personGenders: { utentea: 'male', utenteb: 'female' },
+      welcomeEnabledByPerson: { utentea: true, utenteb: false }
+    });
+    await diagNc.handlePresenceChanged({ person: 'UtenteA', status: 'home', previous: 'unknown' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(notifier.feed.length, 0, 'Con debug false non deve creare voci nel feed');
+
+    // Con flag true: emette diagnostica solo in-app + dedup IsMotion 60s + zero Telegram/WebPush
+    await diagNc.updateConfig({ welcomeDebugNotificationsEnabled: true });
+    await diagNc.handlePresenceChanged({ person: 'UtenteA', status: 'home', previous: 'unknown' });
+    await diagNc.handlePresenceChanged({ person: 'UtenteB', status: 'home', previous: 'away' });
+    mockSys.cameras.cam_salone.privacyMode = false;
+    await diagNc.handlePresenceChanged({ person: 'UtenteA', status: 'home', previous: 'away' });
+    await diagNc.handleCameraMotion({ room: 'Salone', cameraName: 'Salone', eventName: 'IsMotion', isPeople: false });
+    await diagNc.handleCameraMotion({ room: 'Salone', cameraName: 'Salone', eventName: 'IsMotion', isPeople: false });
+    await diagNc.handleDoorOpened({ id: 'porta_1', name: "Porta d'Ingresso", isOpen: true });
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(telegramCalls, 0, 'Diagnostica non deve mai inviare su Telegram');
+    assert.equal(pushCalls, 0, 'Diagnostica non deve mai inviare WebPush');
+    assert.ok(notifier.feed.some((x) => x.metadata?.reason === 'previous_not_away' && x.attentionTier === 'informative'));
+    assert.ok(notifier.feed.some((x) => x.metadata?.reason === 'person_disabled'));
+    assert.ok(notifier.feed.some((x) => x.metadata?.reason === 'queued'));
+    assert.ok(notifier.feed.some((x) => x.metadata?.reason === 'announced'));
+    const motionItems = notifier.feed.filter((x) => x.metadata?.reason === 'not_person_event');
+    assert.equal(motionItems.length, 1, 'IsMotion deve essere deduplicato nel bucket da 60s');
+
+    // 6. Verifica contrattuale UI Admin (admin-security-nest.js)
+    const adminNestSrc = fs.readFileSync(path.join(rootDir, 'public', 'js', 'admin', 'admin-security-nest.js'), 'utf8');
+    assert.ok(adminNestSrc.includes('admin-nest-welcome-debug-notifications'));
+    assert.ok(adminNestSrc.includes('admin-nest-welcome-door-window-sec'));
+    assert.ok(adminNestSrc.includes('welcomeDebugNotificationsEnabled'));
+    assert.ok(adminNestSrc.includes('welcomeDoorWindowMs'));
+  } finally {
+    nestCast._runFfmpegCombo = origRunFfmpeg;
+    nestCast._buildCombinedChimeSpeechMp3 = origBuildCombo;
+    nestCast.resolveNestIp = origResolveIp;
+    castv2.Client = origClient;
+    aiGateway.synthesizeSpeech = origSynth;
+    for (const f of [testChimePath, testSpeechPath, ...createdCombos]) {
+      try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {}
+    }
+  }
+});
+
 test('#318 Sblocco Spina Freezer, riallineamento proporzionale fasce F1/F2/F3 e persistenza 15s Guardia 3kW', async () => {
   const db = require('../src/db');
   const merossEnergy = require('../src/meross-energy');

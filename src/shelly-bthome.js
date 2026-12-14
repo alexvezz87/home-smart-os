@@ -302,7 +302,15 @@ class ShellyBthomeService {
 
     if (this.config.welcomeOnDoorOpen !== false) {
       const nestCaster = this._resolveDep('nestCaster', './nest-caster');
-      if (nestCaster?.pendingWelcomeArrivals?.size > 0 && typeof nestCaster.flushPendingWelcomeArrivals === 'function') {
+      if (typeof nestCaster?.handleDoorOpened === 'function') {
+        nestCaster.handleDoorOpened({
+          id: door.id,
+          name: door.name,
+          room: door.room,
+          isOpen: true,
+          ts: state.lastEventAt
+        }).catch(() => {});
+      } else if (nestCaster?.pendingWelcomeArrivals?.size > 0 && typeof nestCaster.flushPendingWelcomeArrivals === 'function') {
         nestCaster.flushPendingWelcomeArrivals().catch(() => {});
       }
     }
