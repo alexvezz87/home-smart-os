@@ -575,7 +575,15 @@ class FloorplanEngine {
             }
           }
           if (d.totalPowerW != null && window.homeData?.energySummary) {
-            window.homeData.energySummary.totalPowerW = d.totalPowerW;
+            const esum = window.homeData.energySummary;
+            const merossW = Number(d.totalPowerW) || 0;
+            const shellyW = Number(esum.shellyWatts ?? window.homeData?.shelly?.totalPowerW ?? 0) || 0;
+            const mergedW = +(merossW + shellyW).toFixed(1);
+            esum.merossWatts = +merossW.toFixed(1);
+            esum.totalWatts = mergedW;
+            esum.totalPowerW = mergedW;
+            if (esum.meterGuard) esum.meterGuard.currentW = mergedW;
+            if (window.homeData?.stats) window.homeData.stats.totalPowerW = mergedW;
           }
           const pins = window.homeData?.spatial?.pins;
           let touched = null;
@@ -586,6 +594,53 @@ class FloorplanEngine {
               if (d.powerW != null) pin.powerW = d.powerW;
               if (d.voltageV != null) pin.voltageV = d.voltageV;
               if (d.currentA != null) pin.currentA = d.currentA;
+              touched = pin;
+            }
+          }
+          window.updateHeaderMetrics?.(window.homeData);
+          this._scheduleRealtimeRender(touched);
+        } catch (_) {}
+      });
+
+      es.addEventListener('shelly:telemetry', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const d = msg?.data;
+          if (!d) return;
+          if (window.homeData?.shelly) {
+            if (d.totalPowerW != null) window.homeData.shelly.totalPowerW = d.totalPowerW;
+            const sDev = (window.homeData.shelly.devices || []).find((x) => x.id === d.deviceId);
+            if (sDev) {
+              if (typeof d.isOn === 'boolean') sDev.isOn = d.isOn;
+              if (typeof d.online === 'boolean') sDev.online = d.online;
+              if (d.powerW != null) sDev.powerW = d.powerW;
+            }
+          }
+          if (window.homeData?.energySummary) {
+            const esum = window.homeData.energySummary;
+            const plug = (esum.plugs || []).find((p) => p.id === d.deviceId || p.uuid === d.deviceId);
+            if (plug) {
+              if (typeof d.isOn === 'boolean') plug.isOn = d.isOn;
+              if (typeof d.online === 'boolean') plug.online = d.online;
+              if (d.powerW != null) plug.powerW = d.powerW;
+            }
+            const shellyW = Number(d.totalPowerW ?? esum.shellyWatts ?? 0) || 0;
+            const merossW = Number(esum.merossWatts ?? Math.max(0, (Number(esum.totalWatts || 0) - Number(esum.shellyWatts || 0)))) || 0;
+            const mergedW = +(merossW + shellyW).toFixed(1);
+            esum.shellyWatts = +shellyW.toFixed(1);
+            esum.totalWatts = mergedW;
+            esum.totalPowerW = mergedW;
+            if (esum.meterGuard) esum.meterGuard.currentW = mergedW;
+            if (window.homeData?.stats) window.homeData.stats.totalPowerW = mergedW;
+          }
+          const pins = window.homeData?.spatial?.pins;
+          let touched = null;
+          if (Array.isArray(pins)) {
+            const pin = pins.find((p) => p.shellyId === d.deviceId || (d.pin != null && p.pin === d.pin));
+            if (pin) {
+              if (typeof d.isOn === 'boolean') pin.isOn = d.isOn;
+              if (typeof d.online === 'boolean') pin.online = d.online;
+              if (d.powerW != null) pin.powerW = d.powerW;
               touched = pin;
             }
           }

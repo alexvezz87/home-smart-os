@@ -435,6 +435,7 @@ class ShellyEnergyService {
     const baseTotalW = Number(summary.totalWatts || 0);
     const mergedTotalW = +(baseTotalW + shellyW).toFixed(1);
 
+    summary.merossWatts = +baseTotalW.toFixed(1);
     summary.shellyWatts = shellyW;
     summary.totalWatts = mergedTotalW;
 
