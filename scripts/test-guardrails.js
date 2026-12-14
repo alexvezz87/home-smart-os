@@ -13633,3 +13633,34 @@ test('#312 Unificazione Prese Smart Meross + Shelly Gen3 (summary.plugs, vampire
     db.memoryElectricityDaily.clear();
   }
 });
+
+test('#315 enrichDevices totalWatts usa intelligence.totalWatts e mergeIntoEnergySummary preserva tutte le prese', () => {
+  const merossEnergy = require('../src/meross-energy');
+  const { ShellyEnergyService } = require('../src/shelly-energy');
+
+  const MerossClass = merossEnergy.constructor;
+  const m = new MerossClass();
+  m.metricsByName.set('presa condizionatore cameretta', { name: 'Presa Condizionatore Cameretta', uuid: 'u1', powerW: 3.0, isOn: true });
+  m.metricsByName.set('spina dyson', { name: 'Spina Dyson', uuid: 'u2', powerW: 1.9, isOn: true });
+  m.metricsByName.set('ciabatta salotto', { name: 'Ciabatta salotto', uuid: 'u3', powerW: 1.3, isOn: false });
+  m.metricsByName.set('presa cucina', { name: 'Presa cucina', uuid: 'u4', powerW: 1.3, isOn: true });
+  m.metricsByName.set('spina asciugatrice', { name: 'Spina asciugatrice', uuid: 'u5', powerW: 0.9, isOn: true });
+  m.metricsByName.set('presa lavastoviglie', { name: 'Presa lavastoviglie', uuid: 'u6', powerW: 0.7, isOn: true });
+
+  // Simula snapshot MCP parziale (solo 1 presa presente con isOn: true -> senza fix dava 3.0 invece di 9.1)
+  const enriched = m.enrichDevices([
+    { name: 'Presa Condizionatore Cameretta', isOn: true }
+  ]);
+  assert.equal(enriched.energySummary.totalWatts, 9.1);
+  assert.equal(enriched.energySummary.meterGuard.currentW, 9.1);
+
+  const shellySvc = new ShellyEnergyService({ pollIntervalMs: 0 });
+  shellySvc.config.devices = [{ id: 'cappa_cucina', name: 'Presa Cappa Cucina', host: '192.0.2.59', enabled: true, includeInHouseSum: true }];
+  shellySvc.statesById.set('cappa_cucina', { id: 'cappa_cucina', online: true, isOn: true, powerW: 10.5 });
+
+  shellySvc.mergeIntoEnergySummary(enriched.energySummary);
+  assert.equal(enriched.energySummary.merossWatts, 9.1);
+  assert.equal(enriched.energySummary.shellyWatts, 10.5);
+  assert.equal(enriched.energySummary.totalWatts, 19.6);
+  assert.equal(enriched.energySummary.meterGuard.currentW, 19.6);
+});
