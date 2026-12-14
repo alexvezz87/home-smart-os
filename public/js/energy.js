@@ -1394,7 +1394,7 @@ class EnergyManager {
     if (!id) return false;
 
     const nextState = Boolean(targetState);
-    if (!nextState && /frigo|freezer/i.test(plugName)) {
+    if (!nextState && /frigo/i.test(plugName)) {
       if (typeof window.showToast === 'function') {
         window.showToast(`🔒 Protezione alimenti attiva: impossibile spegnere ${plugName} (Sempre ON)`, 'warning');
       }

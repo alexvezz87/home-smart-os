@@ -760,6 +760,78 @@ class DatabaseManager {
   }
 
   /**
+   * Merge deterministico per riga giornaliera elettrica: garantisce che kwh_f1 + kwh_f2 + kwh_f3 === kwh
+   * anche quando ConsumptionX aumenta il totale giornaliero dopo campionamenti parziali.
+   */
+  _mergeDailyElectricityRow(prev, row) {
+    const scaleBandsToTotal = (totalKwh, rawF1, rawF2, rawF3, preferF3 = false) => {
+      const target = Math.max(0, Number(totalKwh) || 0);
+      let f1 = Math.max(0, Number(rawF1) || 0);
+      let f2 = Math.max(0, Number(rawF2) || 0);
+      let f3 = Math.max(0, Number(rawF3) || 0);
+      const bandSum = f1 + f2 + f3;
+      if (target <= 0) return { f1: 0, f2: 0, f3: 0 };
+      if (bandSum > 0 && Math.abs(target - bandSum) > 1e-5) {
+        const scale = target / bandSum;
+        f1 = +(f1 * scale).toFixed(6);
+        f2 = +(f2 * scale).toFixed(6);
+        f3 = +(Math.max(0, target - f1 - f2)).toFixed(6);
+      } else if (bandSum <= 0 && target > 0) {
+        if (preferF3) f3 = +target.toFixed(6);
+        else f2 = +target.toFixed(6);
+      }
+      return { f1, f2, f3 };
+    };
+
+    if (!prev) {
+      const scaled = scaleBandsToTotal(row.kwh, row.kwh_f1, row.kwh_f2, row.kwh_f3, row.kwh_f3 > 0);
+      return {
+        ...row,
+        kwh_f1: scaled.f1,
+        kwh_f2: scaled.f2,
+        kwh_f3: scaled.f3
+      };
+    }
+
+    const prevKwh = Math.max(0, Number(prev.kwh) || 0);
+    const prevF1 = Math.max(0, Number(prev.kwh_f1) || 0);
+    const prevF2 = Math.max(0, Number(prev.kwh_f2) || 0);
+    const prevF3 = Math.max(0, Number(prev.kwh_f3) || 0);
+    const nextKwh = Math.max(prevKwh, row.kwh);
+    const prevHasSampleBands = prev.reconciled_source === 'samples' && (prevF1 + prevF2 + prevF3) > 0;
+    const keepPrevBands = prevHasSampleBands && row.reconciled_source !== 'samples';
+
+    const rowBandSum = row.kwh_f1 + row.kwh_f2 + row.kwh_f3;
+    const usePrevBands = keepPrevBands || (rowBandSum <= 0 && (prevF1 + prevF2 + prevF3) > 0);
+    const baseF1 = usePrevBands ? prevF1 : row.kwh_f1;
+    const baseF2 = usePrevBands ? prevF2 : row.kwh_f2;
+    const baseF3 = usePrevBands ? prevF3 : row.kwh_f3;
+    const scaled = scaleBandsToTotal(nextKwh, baseF1, baseF2, baseF3, row.kwh_f3 > 0 || prevF3 > 0);
+
+    const prevMinW = Number(prev.min_w) || 0;
+    const prevAvgW = Number(prev.avg_w) || 0;
+    const prevPeakW = Number(prev.peak_w) || 0;
+    const prevCostEur = Number(prev.cost_eur) || 0;
+
+    return {
+      ...prev,
+      device_name: row.device_name,
+      room: row.room,
+      kwh: nextKwh,
+      kwh_f1: scaled.f1,
+      kwh_f2: scaled.f2,
+      kwh_f3: scaled.f3,
+      peak_w: Math.max(prevPeakW, row.peak_w),
+      min_w: prevMinW <= 0 ? row.min_w : (row.min_w <= 0 ? prevMinW : Math.min(prevMinW, row.min_w)),
+      avg_w: row.avg_w > 0 ? row.avg_w : prevAvgW,
+      cost_eur: Math.max(prevCostEur, row.cost_eur),
+      is_always_on: row.is_always_on,
+      include_in_house_sum: row.include_in_house_sum,
+      reconciled_source: keepPrevBands ? prev.reconciled_source : row.reconciled_source
+    };
+  }
+
+  /**
    * Upsert giornaliero non distruttivo (preserva kwh massimo e ripartizione fasce da campioni reali)
    */
   async upsertElectricityDaily(rows = []) {
@@ -791,29 +863,8 @@ class DatabaseManager {
     if (!this.pool) {
       for (const row of normalized) {
         const key = `${row.source}|${row.device_id}|${row.date_key}`;
-        const prev = this.memoryElectricityDaily.get(key);
-        if (!prev) {
-          this.memoryElectricityDaily.set(key, { ...row });
-        } else {
-          const prevHasSampleBands = prev.reconciled_source === 'samples' && (prev.kwh_f1 + prev.kwh_f2 + prev.kwh_f3) > 0;
-          const keepPrevBands = prevHasSampleBands && row.reconciled_source !== 'samples';
-          this.memoryElectricityDaily.set(key, {
-            ...prev,
-            device_name: row.device_name,
-            room: row.room,
-            kwh: Math.max(prev.kwh, row.kwh),
-            kwh_f1: keepPrevBands ? prev.kwh_f1 : row.kwh_f1,
-            kwh_f2: keepPrevBands ? prev.kwh_f2 : row.kwh_f2,
-            kwh_f3: keepPrevBands ? prev.kwh_f3 : row.kwh_f3,
-            peak_w: Math.max(prev.peak_w, row.peak_w),
-            min_w: prev.min_w <= 0 ? row.min_w : (row.min_w <= 0 ? prev.min_w : Math.min(prev.min_w, row.min_w)),
-            avg_w: row.avg_w > 0 ? row.avg_w : prev.avg_w,
-            cost_eur: Math.max(prev.cost_eur, row.cost_eur),
-            is_always_on: row.is_always_on,
-            include_in_house_sum: row.include_in_house_sum,
-            reconciled_source: keepPrevBands ? prev.reconciled_source : row.reconciled_source
-          });
-        }
+        const prev = this.memoryElectricityDaily.get(key) || null;
+        this.memoryElectricityDaily.set(key, this._mergeDailyElectricityRow(prev, row));
       }
       return normalized.length;
     }
@@ -822,7 +873,29 @@ class DatabaseManager {
     let affected = 0;
     for (let i = 0; i < normalized.length; i += batchSize) {
       const batch = normalized.slice(i, i + batchSize);
-      const values = batch.map((r) => [
+      const uniqueDates = Array.from(new Set(batch.map((r) => r.date_key)));
+      const existingMap = new Map();
+      if (uniqueDates.length > 0) {
+        const placeholders = uniqueDates.map(() => '?').join(',');
+        const [existingRows] = await this.pool.query(
+          `SELECT source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source
+           FROM electricity_daily_stats
+           WHERE date_key IN (${placeholders})`,
+          uniqueDates
+        );
+        for (const ex of existingRows || []) {
+          existingMap.set(`${ex.source}|${ex.device_id}|${ex.date_key}`, ex);
+        }
+      }
+
+      const mergedBatch = batch.map((r) => {
+        const key = `${r.source}|${r.device_id}|${r.date_key}`;
+        const merged = this._mergeDailyElectricityRow(existingMap.get(key) || null, r);
+        existingMap.set(key, merged);
+        return merged;
+      });
+
+      const values = mergedBatch.map((r) => [
         r.source, r.device_id, r.date_key, r.device_name, r.room,
         r.kwh, r.kwh_f1, r.kwh_f2, r.kwh_f3, r.peak_w, r.min_w, r.avg_w,
         r.cost_eur, r.is_always_on, r.include_in_house_sum, r.reconciled_source
@@ -834,20 +907,20 @@ class DatabaseManager {
          ON DUPLICATE KEY UPDATE
           device_name = VALUES(device_name),
           room = VALUES(room),
-          kwh = GREATEST(kwh, VALUES(kwh)),
-          kwh_f1 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f1 ELSE VALUES(kwh_f1) END,
-          kwh_f2 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f2 ELSE VALUES(kwh_f2) END,
-          kwh_f3 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f3 ELSE VALUES(kwh_f3) END,
-          peak_w = GREATEST(peak_w, VALUES(peak_w)),
-          min_w = CASE WHEN min_w <= 0 THEN VALUES(min_w) WHEN VALUES(min_w) <= 0 THEN min_w ELSE LEAST(min_w, VALUES(min_w)) END,
-          avg_w = CASE WHEN VALUES(avg_w) > 0 THEN VALUES(avg_w) ELSE avg_w END,
-          cost_eur = GREATEST(cost_eur, VALUES(cost_eur)),
+          kwh = VALUES(kwh),
+          kwh_f1 = VALUES(kwh_f1),
+          kwh_f2 = VALUES(kwh_f2),
+          kwh_f3 = VALUES(kwh_f3),
+          peak_w = VALUES(peak_w),
+          min_w = VALUES(min_w),
+          avg_w = VALUES(avg_w),
+          cost_eur = VALUES(cost_eur),
           is_always_on = VALUES(is_always_on),
           include_in_house_sum = VALUES(include_in_house_sum),
-          reconciled_source = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN reconciled_source ELSE VALUES(reconciled_source) END`,
+          reconciled_source = VALUES(reconciled_source)`,
         [values]
       );
-      affected += Number(res?.affectedRows || batch.length);
+      affected += Number(res?.affectedRows || mergedBatch.length);
     }
     return affected;
   }
@@ -1203,6 +1276,78 @@ class DatabaseManager {
   }
 
   /**
+   * Merge deterministico per riga giornaliera elettrica: garantisce che kwh_f1 + kwh_f2 + kwh_f3 === kwh
+   * anche quando ConsumptionX aumenta il totale giornaliero dopo campionamenti parziali.
+   */
+  _mergeDailyElectricityRow(prev, row) {
+    const scaleBandsToTotal = (totalKwh, rawF1, rawF2, rawF3, preferF3 = false) => {
+      const target = Math.max(0, Number(totalKwh) || 0);
+      let f1 = Math.max(0, Number(rawF1) || 0);
+      let f2 = Math.max(0, Number(rawF2) || 0);
+      let f3 = Math.max(0, Number(rawF3) || 0);
+      const bandSum = f1 + f2 + f3;
+      if (target <= 0) return { f1: 0, f2: 0, f3: 0 };
+      if (bandSum > 0 && Math.abs(target - bandSum) > 1e-5) {
+        const scale = target / bandSum;
+        f1 = +(f1 * scale).toFixed(6);
+        f2 = +(f2 * scale).toFixed(6);
+        f3 = +(Math.max(0, target - f1 - f2)).toFixed(6);
+      } else if (bandSum <= 0 && target > 0) {
+        if (preferF3) f3 = +target.toFixed(6);
+        else f2 = +target.toFixed(6);
+      }
+      return { f1, f2, f3 };
+    };
+
+    if (!prev) {
+      const scaled = scaleBandsToTotal(row.kwh, row.kwh_f1, row.kwh_f2, row.kwh_f3, row.kwh_f3 > 0);
+      return {
+        ...row,
+        kwh_f1: scaled.f1,
+        kwh_f2: scaled.f2,
+        kwh_f3: scaled.f3
+      };
+    }
+
+    const prevKwh = Math.max(0, Number(prev.kwh) || 0);
+    const prevF1 = Math.max(0, Number(prev.kwh_f1) || 0);
+    const prevF2 = Math.max(0, Number(prev.kwh_f2) || 0);
+    const prevF3 = Math.max(0, Number(prev.kwh_f3) || 0);
+    const nextKwh = Math.max(prevKwh, row.kwh);
+    const prevHasSampleBands = prev.reconciled_source === 'samples' && (prevF1 + prevF2 + prevF3) > 0;
+    const keepPrevBands = prevHasSampleBands && row.reconciled_source !== 'samples';
+
+    const rowBandSum = row.kwh_f1 + row.kwh_f2 + row.kwh_f3;
+    const usePrevBands = keepPrevBands || (rowBandSum <= 0 && (prevF1 + prevF2 + prevF3) > 0);
+    const baseF1 = usePrevBands ? prevF1 : row.kwh_f1;
+    const baseF2 = usePrevBands ? prevF2 : row.kwh_f2;
+    const baseF3 = usePrevBands ? prevF3 : row.kwh_f3;
+    const scaled = scaleBandsToTotal(nextKwh, baseF1, baseF2, baseF3, row.kwh_f3 > 0 || prevF3 > 0);
+
+    const prevMinW = Number(prev.min_w) || 0;
+    const prevAvgW = Number(prev.avg_w) || 0;
+    const prevPeakW = Number(prev.peak_w) || 0;
+    const prevCostEur = Number(prev.cost_eur) || 0;
+
+    return {
+      ...prev,
+      device_name: row.device_name,
+      room: row.room,
+      kwh: nextKwh,
+      kwh_f1: scaled.f1,
+      kwh_f2: scaled.f2,
+      kwh_f3: scaled.f3,
+      peak_w: Math.max(prevPeakW, row.peak_w),
+      min_w: prevMinW <= 0 ? row.min_w : (row.min_w <= 0 ? prevMinW : Math.min(prevMinW, row.min_w)),
+      avg_w: row.avg_w > 0 ? row.avg_w : prevAvgW,
+      cost_eur: Math.max(prevCostEur, row.cost_eur),
+      is_always_on: row.is_always_on,
+      include_in_house_sum: row.include_in_house_sum,
+      reconciled_source: keepPrevBands ? prev.reconciled_source : row.reconciled_source
+    };
+  }
+
+  /**
    * Upsert giornaliero non distruttivo (preserva kwh massimo e ripartizione fasce da campioni reali)
    */
   async upsertElectricityDaily(rows = []) {
@@ -1234,29 +1379,8 @@ class DatabaseManager {
     if (!this.pool) {
       for (const row of normalized) {
         const key = `${row.source}|${row.device_id}|${row.date_key}`;
-        const prev = this.memoryElectricityDaily.get(key);
-        if (!prev) {
-          this.memoryElectricityDaily.set(key, { ...row });
-        } else {
-          const prevHasSampleBands = prev.reconciled_source === 'samples' && (prev.kwh_f1 + prev.kwh_f2 + prev.kwh_f3) > 0;
-          const keepPrevBands = prevHasSampleBands && row.reconciled_source !== 'samples';
-          this.memoryElectricityDaily.set(key, {
-            ...prev,
-            device_name: row.device_name,
-            room: row.room,
-            kwh: Math.max(prev.kwh, row.kwh),
-            kwh_f1: keepPrevBands ? prev.kwh_f1 : row.kwh_f1,
-            kwh_f2: keepPrevBands ? prev.kwh_f2 : row.kwh_f2,
-            kwh_f3: keepPrevBands ? prev.kwh_f3 : row.kwh_f3,
-            peak_w: Math.max(prev.peak_w, row.peak_w),
-            min_w: prev.min_w <= 0 ? row.min_w : (row.min_w <= 0 ? prev.min_w : Math.min(prev.min_w, row.min_w)),
-            avg_w: row.avg_w > 0 ? row.avg_w : prev.avg_w,
-            cost_eur: Math.max(prev.cost_eur, row.cost_eur),
-            is_always_on: row.is_always_on,
-            include_in_house_sum: row.include_in_house_sum,
-            reconciled_source: keepPrevBands ? prev.reconciled_source : row.reconciled_source
-          });
-        }
+        const prev = this.memoryElectricityDaily.get(key) || null;
+        this.memoryElectricityDaily.set(key, this._mergeDailyElectricityRow(prev, row));
       }
       return normalized.length;
     }
@@ -1265,7 +1389,29 @@ class DatabaseManager {
     let affected = 0;
     for (let i = 0; i < normalized.length; i += batchSize) {
       const batch = normalized.slice(i, i + batchSize);
-      const values = batch.map((r) => [
+      const uniqueDates = Array.from(new Set(batch.map((r) => r.date_key)));
+      const existingMap = new Map();
+      if (uniqueDates.length > 0) {
+        const placeholders = uniqueDates.map(() => '?').join(',');
+        const [existingRows] = await this.pool.query(
+          `SELECT source, device_id, date_key, device_name, room, kwh, kwh_f1, kwh_f2, kwh_f3, peak_w, min_w, avg_w, cost_eur, is_always_on, include_in_house_sum, reconciled_source
+           FROM electricity_daily_stats
+           WHERE date_key IN (${placeholders})`,
+          uniqueDates
+        );
+        for (const ex of existingRows || []) {
+          existingMap.set(`${ex.source}|${ex.device_id}|${ex.date_key}`, ex);
+        }
+      }
+
+      const mergedBatch = batch.map((r) => {
+        const key = `${r.source}|${r.device_id}|${r.date_key}`;
+        const merged = this._mergeDailyElectricityRow(existingMap.get(key) || null, r);
+        existingMap.set(key, merged);
+        return merged;
+      });
+
+      const values = mergedBatch.map((r) => [
         r.source, r.device_id, r.date_key, r.device_name, r.room,
         r.kwh, r.kwh_f1, r.kwh_f2, r.kwh_f3, r.peak_w, r.min_w, r.avg_w,
         r.cost_eur, r.is_always_on, r.include_in_house_sum, r.reconciled_source
@@ -1277,20 +1423,20 @@ class DatabaseManager {
          ON DUPLICATE KEY UPDATE
           device_name = VALUES(device_name),
           room = VALUES(room),
-          kwh = GREATEST(kwh, VALUES(kwh)),
-          kwh_f1 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f1 ELSE VALUES(kwh_f1) END,
-          kwh_f2 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f2 ELSE VALUES(kwh_f2) END,
-          kwh_f3 = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN kwh_f3 ELSE VALUES(kwh_f3) END,
-          peak_w = GREATEST(peak_w, VALUES(peak_w)),
-          min_w = CASE WHEN min_w <= 0 THEN VALUES(min_w) WHEN VALUES(min_w) <= 0 THEN min_w ELSE LEAST(min_w, VALUES(min_w)) END,
-          avg_w = CASE WHEN VALUES(avg_w) > 0 THEN VALUES(avg_w) ELSE avg_w END,
-          cost_eur = GREATEST(cost_eur, VALUES(cost_eur)),
+          kwh = VALUES(kwh),
+          kwh_f1 = VALUES(kwh_f1),
+          kwh_f2 = VALUES(kwh_f2),
+          kwh_f3 = VALUES(kwh_f3),
+          peak_w = VALUES(peak_w),
+          min_w = VALUES(min_w),
+          avg_w = VALUES(avg_w),
+          cost_eur = VALUES(cost_eur),
           is_always_on = VALUES(is_always_on),
           include_in_house_sum = VALUES(include_in_house_sum),
-          reconciled_source = CASE WHEN reconciled_source = 'samples' AND (kwh_f1 + kwh_f2 + kwh_f3) > 0 AND VALUES(reconciled_source) <> 'samples' THEN reconciled_source ELSE VALUES(reconciled_source) END`,
+          reconciled_source = VALUES(reconciled_source)`,
         [values]
       );
-      affected += Number(res?.affectedRows || batch.length);
+      affected += Number(res?.affectedRows || mergedBatch.length);
     }
     return affected;
   }
