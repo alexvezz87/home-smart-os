@@ -689,6 +689,14 @@ Object.assign(window.AdminManager.prototype, {
               <span>–</span>
               <input id="admin-nest-welcome-end-hour" type="number" min="0" max="23" value="${Number(cfg.welcomeActiveEndHour ?? 20)}" class="w-14 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white" />
             </div>
+            <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+              <input id="admin-nest-welcome-debug-notifications" type="checkbox" ${cfg.welcomeDebugNotificationsEnabled === true ? 'checked' : ''} class="rounded border-slate-600 bg-slate-900" />
+              <span>Debug benvenuto nel Centro Notifiche in-app (no Telegram)</span>
+            </label>
+            <div class="flex items-center gap-2 flex-wrap text-xs text-slate-200">
+              <span>Finestra porta Shelly ↔ Wi-Fi (s):</span>
+              <input id="admin-nest-welcome-door-window-sec" type="number" min="0" max="120" value="${Math.round(Number(cfg.welcomeDoorWindowMs ?? 20000) / 1000)}" class="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white" />
+            </div>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-[11px]">
             <span class="px-2 py-0.5 rounded-full ${cfg.welcomeCameraPrivacyMode ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'}">
@@ -787,6 +795,8 @@ Object.assign(window.AdminManager.prototype, {
       welcomeQuietHoursEnabled: Boolean(document.getElementById('admin-nest-welcome-quiet-enabled')?.checked),
       welcomeActiveStartHour: Number(document.getElementById('admin-nest-welcome-start-hour')?.value ?? 8),
       welcomeActiveEndHour: Number(document.getElementById('admin-nest-welcome-end-hour')?.value ?? 20),
+      welcomeDebugNotificationsEnabled: Boolean(document.getElementById('admin-nest-welcome-debug-notifications')?.checked),
+      welcomeDoorWindowMs: Math.max(0, Math.min(120, Number(document.getElementById('admin-nest-welcome-door-window-sec')?.value ?? 20))) * 1000,
       ttsEngine: ttsEngine === 'google_classic' ? 'google_classic' : 'gemini',
       ...(voiceName ? { voiceName } : {}),
       voiceStyle

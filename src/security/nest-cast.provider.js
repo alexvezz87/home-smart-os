@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const db = require('../db');
 const aiGateway = require('../ai-gateway');
 const eventLogger = require('../event-logger');
@@ -141,6 +143,127 @@ module.exports = {
     return `http://${this.getLocalHostIp()}:${process.env.PORT || 3000}${cleanRel}`;
   },
 
+  _resolveLocalAudioPathFromUrl(mediaUrl = '') {
+    try {
+      const raw = String(mediaUrl || '').trim();
+      if (!raw) return null;
+      const pathname = new URL(raw, 'http://localhost').pathname || '';
+      const base = path.basename(pathname);
+      if (!base || base === '.' || base === '..') return null;
+      let candidate = null;
+      if (pathname.startsWith('/sounds/')) {
+        candidate = path.join(__dirname, '..', '..', 'public', 'sounds', base);
+      } else if (pathname.startsWith('/audio/tts/')) {
+        candidate = path.join(__dirname, '..', '..', 'public', 'audio', 'tts', base);
+      }
+      if (!candidate || !fs.existsSync(candidate)) return null;
+      const st = fs.statSync(candidate);
+      if (!st.isFile() || st.size <= 0) return null;
+      fs.accessSync(candidate, fs.constants.R_OK);
+      return candidate;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  _runFfmpegCombo(chimeLocalPath, speechLocalPath, outputMp3Path, pauseMs = 200) {
+    const pauseSec = (Math.max(0, Number(pauseMs) || 0) / 1000).toFixed(3);
+    execFileSync('ffmpeg', [
+      '-y',
+      '-loglevel', 'error',
+      '-i', chimeLocalPath,
+      '-i', speechLocalPath,
+      '-filter_complex',
+      `[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[c];aevalsrc=0:d=${pauseSec}:s=44100:c=stereo[s];[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[v];[c][s][v]concat=n=3:v=0:a=1[out]`,
+      '-map', '[out]',
+      '-ar', '44100',
+      '-ac', '2',
+      '-c:a', 'libmp3lame',
+      '-b:a', '128k',
+      outputMp3Path
+    ], { timeout: 12000, stdio: 'ignore' });
+  },
+
+  _buildCombinedChimeSpeechMp3(chimeUrl, speechUrl, { pauseMs = 200 } = {}) {
+    try {
+      const chimeLocalPath = this._resolveLocalAudioPathFromUrl(chimeUrl);
+      const speechLocalPath = this._resolveLocalAudioPathFromUrl(speechUrl);
+      if (!chimeLocalPath || !speechLocalPath) return null;
+
+      const chimeStat = fs.statSync(chimeLocalPath);
+      const speechStat = fs.statSync(speechLocalPath);
+      const hashInput = `${chimeLocalPath}|${chimeStat.size}|${chimeStat.mtimeMs}|${speechLocalPath}|${speechStat.size}|${speechStat.mtimeMs}|${pauseMs}`;
+      const hash16 = crypto.createHash('sha1').update(hashInput).digest('hex').slice(0, 16);
+
+      const ttsDir = path.join(__dirname, '..', '..', 'public', 'audio', 'tts');
+      const fileName = `combo-${hash16}.mp3`;
+      const outputMp3Path = path.join(ttsDir, fileName);
+      const audioUrl = `/audio/tts/${fileName}`;
+
+      if (fs.existsSync(outputMp3Path) && fs.statSync(outputMp3Path).size > 512) {
+        return { audioUrl, mimeType: 'audio/mpeg', cached: true };
+      }
+
+      if (!fs.existsSync(ttsDir)) {
+        fs.mkdirSync(ttsDir, { recursive: true });
+      }
+      this._runFfmpegCombo(chimeLocalPath, speechLocalPath, outputMp3Path, pauseMs);
+
+      if (!fs.existsSync(outputMp3Path) || fs.statSync(outputMp3Path).size <= 512) {
+        return null;
+      }
+
+      try {
+        const comboFiles = fs.readdirSync(ttsDir)
+          .filter((f) => f.startsWith('combo-') && f.endsWith('.mp3'))
+          .map((f) => {
+            const fp = path.join(ttsDir, f);
+            return { fp, mtimeMs: fs.statSync(fp).mtimeMs };
+          })
+          .sort((a, b) => b.mtimeMs - a.mtimeMs);
+        for (const old of comboFiles.slice(60)) {
+          try { fs.unlinkSync(old.fp); } catch (_) {}
+        }
+      } catch (_) {}
+
+      return { audioUrl, mimeType: 'audio/mpeg', cached: false };
+    } catch (_) {
+      return null;
+    }
+  },
+
+  _attachPlaybackAutoClose(client, player, { fallbackMs = 15000 } = {}) {
+    let closed = false;
+    let sawActive = false;
+    let fallbackTimer = null;
+
+    const closeOnce = () => {
+      if (closed) return;
+      closed = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      try { client.close(); } catch (_) {}
+    };
+
+    if (typeof player?.on === 'function') {
+      player.on('status', (status) => {
+        const st = status?.playerState;
+        if (st === 'PLAYING' || st === 'BUFFERING') {
+          sawActive = true;
+          return;
+        }
+        if (st === 'IDLE' && (['FINISHED', 'CANCELLED', 'ERROR'].includes(status?.idleReason) || sawActive)) {
+          closeOnce();
+        }
+      });
+    }
+
+    fallbackTimer = setTimeout(closeOnce, fallbackMs);
+    if (typeof fallbackTimer.unref === 'function') fallbackTimer.unref();
+  },
+
   async announceToNest(text, {
     roomName = null,
     lang = 'it',
@@ -188,6 +311,18 @@ module.exports = {
     }
 
     const targetIp = this.resolveNestIp(roomName);
+    const fallbackCloseMs = Math.max(12000, Math.min(45000, 5000 + cleanText.length * 140));
+    let combinedAudio = false;
+    let combinedAudioCached = false;
+    let combinedAudioUrl = null;
+    if (chimeUrl) {
+      const combo = this._buildCombinedChimeSpeechMp3(chimeUrl, speechUrl, { pauseMs: 200 });
+      if (combo?.audioUrl) {
+        combinedAudio = true;
+        combinedAudioCached = Boolean(combo.cached);
+        combinedAudioUrl = this._buildPublicMediaUrl(combo.audioUrl);
+      }
+    }
 
     const { Client, DefaultMediaReceiver } = require('castv2-client');
     await new Promise((resolve, reject) => {
@@ -217,12 +352,14 @@ module.exports = {
                 try { client.close(); } catch (_) {}
                 return reject(loadErr);
               }
-              setTimeout(() => { try { client.close(); } catch (_) {} }, 4500);
+              this._attachPlaybackAutoClose(client, player, { fallbackMs: fallbackCloseMs });
               resolve();
             });
           };
 
-          if (chimeUrl) {
+          if (combinedAudio && combinedAudioUrl) {
+            playSingle(combinedAudioUrl, 'audio/mpeg');
+          } else if (chimeUrl) {
             const chimeMime = String(chimeUrl).toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
             const preTtsDelayMs = this._estimateWavDelayMs(chimeUrl);
             if (typeof player.queueLoad === 'function') {
@@ -241,7 +378,7 @@ module.exports = {
               player.queueLoad(queueItems, { repeatMode: 'REPEAT_OFF' }, (qErr) => {
                 if (!qErr) {
                   clearTimeout(timeout);
-                  setTimeout(() => { try { client.close(); } catch (_) {} }, 8500);
+                  this._attachPlaybackAutoClose(client, player, { fallbackMs: fallbackCloseMs });
                   return resolve();
                 }
                 player.load({ contentId: chimeUrl, contentType: chimeMime, streamType: 'BUFFERED' }, { autoplay: true }, () => {
@@ -261,7 +398,13 @@ module.exports = {
     });
 
     eventLogger.log('tts_announce', `Annuncio vocale su Nest (${targetIp}, ${engineUsed}): "${cleanText}"`, { roomName, targetIp, chimeUrl, ttsEngine: engineUsed, voiceName });
-    return { success: true, targetIp, roomName, text: cleanText, chimeUrl, ttsEngine: engineUsed, voiceName, speechUrl };
+    const out = { success: true, targetIp, roomName, text: cleanText, chimeUrl, ttsEngine: engineUsed, voiceName, speechUrl };
+    if (combinedAudio) {
+      out.combinedAudio = true;
+      out.combinedAudioCached = combinedAudioCached;
+      out.combinedAudioUrl = combinedAudioUrl;
+    }
+    return out;
   },
 
   getLocalHostIp() {

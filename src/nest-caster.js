@@ -58,6 +58,8 @@ class NestCaster {
     this.presenceAttached = false;
     this.cameraAttached = false;
     this._welcomeFlushTimer = null;
+    this._lastDoorOpenedAt = 0;
+    this._lastDoorMeta = null;
 
     this.config = {
       chimePreset: 'chime',
@@ -73,6 +75,8 @@ class NestCaster {
       welcomeFallbackOnPrivacy: false,
       welcomePendingTtlMs: 15 * 60 * 1000,
       welcomeDualWindowMs: 2000,
+      welcomeDoorWindowMs: 20000,
+      welcomeDebugNotificationsEnabled: false,
       welcomeQuietHoursEnabled: true,
       welcomeActiveStartHour: 8,
       welcomeActiveEndHour: 20,
@@ -365,11 +369,65 @@ class NestCaster {
     return `http://${hostIp}:${process.env.PORT || 3000}/sounds/${file}`;
   }
 
+  _isDoorWindowActive(now = this._nowFn()) {
+    const windowMs = Number(this.config.welcomeDoorWindowMs ?? 20000);
+    return windowMs > 0 && this._lastDoorOpenedAt > 0 && (now - this._lastDoorOpenedAt <= windowMs);
+  }
+
+  _emitWelcomeDiagnostic({
+    trigger,
+    outcome,
+    reason,
+    person = null,
+    people = null,
+    greeting = null,
+    roomName = null,
+    cameraName = null,
+    eventName = null,
+    doorName = null,
+    previous = null,
+    status = null,
+    details = ''
+  } = {}) {
+    if (!this.config.welcomeDebugNotificationsEnabled) return;
+    this.eventBus?.publish?.('nest:welcome_diagnostic', {
+      trigger,
+      outcome,
+      reason,
+      person,
+      people,
+      greeting,
+      roomName,
+      cameraName,
+      eventName,
+      doorName,
+      previous,
+      status,
+      details,
+      timestamp: new Date(this._nowFn()).toISOString()
+    });
+  }
+
+  _schedulePendingFlush({ trigger = 'camera', doorName = null, cameraName = null } = {}) {
+    const dualWindow = Number(this.config.welcomeDualWindowMs ?? 2000);
+    if (dualWindow <= 0) {
+      return this.flushPendingWelcomeArrivals({ trigger, doorName, cameraName });
+    }
+    return new Promise((resolve) => {
+      if (this._welcomeFlushTimer) {
+        clearTimeout(this._welcomeFlushTimer);
+      }
+      this._welcomeFlushTimer = setTimeout(() => {
+        this.flushPendingWelcomeArrivals({ trigger, doorName, cameraName })
+          .then(resolve)
+          .catch((err) => resolve({ announced: false, error: err.message }));
+      }, dualWindow);
+      if (typeof this._welcomeFlushTimer.unref === 'function') this._welcomeFlushTimer.unref();
+    });
+  }
+
   async handlePresenceChanged(evt = {}) {
     const payload = (evt && evt.data && typeof evt.data === 'object') ? evt.data : (evt || {});
-    if (!this.config.welcomeAnnouncementsEnabled) {
-      return { skipped: true, reason: 'disabled' };
-    }
     if (!payload.person || payload.person === 'Casa') {
       return { skipped: true, reason: 'not_resident_arrival' };
     }
@@ -378,15 +436,48 @@ class NestCaster {
       this.pendingWelcomeArrivals.delete(key);
       return { skipped: true, reason: 'status_away' };
     }
+    if (!this.config.welcomeAnnouncementsEnabled) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'skipped',
+        reason: 'disabled',
+        person: payload.person,
+        details: 'Annunci di benvenuto disabilitati.'
+      });
+      return { skipped: true, reason: 'disabled' };
+    }
     if (payload.status !== 'home' || payload.previous !== 'away') {
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'skipped',
+        reason: 'previous_not_away',
+        person: payload.person,
+        previous: payload.previous || 'unknown',
+        status: payload.status || null,
+        details: `Transizione ${payload.previous || 'unknown'} -> ${payload.status || 'unknown'} non valida per benvenuto.`
+      });
       return { skipped: true, reason: 'previous_not_away' };
     }
     if (!this.isPersonWelcomeToggleEnabled(payload.person)) {
       this.pendingWelcomeArrivals.delete(key);
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'skipped',
+        reason: 'person_disabled',
+        person: payload.person,
+        details: `Saluto individuale disabilitato per ${payload.person}.`
+      });
       return { skipped: true, reason: 'person_disabled', person: payload.person };
     }
     if (!this.isWelcomeWithinActiveHours()) {
       this.pendingWelcomeArrivals.delete(key);
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'skipped',
+        reason: 'quiet_hours',
+        person: payload.person,
+        details: 'Arrivo in fascia silenziosa.'
+      });
       return { skipped: true, reason: 'quiet_hours' };
     }
 
@@ -394,40 +485,139 @@ class NestCaster {
     const cooldownMs = Number(this.config.welcomeCooldownMs || 10 * 60 * 1000);
     const lastAt = this.welcomeLastAt.get(key) || 0;
     if (now - lastAt < cooldownMs) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'skipped',
+        reason: 'cooldown',
+        person: payload.person,
+        details: `Cooldown attivo (${Math.round((cooldownMs - (now - lastAt)) / 1000)}s residui).`
+      });
       return { skipped: true, reason: 'cooldown' };
     }
 
     const gender = payload.gender || this.resolvePersonGender(payload.person);
-    const camState = this._isWelcomeCameraInPrivacyMode();
+    const ttlMs = Number(this.config.welcomePendingTtlMs || 15 * 60 * 1000);
 
-    if (this.config.welcomeRequireCamera !== false && camState.found) {
-      if (camState.privacyMode) {
-        if (!this.config.welcomeFallbackOnPrivacy) {
-          return { skipped: true, reason: 'camera_privacy_mode' };
-        }
-        return this._speakWelcomeForPeople([{ person: payload.person, gender }]);
-      }
-      const ttlMs = Number(this.config.welcomePendingTtlMs || 15 * 60 * 1000);
+    if (this._isDoorWindowActive(now)) {
+      const doorName = this._lastDoorMeta?.name || "Porta d'Ingresso";
       this.pendingWelcomeArrivals.set(key, {
         person: payload.person,
         gender,
         arrivedAt: now,
         expiresAt: now + ttlMs
       });
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'queued',
+        reason: 'door_window_match',
+        person: payload.person,
+        doorName,
+        details: `Finestra porta "${doorName}" attiva: saluto avviato su aggancio Wi-Fi.`
+      });
+      return this._schedulePendingFlush({ trigger: 'door', doorName });
+    }
+
+    const camState = this._isWelcomeCameraInPrivacyMode();
+
+    if (this.config.welcomeRequireCamera !== false && camState.found) {
+      if (camState.privacyMode) {
+        if (!this.config.welcomeFallbackOnPrivacy) {
+          this._emitWelcomeDiagnostic({
+            trigger: 'wifi',
+            outcome: 'skipped',
+            reason: 'camera_privacy_mode',
+            person: payload.person,
+            cameraName: camState.camera?.name || this.config.welcomeCameraRoom || 'Salone',
+            details: 'Telecamera Salone in Privacy Mode e fallback disabilitato.'
+          });
+          return { skipped: true, reason: 'camera_privacy_mode' };
+        }
+        const speakRes = await this._speakWelcomeForPeople([{ person: payload.person, gender }]);
+        if (speakRes?.announced) {
+          this._emitWelcomeDiagnostic({
+            trigger: 'wifi',
+            outcome: 'announced',
+            reason: 'announced',
+            person: payload.person,
+            people: [payload.person],
+            greeting: speakRes.greeting,
+            roomName: speakRes.roomName
+          });
+        }
+        return speakRes;
+      }
+      this.pendingWelcomeArrivals.set(key, {
+        person: payload.person,
+        gender,
+        arrivedAt: now,
+        expiresAt: now + ttlMs
+      });
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'queued',
+        reason: 'queued',
+        person: payload.person,
+        details: 'Arrivo Wi-Fi in coda, in attesa di porta Shelly o telecamera Salone.'
+      });
       return { queued: true, person: payload.person, pendingCount: this.pendingWelcomeArrivals.size };
     }
 
-    return this._speakWelcomeForPeople([{ person: payload.person, gender }]);
+    const speakRes = await this._speakWelcomeForPeople([{ person: payload.person, gender }]);
+    if (speakRes?.announced) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'announced',
+        reason: 'announced',
+        person: payload.person,
+        people: [payload.person],
+        greeting: speakRes.greeting,
+        roomName: speakRes.roomName
+      });
+    } else if (speakRes?.error) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'wifi',
+        outcome: 'error',
+        reason: 'cast_error',
+        person: payload.person,
+        people: [payload.person],
+        greeting: speakRes.greeting,
+        roomName: speakRes.roomName,
+        details: speakRes.error
+      });
+    }
+    return speakRes;
   }
 
-  async flushPendingWelcomeArrivals() {
+  async flushPendingWelcomeArrivals({ trigger = 'flush', doorName = null, cameraName = null } = {}) {
     if (this._welcomeFlushTimer) {
       clearTimeout(this._welcomeFlushTimer);
       this._welcomeFlushTimer = null;
     }
     if (!this.config.welcomeAnnouncementsEnabled) {
       this.pendingWelcomeArrivals.clear();
+      this._emitWelcomeDiagnostic({
+        trigger,
+        outcome: 'skipped',
+        reason: 'disabled',
+        doorName,
+        cameraName,
+        details: 'Annunci di benvenuto disabilitati.'
+      });
       return { skipped: true, reason: 'disabled' };
+    }
+    if (!this.isWelcomeWithinActiveHours()) {
+      this.pendingWelcomeArrivals.clear();
+      this._lastDoorOpenedAt = 0;
+      this._lastDoorMeta = null;
+      this._emitWelcomeDiagnostic({
+        trigger,
+        outcome: 'skipped',
+        reason: 'quiet_hours',
+        doorName,
+        cameraName,
+        details: 'Flush bloccato: fascia silenziosa attiva.'
+      });
+      return { skipped: true, reason: 'quiet_hours' };
     }
     const now = this._nowFn();
     for (const [k, item] of this.pendingWelcomeArrivals.entries()) {
@@ -438,36 +628,171 @@ class NestCaster {
     const people = Array.from(this.pendingWelcomeArrivals.values());
     this.pendingWelcomeArrivals.clear();
     if (people.length === 0) {
+      this._emitWelcomeDiagnostic({
+        trigger,
+        outcome: 'skipped',
+        reason: 'no_pending_arrivals',
+        doorName,
+        cameraName,
+        details: 'Nessun arrivo Wi-Fi in coda.'
+      });
       return { skipped: true, reason: 'no_pending_arrivals' };
     }
     const eligible = people.filter((p) => this.isPersonWelcomeToggleEnabled(p.person));
     if (eligible.length === 0) {
+      this._emitWelcomeDiagnostic({
+        trigger,
+        outcome: 'skipped',
+        reason: 'person_disabled',
+        people: people.map((p) => p.person),
+        doorName,
+        cameraName,
+        details: 'Tutte le persone in coda hanno il saluto individuale disabilitato.'
+      });
       return { skipped: true, reason: 'person_disabled' };
     }
-    return this._speakWelcomeForPeople(eligible);
+
+    this._lastDoorOpenedAt = 0;
+    this._lastDoorMeta = null;
+
+    const res = await this._speakWelcomeForPeople(eligible);
+    if (res?.announced) {
+      this._emitWelcomeDiagnostic({
+        trigger,
+        outcome: 'announced',
+        reason: 'announced',
+        people: eligible.map((p) => p.person),
+        greeting: res.greeting,
+        roomName: res.roomName,
+        doorName,
+        cameraName
+      });
+    } else if (res?.error) {
+      this._emitWelcomeDiagnostic({
+        trigger,
+        outcome: 'error',
+        reason: 'cast_error',
+        people: eligible.map((p) => p.person),
+        greeting: res.greeting,
+        roomName: res.roomName,
+        doorName,
+        cameraName,
+        details: res.error
+      });
+    }
+    return res;
   }
 
-  async handleCameraMotion(evt = {}) {
+  async handleDoorOpened(evt = {}) {
     const payload = (evt && evt.data && typeof evt.data === 'object') ? evt.data : (evt || {});
+    if (payload.isOpen === false) {
+      return { skipped: true, reason: 'door_closed' };
+    }
+    const doorName = payload.name || "Porta d'Ingresso";
     if (!this.config.welcomeAnnouncementsEnabled) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'door',
+        outcome: 'skipped',
+        reason: 'disabled',
+        doorName,
+        details: 'Annunci di benvenuto disabilitati.'
+      });
       return { skipped: true, reason: 'disabled' };
     }
     if (!this.isWelcomeWithinActiveHours()) {
       this.pendingWelcomeArrivals.clear();
+      this._lastDoorOpenedAt = 0;
+      this._lastDoorMeta = null;
+      this._emitWelcomeDiagnostic({
+        trigger: 'door',
+        outcome: 'skipped',
+        reason: 'quiet_hours',
+        doorName,
+        details: 'Apertura porta in fascia silenziosa.'
+      });
       return { skipped: true, reason: 'quiet_hours' };
     }
+
+    const now = this._nowFn();
+    this._lastDoorOpenedAt = now;
+    this._lastDoorMeta = {
+      id: payload.id || payload.doorId || 'porta_ingresso',
+      name: doorName
+    };
+
+    for (const [k, item] of this.pendingWelcomeArrivals.entries()) {
+      if (item.expiresAt <= now) {
+        this.pendingWelcomeArrivals.delete(k);
+      }
+    }
+
+    if (this.pendingWelcomeArrivals.size > 0) {
+      return this._schedulePendingFlush({ trigger: 'door', doorName });
+    }
+
+    const windowMs = Number(this.config.welcomeDoorWindowMs ?? 20000);
+    this._emitWelcomeDiagnostic({
+      trigger: 'door',
+      outcome: 'queued',
+      reason: 'door_window_opened',
+      doorName,
+      details: 'Porta aperta senza arrivi Wi-Fi in coda: finestra di ingresso attiva.'
+    });
+    return { armedDoorWindow: true, windowMs };
+  }
+
+  async handleCameraMotion(evt = {}) {
+    const payload = (evt && evt.data && typeof evt.data === 'object') ? evt.data : (evt || {});
     const expectedRoom = String(this.config.welcomeCameraRoom || 'Salone').trim().toLowerCase();
     const evtTarget = String(payload.room || payload.cameraName || '').trim().toLowerCase();
     if (!evtTarget || (!evtTarget.includes(expectedRoom) && !expectedRoom.includes(evtTarget))) {
       return { skipped: true, reason: 'wrong_room' };
     }
 
+    const cameraName = payload.cameraName || payload.room || 'Salone';
+    if (!this.config.welcomeAnnouncementsEnabled) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'camera',
+        outcome: 'skipped',
+        reason: 'disabled',
+        cameraName,
+        details: 'Annunci di benvenuto disabilitati.'
+      });
+      return { skipped: true, reason: 'disabled' };
+    }
+    if (!this.isWelcomeWithinActiveHours()) {
+      this.pendingWelcomeArrivals.clear();
+      this._emitWelcomeDiagnostic({
+        trigger: 'camera',
+        outcome: 'skipped',
+        reason: 'quiet_hours',
+        cameraName,
+        details: 'Evento telecamera in fascia silenziosa.'
+      });
+      return { skipped: true, reason: 'quiet_hours' };
+    }
+
     const camState = this._isWelcomeCameraInPrivacyMode();
     if (payload.privacyMode === true || camState.privacyMode === true) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'camera',
+        outcome: 'skipped',
+        reason: 'camera_privacy_mode',
+        cameraName,
+        details: 'Telecamera Salone in Privacy Mode.'
+      });
       return { skipped: true, reason: 'camera_privacy_mode' };
     }
     if (this.config.welcomeRequirePeopleOnly !== false) {
       if (payload.isPeople !== true && payload.eventName !== 'IsPeople') {
+        this._emitWelcomeDiagnostic({
+          trigger: 'camera',
+          outcome: 'skipped',
+          reason: 'not_person_event',
+          cameraName,
+          eventName: payload.eventName || 'IsMotion',
+          details: `Evento ${payload.eventName || 'IsMotion'} ignorato (richiesto IsPeople).`
+        });
         return { skipped: true, reason: 'not_person_event' };
       }
     }
@@ -479,22 +804,18 @@ class NestCaster {
       }
     }
     if (this.pendingWelcomeArrivals.size === 0) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'camera',
+        outcome: 'skipped',
+        reason: 'no_pending_arrivals',
+        cameraName,
+        eventName: payload.eventName || 'IsPeople',
+        details: 'Rilevamento persona senza arrivi Wi-Fi in coda.'
+      });
       return { skipped: true, reason: 'no_pending_arrivals' };
     }
 
-    const dualWindow = Number(this.config.welcomeDualWindowMs ?? 2000);
-    if (dualWindow <= 0) {
-      return this.flushPendingWelcomeArrivals();
-    }
-
-    return new Promise((resolve) => {
-      if (this._welcomeFlushTimer) {
-        clearTimeout(this._welcomeFlushTimer);
-      }
-      this._welcomeFlushTimer = setTimeout(() => {
-        this.flushPendingWelcomeArrivals().then(resolve).catch((err) => resolve({ announced: false, error: err.message }));
-      }, dualWindow);
-    });
+    return this._schedulePendingFlush({ trigger: 'camera', cameraName });
   }
 
   async _loadConfig() {
@@ -566,6 +887,7 @@ class NestCaster {
       pendingWelcomeArrivals: Array.from(this.pendingWelcomeArrivals.values()).map((x) => x.person),
       welcomeCameraPrivacyMode: this._isWelcomeCameraInPrivacyMode().privacyMode,
       welcomeWithinActiveHours: this.isWelcomeWithinActiveHours(),
+      doorWindowActive: Boolean(this._isDoorWindowActive()),
       webhookUrl: '/api/google/fulfillment'
     };
   }
@@ -638,6 +960,12 @@ class NestCaster {
     }
     if (payload.welcomeDualWindowMs !== undefined && Number.isFinite(Number(payload.welcomeDualWindowMs))) {
       this.config.welcomeDualWindowMs = Math.max(0, Math.min(10000, Number(payload.welcomeDualWindowMs)));
+    }
+    if (payload.welcomeDoorWindowMs !== undefined && Number.isFinite(Number(payload.welcomeDoorWindowMs))) {
+      this.config.welcomeDoorWindowMs = Math.max(0, Math.min(120000, Math.round(Number(payload.welcomeDoorWindowMs))));
+    }
+    if (payload.welcomeDebugNotificationsEnabled !== undefined) {
+      this.config.welcomeDebugNotificationsEnabled = Boolean(payload.welcomeDebugNotificationsEnabled);
     }
     if (payload.welcomeQuietHoursEnabled !== undefined) {
       this.config.welcomeQuietHoursEnabled = Boolean(payload.welcomeQuietHoursEnabled);

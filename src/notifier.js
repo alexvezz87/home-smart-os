@@ -596,6 +596,78 @@ class Notifier {
         }
       }).catch(() => {});
     });
+
+    eventBus.on('nest:welcome_diagnostic', (evt = {}) => {
+      const payload = (evt && evt.data && typeof evt.data === 'object') ? evt.data : (evt || {});
+      const ts = payload.timestamp ? Date.parse(payload.timestamp) || Date.now() : Date.now();
+      const trigger = String(payload.trigger || 'system');
+      const reason = String(payload.reason || 'unknown');
+      const outcome = String(payload.outcome || 'info');
+      const personKey = payload.person
+        ? String(payload.person).trim().toLowerCase()
+        : (Array.isArray(payload.people) && payload.people.length > 0 ? payload.people.join(',').toLowerCase() : 'all');
+
+      const isNoisyCamera = trigger === 'camera' && (reason === 'not_person_event' || reason === 'no_pending_arrivals');
+      const bucket = isNoisyCamera ? Math.floor(ts / 60000) : Math.floor(ts / 5000);
+      const sourceKey = isNoisyCamera
+        ? `welcome-diag:camera:${reason}:${bucket}`
+        : `welcome-diag:${trigger}:${reason}:${personKey}:${bucket}`;
+
+      const triggerLabel = trigger === 'wifi'
+        ? 'Wi-Fi'
+        : (trigger === 'door' ? 'Porta Shelly' : (trigger === 'camera' ? 'Telecamera Salone' : 'Sistema'));
+
+      let title = `ℹ️ Benvenuto saltato (${reason})`;
+      if (outcome === 'announced') {
+        title = '🔊 Benvenuto eseguito';
+      } else if (outcome === 'queued') {
+        title = '⏳ Benvenuto in attesa';
+      } else if (outcome === 'error') {
+        title = '⚠️ Errore annuncio benvenuto';
+      }
+
+      const who = payload.person || (Array.isArray(payload.people) && payload.people.length > 0 ? payload.people.join(', ') : null);
+      const msgParts = [`Trigger: ${triggerLabel}`];
+      if (who) msgParts.push(`Persona: ${who}`);
+      if (payload.greeting) msgParts.push(`"${payload.greeting}"`);
+      if (payload.details) msgParts.push(payload.details);
+      const message = msgParts.join(' · ');
+
+      const elabParts = [`Trigger: ${triggerLabel}`, `Esito: ${outcome}`, `Motivo: ${reason}`];
+      if (who) elabParts.push(`Persona: ${who}`);
+      if (payload.previous) elabParts.push(`previous=${payload.previous}`);
+      if (payload.status) elabParts.push(`status=${payload.status}`);
+      if (payload.eventName) elabParts.push(`evento=${payload.eventName}`);
+      if (payload.doorName) elabParts.push(`porta=${payload.doorName}`);
+      if (payload.cameraName) elabParts.push(`camera=${payload.cameraName}`);
+      if (payload.roomName) elabParts.push(`stanza=${payload.roomName}`);
+      if (payload.greeting) elabParts.push(`frase="${payload.greeting}"`);
+      if (payload.details) elabParts.push(payload.details);
+
+      this.upsertFeedItem({
+        sourceKey,
+        sourceType: 'automation',
+        level: outcome === 'error' ? 'warning' : 'info',
+        attentionTier: 'informative',
+        category: 'security',
+        title,
+        message,
+        elaboratedText: elabParts.join(' · '),
+        metadata: {
+          trigger,
+          outcome,
+          reason,
+          person: payload.person || null,
+          people: payload.people || null,
+          greeting: payload.greeting || null,
+          roomName: payload.roomName || null,
+          cameraName: payload.cameraName || null,
+          eventName: payload.eventName || null,
+          doorName: payload.doorName || null,
+          previous: payload.previous || null
+        }
+      }).catch(() => {});
+    });
   }
 
   async loadFeed() {
