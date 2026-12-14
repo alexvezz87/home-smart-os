@@ -78,6 +78,7 @@ class ClimateOptimizer {
     this.dysonPurifier = options.dysonPurifier || null;
     this.dolomitiBillsSync = options.dolomitiBillsSync || null;
     this.acPowerProvider = options.acPowerProvider || null;
+    this.shellyEnergy = options.shellyEnergy || null;
 
     this.config = {
       enabled: true,
@@ -152,7 +153,7 @@ class ClimateOptimizer {
     }
   }
 
-  async init({ evClimateHub, securitySystem, thermalAnalytics, haierAc, merossEnergy, dysonPurifier, dolomitiBillsSync, acPowerProvider } = {}) {
+  async init({ evClimateHub, securitySystem, thermalAnalytics, haierAc, merossEnergy, dysonPurifier, dolomitiBillsSync, acPowerProvider, shellyEnergy } = {}) {
     if (evClimateHub) this.evClimateHub = evClimateHub;
     if (securitySystem) this.securitySystem = securitySystem;
     if (thermalAnalytics) this.thermalAnalytics = thermalAnalytics;
@@ -161,6 +162,7 @@ class ClimateOptimizer {
     if (dysonPurifier) this.dysonPurifier = dysonPurifier;
     if (dolomitiBillsSync) this.dolomitiBillsSync = dolomitiBillsSync;
     if (acPowerProvider) this.acPowerProvider = acPowerProvider;
+    if (shellyEnergy) this.shellyEnergy = shellyEnergy;
 
     try {
       const saved = await db.get(METRICS_DB_KEY);
@@ -193,6 +195,40 @@ class ClimateOptimizer {
                   : null,
                 appliedAt: Number(entry.appliedAt || 0)
               });
+            }
+          }
+        }
+        if (saved.overrideMetaByZone && typeof saved.overrideMetaByZone === 'object') {
+          for (const t of this.overrideRestoreTimers.values()) clearTimeout(t);
+          this.overrideRestoreTimers.clear();
+          this.overrideMetaByZone.clear();
+          const nowInitMs = Date.now();
+          for (const [zId, meta] of Object.entries(saved.overrideMetaByZone)) {
+            if (!meta || !Number.isFinite(Number(meta.untilMs)) || meta.restored) continue;
+            const id = String(zId);
+            const untilMs = Number(meta.untilMs);
+            const restoreOnExpire = Boolean(meta.restoreOnExpire);
+            const retryCount = Number(meta.retryCount || 0);
+            if (!restoreOnExpire && untilMs <= nowInitMs) continue;
+            if (retryCount >= 3) continue;
+            this.overrideMetaByZone.set(id, {
+              untilMs,
+              restoreOnExpire,
+              restored: false,
+              retryCount,
+              source: meta.source || null
+            });
+            if (untilMs > nowInitMs) {
+              this.manualOverrideByZone.set(id, untilMs);
+              if (restoreOnExpire) {
+                const delayMs = untilMs - nowInitMs;
+                const timer = setTimeout(() => {
+                  this.overrideRestoreTimers.delete(id);
+                  this._handleOverrideExpiry(id, Date.now()).catch(() => {});
+                }, delayMs);
+                if (typeof timer.unref === 'function') timer.unref();
+                this.overrideRestoreTimers.set(id, timer);
+              }
             }
           }
         }
@@ -388,12 +424,26 @@ class ClimateOptimizer {
     const meta = this.overrideMetaByZone.get(id);
     this.manualOverrideByZone.delete(id);
     if (!meta) return { restored: false, reason: 'no_meta' };
-    this.overrideMetaByZone.delete(id);
-    if (meta.restoreOnExpire && !meta.restored) {
-      meta.restored = true;
-      return await this._restoreZoneToScheduledSetpoint(id, { reason: 'override_expired_timer', nowMs });
+    if (!meta.restoreOnExpire || meta.restored) {
+      this.overrideMetaByZone.delete(id);
+      return { restored: false, reason: 'restore_not_requested' };
     }
-    return { restored: false, reason: 'restore_not_requested' };
+    try {
+      const res = await this._restoreZoneToScheduledSetpoint(id, { reason: 'override_expired_timer', nowMs });
+      if (res?.reason !== 'dedup_guard') {
+        meta.restored = true;
+        this.overrideMetaByZone.delete(id);
+        await this.persistState();
+      }
+      return res;
+    } catch (err) {
+      meta.retryCount = Number(meta.retryCount || 0) + 1;
+      if (meta.retryCount >= 3) {
+        this.overrideMetaByZone.delete(id);
+      }
+      await this.persistState();
+      return { restored: false, reason: 'error', error: err.message, retryCount: meta.retryCount };
+    }
   }
 
   recordManualOverride(zoneId, ttlMs = MANUAL_OVERRIDE_TTL_MS, nowMs = Date.now(), meta = {}) {
@@ -415,6 +465,7 @@ class ClimateOptimizer {
       untilMs,
       restoreOnExpire,
       restored: false,
+      retryCount: 0,
       source: meta?.source || null
     });
 
@@ -620,7 +671,20 @@ class ClimateOptimizer {
     });
     const saloneMode = String(saloneUnit?.mode || 'heat').toLowerCase();
     const saloneThermalActive = Boolean(saloneUnit?.isOn && !['fan_only', 'fan', 'off'].includes(saloneMode));
-    const acSaloneEstimatedW = (shellySaloneW <= 0 && saloneThermalActive)
+    const shellyDevices = Array.isArray(shellyEnergySvc?.getStatus?.()?.devices)
+      ? shellyEnergySvc.getStatus().devices
+      : [];
+    const hasShellySaloneAcDevice = !shellyEnergySvc?._paused && shellyDevices.some((d) => {
+      if (!d || d.enabled === false || d.includeInHouseSum === false || d.online === false) return false;
+      const text = `${d.id || ''} ${d.name || ''} ${d.room || ''}`.toLowerCase();
+      return text.includes('salone') && (
+        text.includes('clima')
+        || text.includes('condiz')
+        || text.includes('haier')
+        || /\bac\b/.test(text)
+      );
+    });
+    const acSaloneEstimatedW = (shellySaloneW <= 0 && !hasShellySaloneAcDevice && saloneThermalActive)
       ? (Number.isFinite(Number(this.config.acSaloneEstimatedW)) ? Math.max(0, Math.round(Number(this.config.acSaloneEstimatedW))) : 1000)
       : 0;
 
@@ -1111,10 +1175,50 @@ class ClimateOptimizer {
       this.metrics.savedGasM3 = 0;
     }
 
+    // Sweep scadenze override manuali con auto-restore al programma Bosch PRIMA di getUnifiedStatus()
+    const restoredTargetsByZone = new Map();
+    for (const [oZoneId, meta] of Array.from(this.overrideMetaByZone.entries())) {
+      if (nowMs >= meta.untilMs) {
+        this.manualOverrideByZone.delete(oZoneId);
+        const t = this.overrideRestoreTimers.get(oZoneId);
+        if (t) {
+          clearTimeout(t);
+          this.overrideRestoreTimers.delete(oZoneId);
+        }
+        if (!meta.restoreOnExpire || meta.restored) {
+          this.overrideMetaByZone.delete(oZoneId);
+          continue;
+        }
+        if (!dryRun) {
+          try {
+            const res = await this._restoreZoneToScheduledSetpoint(oZoneId, { reason: 'override_expired', nowMs });
+            if (res?.restored === true && Number.isFinite(res.targetC)) {
+              restoredTargetsByZone.set(oZoneId, res.targetC);
+            }
+            if (res?.reason !== 'dedup_guard') {
+              meta.restored = true;
+              this.overrideMetaByZone.delete(oZoneId);
+            }
+          } catch (_) {
+            meta.retryCount = Number(meta.retryCount || 0) + 1;
+            if (meta.retryCount >= 3) {
+              this.overrideMetaByZone.delete(oZoneId);
+            }
+          }
+        }
+      }
+    }
+
     const unified = this.evClimateHub && typeof this.evClimateHub.getUnifiedStatus === 'function'
       ? this.evClimateHub.getUnifiedStatus()
       : null;
     const zones = Array.isArray(unified?.bosch?.zones) ? unified.bosch.zones : [];
+    for (const z of zones) {
+      const zIdStr = String(z?.id || '');
+      if (restoredTargetsByZone.has(zIdStr)) {
+        z.tempSetpoint = restoredTargetsByZone.get(zIdStr);
+      }
+    }
 
     const presence = iliadboxClient.getPresenceState();
     const trustedGuestActive = this._isTrustedGuestActive();
@@ -1135,23 +1239,6 @@ class ClimateOptimizer {
       }
     } else if (reportZones && typeof reportZones === 'object') {
       Object.assign(zoneThermalStats, reportZones);
-    }
-
-    // Sweep scadenze override manuali con auto-restore al programma Bosch
-    for (const [oZoneId, meta] of Array.from(this.overrideMetaByZone.entries())) {
-      if (nowMs >= meta.untilMs) {
-        this.manualOverrideByZone.delete(oZoneId);
-        const t = this.overrideRestoreTimers.get(oZoneId);
-        if (t) {
-          clearTimeout(t);
-          this.overrideRestoreTimers.delete(oZoneId);
-        }
-        this.overrideMetaByZone.delete(oZoneId);
-        if (!dryRun && meta.restoreOnExpire && !meta.restored) {
-          meta.restored = true;
-          await this._restoreZoneToScheduledSetpoint(oZoneId, { reason: 'override_expired', nowMs }).catch(() => null);
-        }
-      }
     }
 
     const pendingProposals = [];
@@ -1529,7 +1616,8 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
       await db.set(METRICS_DB_KEY, {
         config: this.config,
         metrics: this.metrics,
-        baselineByZone: Object.fromEntries(this.baselineByZone)
+        baselineByZone: Object.fromEntries(this.baselineByZone),
+        overrideMetaByZone: Object.fromEntries(this.overrideMetaByZone)
       }, false);
     } catch (_) {}
   }

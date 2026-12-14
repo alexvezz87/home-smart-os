@@ -510,7 +510,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
     const blockOnlyCinzia = climateOptimizer?.config?.blockHybridOnlyCinzia === true;
     const onlyCinziaHome = blockOnlyCinzia && Boolean(presence?.lastUpdated && presence.cinzia?.status === 'home' && presence.alex?.status !== 'home');
 
-    if (!onlyCinziaHome && camerettaAllowed && hybridEnabled && unitSt && unitSt.online === true && isManagedOrOff && outdoorOk && loadOk) {
+    if (!onlyCinziaHome && camerettaAllowed && hybridEnabled && unitSt && unitSt.online === true && isManagedOrOff && outdoorOk && loadOk && loads.dysonHeatActive !== true) {
       await climateOptimizer.startHybridComfortBoost(unitId, {
         room: resolved.room,
         zoneId: zone.id || resolved.room,

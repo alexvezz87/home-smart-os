@@ -13723,15 +13723,39 @@ test('#316 Auto-Restore post-comfort (getScheduledProgramSetpoint, TTL expiry, r
     optRestore.recordManualOverride('zn7', 60 * 60 * 1000, tStart, { restoreOnExpire: true, source: 'test_boost' });
     assert.equal(optRestore.isManualOverrideActive('zn7', tStart + 30 * 60 * 1000), true);
 
-    // Scadenza TTL: primo evaluateNow ripristina zn7 -> 17.5°C
+    // Scadenza TTL: primo evaluateNow ripristina zn7 -> 17.5°C senza sovrascrittura 20.5°C
     await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 61 * 60 * 1000 });
     assert.ok(boschCalls.some((c) => c.zoneId === 'zn7' && c.val === 17.5), 'Scadenza TTL deve ripristinare zn7 a 17.5°C');
+    assert.equal(zn7Setpoint, 17.5, 'Dopo lo sweep zn7Setpoint deve restare 17.5°C');
+    assert.equal(boschCalls.some((c) => c.zoneId === 'zn7' && c.val === 20.5), false, 'evaluateNow non deve sovrascrivere 17.5°C con 20.5°C');
     const restoreCountAfterFirst = boschCalls.filter((c) => c.zoneId === 'zn7' && c.val === 17.5).length;
 
     // Secondo evaluateNow ravvicinato non deve duplicare il ripristino
     await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 61 * 60 * 1000 + 1000 });
     const restoreCountAfterSecond = boschCalls.filter((c) => c.zoneId === 'zn7' && c.val === 17.5).length;
     assert.equal(restoreCountAfterSecond, restoreCountAfterFirst, 'Nessun loop duplicato di auto-restore');
+
+    // Retry su errore temporaneo Bosch XMPP (max 3 tentativi)
+    let failOnce = true;
+    const origSetBosch = optRestore.evClimateHub.setBoschZoneSetpoint;
+    optRestore.evClimateHub.setBoschZoneSetpoint = async (zoneId, val) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('Bosch XMPP temporary timeout');
+      }
+      return origSetBosch(zoneId, val);
+    };
+    zn7Setpoint = 21.5;
+    boschCalls.length = 0;
+    optRestore.lastRestoreAtByZone.clear();
+    optRestore.recordManualOverride('zn7', 60 * 60 * 1000, tStart, { restoreOnExpire: true, source: 'test_retry' });
+    await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 61 * 60 * 1000 });
+    assert.equal(optRestore.overrideMetaByZone.has('zn7'), true, 'Su errore temporaneo overrideMetaByZone deve restare attiva per retry');
+    assert.equal(optRestore.overrideMetaByZone.get('zn7').retryCount, 1);
+    await optRestore.evaluateNow({ reason: 'scheduled', nowMs: tStart + 62 * 60 * 1000 });
+    assert.equal(optRestore.overrideMetaByZone.has('zn7'), false, 'Dopo retry riuscito overrideMetaByZone viene rimossa');
+    assert.equal(zn7Setpoint, 17.5, 'Retry riuscito deve ripristinare zn7 a 17.5°C');
+    optRestore.evClimateHub.setBoschZoneSetpoint = origSetBosch;
 
     // resetComfortAndRebalance ripristina esplicitamente zn10 al programma schedulato
     boschCalls.length = 0;
@@ -13765,6 +13789,26 @@ test('#316 Auto-Restore post-comfort (getScheduledProgramSetpoint, TTL expiry, r
     const loadsReal = optLoad.getElectricalLoads();
     assert.equal(loadsReal.acSaloneEstimatedW, 0);
     assert.equal(loadsReal.indoorLoadW, 1350);
+
+    // Con dispositivo shellyEnergy per Clima Salone online (futuro Shelly 1PM Gen3) -> acSaloneEstimatedW si azzera
+    const optShellyDev = new ClimateOptimizer({
+      haierAc: {
+        getStatus: () => ({
+          units: [{ id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 22 }]
+        })
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 400, plugs: [] }) },
+      shellyEnergy: {
+        _paused: false,
+        getTotalPowerW: () => 780,
+        getStatus: () => ({
+          devices: [{ id: 'shelly_salone_ac', name: 'Clima Salone', room: 'Salone', enabled: true, includeInHouseSum: true, online: true, powerW: 780 }]
+        })
+      }
+    });
+    const loadsShellyDev = optShellyDev.getElectricalLoads();
+    assert.equal(loadsShellyDev.acSaloneEstimatedW, 0, 'Con dispositivo shellyEnergy Clima Salone online la stima 1000W si azzera');
+    assert.equal(loadsShellyDev.indoorLoadW, 1180);
 
     // 4. Blocco Dyson su entrambi gli split (cameretta e salone)
     const haierStartCalls = [];
