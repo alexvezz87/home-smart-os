@@ -318,7 +318,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
           if (!String(err.message || '').includes('non conness')) throw err;
         }
 
-        climateOptimizer.recordManualOverride(z.id, ttlMs);
+        climateOptimizer.recordManualOverride(z.id, ttlMs, Date.now(), { restoreOnExpire: true, source });
         eventBus.publish('climate:manual_override', {
           ts: Date.now(),
           zoneId: z.id,
@@ -349,7 +349,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
           if (!String(err.message || '').includes('non conness')) throw err;
         }
 
-        climateOptimizer.recordManualOverride(z.id, ttlMs);
+        climateOptimizer.recordManualOverride(z.id, ttlMs, Date.now(), { restoreOnExpire: true, source });
         eventBus.publish('climate:manual_override', {
           ts: Date.now(),
           zoneId: z.id,
@@ -507,9 +507,10 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
     const loadOk = loads.indoorLoadW < Number(climateOptimizer?.config?.maxHouseLoadForAutoAcW ?? 2000);
     const isManagedOrOff = !unitSt?.isOn || climateOptimizer?.hybridManagedUnits?.has?.(unitId);
     const presence = iliadboxClient.getPresenceState?.();
-    const onlyCinziaHome = Boolean(presence?.lastUpdated && presence.cinzia?.status === 'home' && presence.alex?.status !== 'home');
+    const blockOnlyCinzia = climateOptimizer?.config?.blockHybridOnlyCinzia === true;
+    const onlyCinziaHome = blockOnlyCinzia && Boolean(presence?.lastUpdated && presence.cinzia?.status === 'home' && presence.alex?.status !== 'home');
 
-    if (!onlyCinziaHome && camerettaAllowed && hybridEnabled && unitSt && unitSt.online === true && isManagedOrOff && outdoorOk && loadOk) {
+    if (!onlyCinziaHome && camerettaAllowed && hybridEnabled && unitSt && unitSt.online === true && isManagedOrOff && outdoorOk && loadOk && loads.dysonHeatActive !== true) {
       await climateOptimizer.startHybridComfortBoost(unitId, {
         room: resolved.room,
         zoneId: zone.id || resolved.room,
@@ -629,7 +630,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
     if (!String(err.message || '').includes('non conness')) throw err;
   }
 
-  climateOptimizer.recordManualOverride(targetZoneId, ttlMs);
+  climateOptimizer.recordManualOverride(targetZoneId, ttlMs, Date.now(), { restoreOnExpire: true, source: 'voice_comfort_boost' });
 
   eventBus.publish('climate:manual_override', {
     ts: Date.now(),
