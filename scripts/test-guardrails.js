@@ -13283,6 +13283,33 @@ test('#311 FloorplanEngine.buildPinVisualMeta gestisce shellyDoorId con subBadge
   assert.equal(closedMeta.subBadge, 'CHIUSA');
 });
 
+test('#314 Header watts somma real-time Meross + Shelly (mergeIntoEnergySummary + SSE shelly:telemetry)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { ShellyEnergyService } = require('../src/shelly-energy');
+
+  const svc = new ShellyEnergyService({ pollIntervalMs: 0 });
+  svc.config.devices = [
+    { id: 'cappa_cucina', name: 'Presa Cappa Cucina', host: '192.0.2.59', enabled: true, includeInHouseSum: true }
+  ];
+  svc.statesById.set('cappa_cucina', { id: 'cappa_cucina', online: true, isOn: true, powerW: 120 });
+
+  const summary = {
+    totalWatts: 45,
+    plugs: [],
+    meterGuard: { currentW: 45, limitW: 3000, overloadW: 2600 }
+  };
+  svc.mergeIntoEnergySummary(summary);
+  assert.equal(summary.merossWatts, 45);
+  assert.equal(summary.shellyWatts, 120);
+  assert.equal(summary.totalWatts, 165);
+  assert.equal(summary.meterGuard.currentW, 165);
+
+  const fpSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'floorplan.js'), 'utf8');
+  assert.ok(fpSrc.includes("addEventListener('shelly:telemetry'"), 'floorplan.js deve ascoltare shelly:telemetry via SSE');
+  assert.ok(fpSrc.includes('esum.meterGuard.currentW = mergedW'), 'SSE meross:state_changed / shelly:telemetry deve aggiornare meterGuard.currentW con somma Meross + Shelly');
+});
+
 test('#312 Unificazione Prese Smart Meross + Shelly Gen3 (summary.plugs, vampireAnalysis, getDeviceDailySeries, detail/report/CSV e Vue 3)', async () => {
   const fs = require('fs');
   const path = require('path');
