@@ -1238,7 +1238,7 @@ function activePlugLive(plug) {
                     <div class="text-[11px] text-slate-400 font-mono">~{{ fmtIt(store.electricityHistory?.hourlyProfile?.baseload?.totalAnnualEur || 0, 2) }} €/anno</div>
                   </div>
                   <div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/20">
-                    <div class="text-[11px] text-cyan-300 font-semibold">❄️ Essenziale Always-ON (Frigo + Freezer)</div>
+                    <div class="text-[11px] text-cyan-300 font-semibold">❄️ Essenziale Always-ON (Frigo &amp; Critici)</div>
                     <div class="text-sm font-bold text-white font-mono">{{ store.electricityHistory?.hourlyProfile?.baseload?.essentialAlwaysOnW || 0 }} W</div>
                     <div class="text-[11px] text-slate-400 font-mono">~{{ fmtIt(store.electricityHistory?.hourlyProfile?.baseload?.essentialAnnualEur || 0, 2) }} €/anno</div>
                   </div>
