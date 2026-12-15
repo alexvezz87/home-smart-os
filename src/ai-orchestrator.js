@@ -105,7 +105,10 @@ class AIOrchestrator {
       const plugs = Array.isArray(mStatus.plugs) ? mStatus.plugs : [];
       if (modOn('meross_plugs')) {
         const onPlugs = plugs.filter((pl) => pl.isOn).map((pl) => `${pl.name}(${Math.round(pl.powerW || 0)}W)`);
-        lines.push(`Energia: tot=${Math.round(mStatus.totalPowerW || 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]`);
+        const ovenPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('forno'));
+        const ovenActive = mStatus.ovenTracker && mStatus.ovenTracker.status !== 'idle';
+        const ovenNote = ovenActive ? `, Forno=ACCESO(${Math.round(ovenPlug?.powerW || 0)}W)` : '';
+        lines.push(`Energia: tot=${Math.round(mStatus.totalWatts ?? mStatus.totalPowerW ?? 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]${ovenNote}`);
       }
       if (modOn('cinema_media')) {
         const tvPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('televisione'));

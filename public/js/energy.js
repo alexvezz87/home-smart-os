@@ -396,7 +396,7 @@ class EnergyManager {
                         <i class="fa-solid fa-kitchen-set"></i> Angolo Snack &amp; Colazione
                       </div>
                       <div class="text-[9.5px] text-slate-300 leading-tight">Tostapane, bollitore, microonde, airfryer</div>
-                      <div class="text-[9px] text-slate-400 italic pt-0.5 border-t border-amber-500/10">Esclusi forno e induzione (linee separate)</div>
+                      <div class="text-[9px] text-slate-400 italic pt-0.5 border-t border-amber-500/10">Piano a induzione su linea separata (forno su Spina Forno #56)</div>
                     </div>
                   ` : ''}
                 </div>
@@ -488,7 +488,7 @@ class EnergyManager {
           <span class="text-xs text-slate-400">Endpoint: <code>/api/energy/electricity/history</code></span>
         </div>
         <p class="text-xs text-slate-400">
-          La vista interattiva completa (Giorno/Settimana/Mese/Anno/Anni, Picchi &amp; Quiete, Baseload Frigo/Freezer, Simulatore F3 e Cross-Check Bolletta Dolomiti) è disponibile nella UI Vue primaria.
+          La vista interattiva completa (Giorno/Settimana/Mese/Anno/Anni, Picchi &amp; Quiete, Baseload Frigo &amp; Critici, Simulatore F3 e Cross-Check Bolletta Dolomiti) è disponibile nella UI Vue primaria.
         </p>
       </div>
     `;
@@ -1041,7 +1041,7 @@ class EnergyManager {
               </div>
               <div class="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2 mt-2">
                 <i class="fa-solid fa-shield-halved text-amber-400 text-xs mt-0.5 shrink-0"></i>
-                <span><strong>Quadro Elettrico:</strong> Forno da incasso elettrico e piano cottura a induzione NON transitano da questa presa, ma dispongono di linee separate protette con magnetotermico dedicato.</span>
+                <span><strong>Quadro Elettrico:</strong> Il piano cottura a induzione NON transita da questa presa (linea dedicata separata); il forno da incasso è monitorato separatamente su <strong>Spina Forno (#56)</strong>.</span>
               </div>
             </div>
           ` : ''}

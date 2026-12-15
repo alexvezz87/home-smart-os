@@ -228,7 +228,7 @@ export const ADMIN_SEARCH_CATALOG = [
     moduleId: 'meross_plugs',
     targetSelector: '[data-admin-card="meross-plugs"]',
     icon: 'fa-plug',
-    keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer storico consumi elettricità picchi quiete baseload archivio json retention standby vampire csv'
+    keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer forno storico consumi elettricità picchi quiete baseload archivio json retention standby vampire csv'
   },
   {
     id: 'shelly-gen3',

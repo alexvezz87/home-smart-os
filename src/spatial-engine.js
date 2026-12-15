@@ -797,20 +797,24 @@ class SpatialEngine {
         merossName: 'Spina Frigo',
         alwaysOn: true,
         powerCutProtected: true,
+        description: 'Frigorifero e freezer combinati in cucina (presa protetta Sempre ON)',
         x: 64.5,
         y: 66.5,
         nearbyPins: [56, 32, 31, 48, 29]
       },
       {
         pin: 56,
-        name: 'Spina Freezer',
+        name: 'Spina Forno',
         room: 'Cucina',
         microZone: 'cucina_operativa',
         category: 'plug',
         vendor: 'Meross Smart Plug',
-        merossName: 'Spina Freezer',
+        merossName: 'Spina Forno',
+        merossAliases: ['Spina Freezer'],
+        googleName: 'Spina Forno',
         alwaysOn: false,
         powerCutProtected: false,
+        description: 'Forno elettrico da incasso in cucina (controllabile da remoto, escluso da Always-ON)',
         x: 64.5,
         y: 71.5,
         nearbyPins: [55, 32, 31, 48, 29]
@@ -1593,11 +1597,13 @@ class SpatialEngine {
             (p.googleName && n === p.googleName.toLowerCase()) ||
             n === p.name.toLowerCase();
         });
-        const dMatch = devices.find(d =>
-          d.name.toLowerCase() === p.name.toLowerCase() ||
-          (p.merossName && d.name.toLowerCase() === p.merossName.toLowerCase()) ||
-          (p.googleName && d.name.toLowerCase() === p.googleName.toLowerCase())
-        );
+        const dMatch = devices.find(d => {
+          const dn = String(d.name || '').toLowerCase();
+          return dn === p.name.toLowerCase() ||
+            (p.merossName && dn === p.merossName.toLowerCase()) ||
+            (Array.isArray(p.merossAliases) && p.merossAliases.some(a => a.toLowerCase() === dn)) ||
+            (p.googleName && dn === p.googleName.toLowerCase());
+        });
         clone.powerW = mPlug ? mPlug.powerW : (dMatch?.energy?.powerW || 0);
         clone.voltageV = mPlug ? mPlug.voltageV : (dMatch?.energy?.voltageV || 230);
         clone.currentA = mPlug ? mPlug.currentA : (dMatch?.energy?.currentA || 0);

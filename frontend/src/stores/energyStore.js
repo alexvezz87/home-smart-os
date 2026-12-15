@@ -97,6 +97,8 @@ export const useEnergyStore = defineStore('energy', {
 
     washerTracker: (state) => state.energyAi?.washerTracker || null,
 
+    ovenTracker: (state) => state.energyAi?.ovenTracker || null,
+
     liveWallbox: (state) => (
       state.evStatus?.wallbox
       || (typeof window !== 'undefined' ? window.homeData?.evClimate?.wallbox : null)
