@@ -992,7 +992,7 @@ function activePlugLive(plug) {
                         class="font-mono shrink-0"
                         :class="app.isRunning ? 'text-emerald-300 font-bold' : 'text-slate-400'"
                       >
-                        {{ app.status || app.state || `${app.powerW || 0}W` }}
+                        {{ app.status || app.state || `${app.powerW || 0}W` }}{{ app.isRunning && app.powerW > 0 ? ` · ${Math.round(app.powerW)} W` : '' }}
                       </span>
                     </div>
                   </div>
@@ -2087,7 +2087,7 @@ function activePlugLive(plug) {
             v-if="store.plugDetailModal.isKitchen"
             class="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200"
           >
-            ☕ <strong>Angolo Snack &amp; Colazione</strong>: forno e piano a induzione sono su linee elettriche separate.
+            ☕ <strong>Angolo Snack &amp; Colazione</strong>: piano a induzione su linea elettrica separata (forno monitorato su Spina Forno #56).
           </div>
         </template>
 

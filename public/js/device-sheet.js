@@ -1280,9 +1280,16 @@ class DeviceSheetManager {
     const voltageV = p.voltageV || 230;
 
     const isKitchenPlug = p.pin === 32 || (p.merossName && p.merossName.toLowerCase().includes('cucina'));
+    const isFridgePlug = p.pin === 55 || (p.name && p.name.toLowerCase().includes('frigo'));
+    const isOvenPlug = p.pin === 56 || (p.name && p.name.toLowerCase().includes('forno'));
     const isAlwaysOn = Boolean(p.alwaysOn || p.powerCutProtected);
     const appliancesSummary = p.appliancesSummary || (isKitchenPlug ? 'Angolo snack & colazione (tostapane, bollitore, microonde, friggitrice ad aria)' : null);
     const appliancesList = p.appliancesList || (isKitchenPlug ? ['Tostapane', 'Bollitore elettrico', 'Forno a microonde', 'Friggitrice ad aria'] : []);
+    const plugRoleNote = isFridgePlug
+      ? '❄️ <strong>Frigorifero + Freezer combinati</strong>: presa Always-ON protetta da spegnimenti accidentali.'
+      : isOvenPlug
+        ? '🔥 <strong>Forno elettrico da incasso</strong>: tracker cottura intelligente attivo con allerta dimenticanza (2h) e sicurezza Casa Vuota.'
+        : null;
 
     const actionHtml = isAlwaysOn
       ? (p.isOn !== false
@@ -1301,6 +1308,12 @@ class DeviceSheetManager {
         ${actionHtml}
       </div>
 
+      ${plugRoleNote ? `
+        <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+          ${plugRoleNote}
+        </div>
+      ` : ''}
+
       ${appliancesSummary ? `
         <!-- Dettaglio Elettrodomestici Collegati -->
         <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2">
@@ -1314,7 +1327,7 @@ class DeviceSheetManager {
           </div>
           <div class="p-2 rounded-xl bg-slate-950/80 border border-slate-800/80 text-[10.5px] text-slate-400 flex items-start gap-1.5 mt-1">
             <i class="fa-solid fa-circle-info text-amber-400/80 text-xs mt-0.5 shrink-0"></i>
-            <span><strong>Nota linea elettrica:</strong> Forno da incasso e piano a induzione sono esclusi da questa presa e alimentati da linee dedicate separate nel quadro.</span>
+            <span><strong>Nota linea elettrica:</strong> Il piano a induzione è su linea dedicata separata; il forno da incasso è monitorato separatamente su <strong>Spina Forno (#56)</strong>.</span>
           </div>
         </div>
       ` : ''}

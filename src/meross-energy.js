@@ -48,8 +48,39 @@ class MerossEnergyService {
       peakWatts: 0,
       lastSampleAt: null
     };
+
+    // Stato monitoraggio intelligente ciclo & sicurezza Forno Elettrico
+    this.ovenLongRunAlertMs = 120 * 60 * 1000; // 2 ore
+    this.ovenCooldownMs = 12 * 60 * 1000;      // 12 min < 25W per gestire i cicli termostato
+    this.ovenStartWatts = 300;                 // Distingue riscaldamento forno da orologio/luce
+    this.ovenIdleWatts = 25;
+    this.ovenState = {
+      status: 'idle', // 'idle' | 'running' | 'cooling'
+      startedAt: null,
+      lowPowerSince: null,
+      accumulatedWh: 0,
+      peakWatts: 0,
+      lastSampleAt: null,
+      longRunAlertSent: false,
+      awayAlertSent: false
+    };
+    this._presenceListenerBound = false;
+
     this.completedCycles = [];
     this.loadCycles();
+  }
+
+  normalizeDisplayName(rawName) {
+    const trimmed = String(rawName || '').trim();
+    if (!trimmed) return trimmed;
+    const lower = trimmed.toLowerCase();
+    if (lower === 'spina freezer' || lower === 'freezer') return 'Spina Forno';
+    return trimmed;
+  }
+
+  isOvenPlug(deviceName) {
+    const n = this.normalizeDisplayName(deviceName).toLowerCase();
+    return n.includes('forno');
   }
 
   loadCycles() {
@@ -123,6 +154,15 @@ class MerossEnergyService {
 
   init() {
     if (this._modulePaused) return;
+    if (!this._presenceListenerBound) {
+      this._presenceListenerBound = true;
+      try {
+        const eventBus = require('./event-bus');
+        eventBus?.on?.('presence:changed', (evt) => {
+          this.handlePresenceChanged(evt);
+        });
+      } catch (_) {}
+    }
     const email = process.env.MEROSS_EMAIL || process.env.EMAIL;
     const password = process.env.MEROSS_PASSWORD || process.env.MEROSS_PASSW || process.env.MEROSS_PASS || process.env.PASSWORD;
 
@@ -214,9 +254,10 @@ class MerossEnergyService {
     }
   }
 
-  queryDeviceElectricity(deviceId, device, name) {
+  queryDeviceElectricity(deviceId, device, rawName) {
     if (!device) return;
 
+    const name = this.normalizeDisplayName(rawName);
     const normKey = (name || '').toLowerCase();
     if (typeof device.getSystemAllData === 'function') {
       device.getSystemAllData((errAll, resAll) => {
@@ -281,6 +322,11 @@ class MerossEnergyService {
         // Se è la Lavatrice, aggiorna la macchina a stati per rilevamento automatico ciclo
         if (normName.includes('lavatrice')) {
           this.updateWasherCycleTracker(powerW, nowMs);
+        }
+
+        // Se è il Forno Elettrico, aggiorna la macchina a stati per cottura e sicurezza
+        if (this.isOvenPlug(name)) {
+          this.updateOvenCycleTracker(powerW, nowMs);
         }
 
         // Controlla se la somma totale supera la soglia di guardia contatore (3 kW)
@@ -495,7 +541,8 @@ class MerossEnergyService {
     for (const m of this.metricsByName.values()) {
       totalWatts += m.powerW || 0;
       const isProtected = this.isAlwaysOnProtectedPlug(m.name);
-      const isVampire = isProtected ? false : (m.powerW > 0.4 && m.powerW <= 18);
+      const isOvenClock = this.isOvenPlug(m.name) && (m.powerW || 0) <= 3;
+      const isVampire = (isProtected || isOvenClock) ? false : (m.powerW > 0.4 && m.powerW <= 18);
       if (isVampire) {
         standbyWatts += m.powerW;
       }
@@ -540,6 +587,23 @@ class MerossEnergyService {
       powerW: washerMetric ? washerMetric.powerW : 0,
       accumulatedKwh: +(this.washerState.accumulatedWh / 1000).toFixed(3),
       startedAt: this.washerState.startedAt
+    });
+
+    const ovenMetric = this.metricsByName.get('spina forno') || this.metricsByName.get('forno');
+    smartAppliances.push({
+      name: 'Forno Elettrico (Meross Smart)',
+      room: 'Cucina',
+      type: 'oven',
+      status: this.ovenState.status === 'idle'
+        ? 'Spento / Standby'
+        : this.ovenState.status === 'cooling'
+          ? 'Mantenimento / Raffreddamento'
+          : 'Cottura in corso',
+      isRunning: this.ovenState.status !== 'idle',
+      powerW: ovenMetric ? ovenMetric.powerW : 0,
+      accumulatedKwh: +(this.ovenState.accumulatedWh / 1000).toFixed(3),
+      startedAt: this.ovenState.startedAt,
+      peakWatts: Math.round(this.ovenState.peakWatts || 0)
     });
 
     for (const d of allHomeDevices) {
@@ -593,6 +657,10 @@ class MerossEnergyService {
         ...this.washerState,
         recentCycles: this.completedCycles.slice(0, 10)
       },
+      ovenTracker: {
+        ...this.ovenState,
+        recentCycles: this.completedCycles.filter((c) => c.appliance === 'Forno Elettrico').slice(0, 5)
+      },
       smartAppliances,
       todayMeasured: (() => {
         try {
@@ -611,13 +679,14 @@ class MerossEnergyService {
     let totalWatts = 0;
 
     for (const d of devices) {
-      const name = (d.name || d.displayName || '').trim().toLowerCase();
-      if (!name) continue;
+      const rawName = (d.name || d.displayName || '').trim().toLowerCase();
+      if (!rawName) continue;
+      const normName = this.normalizeDisplayName(rawName).toLowerCase();
 
-      let match = this.metricsByName.get(name);
+      let match = this.metricsByName.get(normName) || this.metricsByName.get(rawName);
       if (!match) {
         for (const [key, val] of this.metricsByName.entries()) {
-          if (key && key.length > 2 && (name.includes(key) || key.includes(name))) {
+          if (key && key.length > 2 && (normName.includes(key) || key.includes(normName) || rawName.includes(key) || key.includes(rawName))) {
             match = val;
             break;
           }
@@ -657,6 +726,7 @@ class MerossEnergyService {
         tariff: intelligence.tariff,
         vampireAnalysis: intelligence.vampireAnalysis,
         washerTracker: intelligence.washerTracker,
+        ovenTracker: intelligence.ovenTracker,
         smartAppliances: intelligence.smartAppliances,
         plugs: intelligence.plugs
       }
@@ -788,10 +858,146 @@ class MerossEnergyService {
   getPlugRoomName(deviceName) {
     const n = (deviceName || '').toLowerCase();
     if (n.includes('lavatrice') || n.includes('asciugatrice')) return 'Bagno Alex';
-    if (n.includes('cucina') || n.includes('lavastoviglie') || n.includes('frigo') || n.includes('freezer')) return 'Cucina';
+    if (n.includes('cucina') || n.includes('lavastoviglie') || n.includes('frigo') || n.includes('freezer') || n.includes('forno')) return 'Cucina';
     if (n.includes('computer') || n.includes('dyson') || n.includes('cameretta')) return 'Cameretta';
     if (n.includes('monitor')) return 'Camera da letto';
     return 'Salone';
+  }
+
+  /**
+   * Macchina a stati per il rilevamento intelligente del Forno Elettrico (resiliente ai cicli del termostato) e sicurezza
+   */
+  updateOvenCycleTracker(powerW, nowMs = Date.now()) {
+    const st = this.ovenState;
+    if (st.lastSampleAt) {
+      const dtHours = (nowMs - st.lastSampleAt) / 3600000;
+      if (st.status !== 'idle' && dtHours > 0 && dtHours < 0.2) {
+        st.accumulatedWh += powerW * dtHours;
+      }
+    }
+    st.lastSampleAt = nowMs;
+
+    if (st.status === 'idle') {
+      if (powerW >= this.ovenStartWatts) {
+        st.status = 'running';
+        st.startedAt = new Date(nowMs).toISOString();
+        st.lowPowerSince = null;
+        st.accumulatedWh = 0;
+        st.peakWatts = powerW;
+        st.longRunAlertSent = false;
+        st.awayAlertSent = false;
+        eventLogger.log('appliance', `🔥 Forno Elettrico: Accensione rilevata (${Math.round(powerW)} W)`, {
+          device: 'Forno Elettrico',
+          room: 'Cucina',
+          source: 'Smart Energy AI'
+        });
+      }
+      return;
+    }
+
+    if (powerW > st.peakWatts) st.peakWatts = powerW;
+
+    const elapsedMs = st.startedAt ? (nowMs - new Date(st.startedAt).getTime()) : 0;
+    if (!st.longRunAlertSent && elapsedMs >= this.ovenLongRunAlertMs) {
+      st.longRunAlertSent = true;
+      const elapsedMin = Math.round(elapsedMs / 60000);
+      eventLogger.log('security', `🔥 Promemoria Forno Elettrico: attivo da ${elapsedMin} min (${Math.round(powerW)} W).`, {
+        device: 'Forno Elettrico',
+        room: 'Cucina',
+        source: 'Smart Energy AI'
+      });
+      try {
+        const notifier = require('./notifier');
+        if (notifier && typeof notifier.send === 'function') {
+          notifier.send({
+            category: 'security',
+            level: 'warning',
+            force: true,
+            title: '🔥 Promemoria Forno Elettrico',
+            message: 'Il Forno Elettrico è attivo da oltre 2 ore. Verifica se è ancora in cottura oppure spegni Spina Forno da app.',
+            dedupKey: 'meross-oven-long-run',
+            targetUrl: '/#energy'
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    if (powerW < this.ovenIdleWatts) {
+      if (!st.lowPowerSince) {
+        st.lowPowerSince = nowMs;
+        st.status = 'cooling';
+      } else if ((nowMs - st.lowPowerSince) >= this.ovenCooldownMs) {
+        const durationMin = Math.max(1, Math.round((st.lowPowerSince - new Date(st.startedAt).getTime()) / 60000));
+        const kwh = +(st.accumulatedWh / 1000).toFixed(3);
+        const tariff = this.getCurrentTariffBand();
+        const costEur = +(kwh * tariff.priceKwh).toFixed(2);
+
+        const cycleEntry = {
+          id: `oven_${nowMs}`,
+          appliance: 'Forno Elettrico',
+          startedAt: st.startedAt,
+          finishedAt: new Date(nowMs).toISOString(),
+          durationMin,
+          kwh,
+          costEur,
+          band: tariff.band,
+          peakWatts: Math.round(st.peakWatts)
+        };
+
+        this.completedCycles.unshift(cycleEntry);
+        if (this.completedCycles.length > 30) this.completedCycles.length = 30;
+        this.saveCycles();
+
+        eventLogger.log('appliance', `✅ Forno Elettrico spento: cottura completata! Durata: ${durationMin} min · Consumo: ${kwh} kWh (${costEur} € in ${tariff.band})`, {
+          device: 'Forno Elettrico',
+          room: 'Cucina',
+          source: 'Smart Energy AI'
+        });
+
+        st.status = 'idle';
+        st.startedAt = null;
+        st.lowPowerSince = null;
+        st.accumulatedWh = 0;
+        st.peakWatts = 0;
+        st.longRunAlertSent = false;
+        st.awayAlertSent = false;
+      }
+    } else {
+      st.lowPowerSince = null;
+      st.status = 'running';
+    }
+  }
+
+  handlePresenceChanged(evt = {}) {
+    if (!evt || evt.person !== 'Casa' || evt.status !== 'away') return false;
+    if (this.ovenState.status === 'idle' || this.ovenState.awayAlertSent) return false;
+
+    this.ovenState.awayAlertSent = true;
+    const ovenMetric = this.metricsByName.get('spina forno') || this.metricsByName.get('forno');
+    const ovenW = ovenMetric ? Number(ovenMetric.powerW) || 0 : 0;
+
+    eventLogger.log('security', `🔥 ALLERTA SICUREZZA: Casa vuota (Away) con Forno Elettrico attivo (${Math.round(ovenW)} W)!`, {
+      device: 'Forno Elettrico',
+      room: 'Cucina',
+      source: 'Smart Energy AI'
+    });
+
+    try {
+      const notifier = require('./notifier');
+      if (notifier && typeof notifier.send === 'function') {
+        notifier.send({
+          category: 'security',
+          level: 'critical',
+          force: true,
+          title: '🔥 Sicurezza Forno: Casa Vuota!',
+          message: `Tutti sono usciti di casa ma il Forno Elettrico risulta ancora attivo (${Math.round(ovenW)} W). Puoi spegnere Spina Forno da remoto nell'app.`,
+          dedupKey: 'meross-oven-away',
+          targetUrl: '/#energy'
+        }).catch(() => {});
+      }
+    } catch (_) {}
+
+    return true;
   }
 
   async getAllPlugsReport(timeframe = '30d') {
@@ -803,7 +1009,7 @@ class MerossEnergyService {
     const promises = [];
     for (const [deviceId, item] of this.devicesMap.entries()) {
       promises.push((async () => {
-        const name = (item.def?.devName || '').trim();
+        const name = this.normalizeDisplayName(item.def?.devName || '');
         const normName = name.toLowerCase();
         const live = this.metricsByName.get(normName) || {
           name,
@@ -843,7 +1049,8 @@ class MerossEnergyService {
         }
 
         const isProtected = this.isAlwaysOnProtectedPlug(name);
-        const isVampire = isProtected ? false : (live.powerW > 0.4 && live.powerW <= 18);
+        const isOvenClock = this.isOvenPlug(name) && (live.powerW || 0) <= 3;
+        const isVampire = (isProtected || isOvenClock) ? false : (live.powerW > 0.4 && live.powerW <= 18);
         const annualProjectionEur = +(((live.powerW * 24 * 365) / 1000) * priceKwh).toFixed(2);
 
         return {
@@ -967,11 +1174,22 @@ class MerossEnergyService {
 
   async getDeviceEnergyDetail(identifier, timeframe = '30d') {
     const term = (identifier || '').trim().toLowerCase();
+    const normTerm = this.normalizeDisplayName(term).toLowerCase();
     let foundEntry = null;
 
     for (const [deviceId, item] of this.devicesMap.entries()) {
-      const devName = (item.def?.devName || '').trim().toLowerCase();
-      if (deviceId.toLowerCase() === term || devName === term || devName.includes(term) || term.includes(devName)) {
+      const rawDevName = (item.def?.devName || '').trim().toLowerCase();
+      const dispDevName = this.normalizeDisplayName(rawDevName).toLowerCase();
+      if (
+        deviceId.toLowerCase() === term ||
+        rawDevName === term ||
+        dispDevName === term ||
+        dispDevName === normTerm ||
+        rawDevName.includes(term) ||
+        term.includes(rawDevName) ||
+        dispDevName.includes(normTerm) ||
+        normTerm.includes(dispDevName)
+      ) {
         foundEntry = { deviceId, item };
         break;
       }
@@ -982,7 +1200,7 @@ class MerossEnergyService {
     }
 
     const { deviceId, item } = foundEntry;
-    const name = item.def?.devName || identifier;
+    const name = this.normalizeDisplayName(item.def?.devName || identifier);
     const normName = name.toLowerCase();
     const live = this.metricsByName.get(normName) || {
       name,
@@ -1082,7 +1300,11 @@ class MerossEnergyService {
   async togglePlugByName(deviceName, targetState) {
     const MEROSS_PLUG_ALIASES = {
       'angolo lettura': 'angolo bar',
-      'angolo lettura (presa)': 'angolo bar'
+      'angolo lettura (presa)': 'angolo bar',
+      'spina forno': 'spina freezer',
+      'forno': 'spina freezer',
+      'spina freezer': 'spina forno',
+      'freezer': 'spina forno'
     };
     const rawTrimmed = String(deviceName || '').trim();
     const rawTerm = rawTrimmed.toLowerCase();
@@ -1109,7 +1331,8 @@ class MerossEnergyService {
     }
 
     if (partialMatch?.device && typeof partialMatch.device.controlToggleX === 'function') {
-      const devName = (partialMatch.def?.devName || '').trim().toLowerCase();
+      const displayDevName = this.normalizeDisplayName(partialMatch.def?.devName || resolvedName);
+      const devName = displayDevName.toLowerCase();
       await new Promise((resolve, reject) => {
         partialMatch.device.controlToggleX(0, Boolean(targetState), (err, res) => {
           if (err) return reject(err);
@@ -1129,12 +1352,12 @@ class MerossEnergyService {
       }
       if (matchedUuid) {
         const t = setTimeout(() => {
-          this.queryDeviceElectricity(matchedUuid, partialMatch.device, partialMatch.def?.devName || '');
+          this.queryDeviceElectricity(matchedUuid, partialMatch.device, displayDevName);
         }, 800);
         if (typeof t.unref === 'function') t.unref();
       }
       this._maybePublishMerossState({
-        name: partialMatch.def?.devName || resolvedName,
+        name: displayDevName,
         uuid: matchedUuid,
         isOn: Boolean(targetState),
         powerW: m ? m.powerW : 0,
@@ -1142,7 +1365,7 @@ class MerossEnergyService {
         currentA: m ? m.currentA : 0,
         force: true
       });
-      return { success: true, uuid: matchedUuid, name: partialMatch.def?.devName || '', state: Boolean(targetState) };
+      return { success: true, uuid: matchedUuid, name: displayDevName, state: Boolean(targetState) };
     }
     return null;
   }

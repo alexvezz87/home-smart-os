@@ -310,7 +310,7 @@ Object.assign(window.AdminManager.prototype, {
 
           <div class="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
             <i class="fa-solid fa-shield-halved text-amber-400 text-xs mt-0.5 shrink-0"></i>
-            <span><strong>Separazione Quadro Generale:</strong> Il forno da incasso elettrico e il piano cottura a induzione NON transitano da questa presa, ma sono cablati su linee di potenza separate protette da magnetotermici dedicati da 16A/25A.</span>
+            <span><strong>Separazione Quadro Generale:</strong> Il piano cottura a induzione NON transita da questa presa (linea dedicata 16A/25A separata); il forno da incasso elettrico è monitorato separatamente su <strong>Spina Forno (#56)</strong>.</span>
           </div>
         </div>
 

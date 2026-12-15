@@ -533,7 +533,10 @@ class ElectricityHistoryService {
 
     const dailyRows = [];
     for (const [deviceId, item] of devMap.entries()) {
-      const name = item?.def?.devName || deviceId;
+      const rawName = item?.def?.devName || deviceId;
+      const name = typeof this.merossEnergy.normalizeDisplayName === 'function'
+        ? this.merossEnergy.normalizeDisplayName(rawName)
+        : rawName;
       const room = typeof this.merossEnergy.getPlugRoomName === 'function' ? this.merossEnergy.getPlugRoomName(name) : '';
       const isAlwaysOn = typeof this.merossEnergy.isAlwaysOnProtectedPlug === 'function' ? this.merossEnergy.isAlwaysOnProtectedPlug(name) : false;
 
@@ -1011,7 +1014,7 @@ class ElectricityHistoryService {
       monitoredHouseKwh: monitoredRounded,
       unmonitoredHouseKwh,
       coveragePercent,
-      unmonitoredHint: 'Piano a induzione, raro forno incasso, luci LED Hue e rete/router',
+      unmonitoredHint: 'Piano a induzione, luci LED Hue e rete/router',
       isBimonthlySplit,
       hasBillsData: coveredMonths.length > 0,
       coveredMonths,

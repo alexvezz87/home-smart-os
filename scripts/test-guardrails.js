@@ -10876,7 +10876,7 @@ test('#267 Sanitizzazione letture sentinella Bosch 1000°C in ThermalAnalytics (
   assert.equal(series.stats.avgTemp, 19.3, 'avgTemp deve calcolarsi solo sui campioni validi');
 });
 
-test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livello, auto-ripristino e modulo #244', async () => {
+test('#268 Cucina Spina Frigo (#55) & Spina Forno (#56): Always-ON multi-livello, auto-ripristino e modulo #244', async () => {
   const spatialEngine = require('../src/spatial-engine');
   const moduleRegistry = require('../src/module-registry');
   const merossEnergy = require('../src/meross-energy');
@@ -10887,7 +10887,10 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
   const pin55 = spatialEngine.pins.find((p) => p.pin === 55);
   const pin56 = spatialEngine.pins.find((p) => p.pin === 56);
   assert.ok(pin55, 'Pin #55 (Spina Frigo) deve esistere in spatial-engine');
-  assert.ok(pin56, 'Pin #56 (Spina Freezer) deve esistere in spatial-engine');
+  assert.ok(pin56, 'Pin #56 (Spina Forno) deve esistere in spatial-engine');
+  assert.equal(pin55.name, 'Spina Frigo');
+  assert.equal(pin56.name, 'Spina Forno');
+  assert.ok(Array.isArray(pin56.merossAliases) && pin56.merossAliases.includes('Spina Freezer'), 'Pin #56 deve mantenere alias Spina Freezer');
   assert.equal(pin55.room, 'Cucina');
   assert.equal(pin56.room, 'Cucina');
   assert.equal(pin55.alwaysOn, true);
@@ -10899,10 +10902,12 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
   assert.ok(merossMod && merossMod.pins.includes(55), 'meross_plugs.pins deve includere Pin #55');
   assert.ok(merossMod && merossMod.pins.includes(56), 'meross_plugs.pins deve includere Pin #56');
 
-  // 2. Room mapping & isAlwaysOnProtectedPlug (Spina Frigo protetta, Spina Freezer sbloccata #318)
+  // 2. Room mapping & isAlwaysOnProtectedPlug (Spina Frigo protetta, Spina Forno sbloccata)
   assert.equal(merossEnergy.getPlugRoomName('Spina Frigo'), 'Cucina');
+  assert.equal(merossEnergy.getPlugRoomName('Spina Forno'), 'Cucina');
   assert.equal(merossEnergy.getPlugRoomName('Spina Freezer'), 'Cucina');
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Frigo'), true);
+  assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Forno'), false);
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Freezer'), false);
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Presa cucina'), false);
   assert.equal(merossEnergy.isAlwaysOnProtectedPlug('Spina Dyson'), false);
@@ -10939,9 +10944,9 @@ test('#268 Cucina Spina Frigo (#55) & Spina Freezer (#56): Always-ON multi-livel
     );
     assert.equal(toggleCalls.length, 0, 'Nessuna chiamata controlToggleX(0, false) deve partire per Spina Frigo Always-ON');
 
-    // Spina Freezer è sbloccata (#318): toggle OFF consentito per verifica forno
-    const freezerOffRes = await merossEnergy.togglePlugByName('Spina Freezer', false);
-    assert.equal(freezerOffRes.success, true);
+    // Spina Forno è sbloccata (#318/#321): toggle OFF consentito (anche tramite alias Spina Freezer)
+    const fornoOffRes = await merossEnergy.togglePlugByName('Spina Forno', false);
+    assert.equal(fornoOffRes.success, true);
     assert.equal(toggleCalls.length, 1);
     assert.equal(toggleCalls[0].state, false);
 
@@ -11102,10 +11107,9 @@ test('Electricity History & Analytics (#243): integrazione campioni, Shelly tota
     assert.ok(Math.abs(hourlyShelly[0].kwh - 0.75) < 1e-5, `Upsert atomico atteso 0.75 kWh, got ${hourlyShelly[0].kwh}`);
     assert.equal(hourlyShelly[0].peak_w, 2500);
 
-    // 3. Baseload notturno (01:00-05:00) Frigo+Freezer vs Standby + Simulatore F3 solo su differibili
+    // 3. Baseload notturno (01:00-05:00) Frigo (combinato Frigo+Freezer) vs Standby + Simulatore F3 solo su differibili
     const tNight1 = new Date('2026-12-06T01:00:00Z').getTime(); // 02:00 Rome
-    svc.recordSample({ source: 'meross', deviceId: 'm-frigo', deviceName: 'Spina Frigo', room: 'Cucina', powerW: 60, isAlwaysOn: true, ts: tNight1 });
-    svc.recordSample({ source: 'meross', deviceId: 'm-freezer', deviceName: 'Spina Freezer', room: 'Cucina', powerW: 40, isAlwaysOn: true, ts: tNight1 });
+    svc.recordSample({ source: 'meross', deviceId: 'm-frigo', deviceName: 'Spina Frigo', room: 'Cucina', powerW: 100, isAlwaysOn: true, ts: tNight1 });
     svc.recordSample({ source: 'meross', deviceId: 'm-tv', deviceName: 'Presa TV Salone', room: 'Salone', powerW: 25, isAlwaysOn: false, ts: tNight1 });
 
     // Giorno feriale in F1 per Lavatrice (differibile) e Forno (non differibile)
@@ -14229,5 +14233,137 @@ test('#318 Sblocco Spina Freezer, riallineamento proporzionale fasce F1/F2/F3 e 
     merossEnergy.lastOverloadAlertAt = prevLastAlert;
     merossEnergy.overloadSinceAt = prevOverloadSince;
     db.memoryElectricityDaily.clear();
+  }
+});
+
+test('#321 Spina Forno (#56), normalizzazione alias Meross, Oven Cycle & Safety Tracker e unmonitoredHint', async () => {
+  const merossEnergy = require('../src/meross-energy');
+  const db = require('../src/db');
+  const notifier = require('../src/notifier');
+  const { ElectricityHistoryService } = require('../src/electricity-history');
+
+  assert.equal(merossEnergy.normalizeDisplayName('Spina Freezer'), 'Spina Forno');
+  assert.equal(merossEnergy.normalizeDisplayName('Spina Forno'), 'Spina Forno');
+  assert.equal(merossEnergy.normalizeDisplayName('Spina Frigo'), 'Spina Frigo');
+  assert.equal(merossEnergy.isOvenPlug('Spina Freezer'), true);
+  assert.equal(merossEnergy.isOvenPlug('Spina Forno'), true);
+  assert.equal(merossEnergy.isOvenPlug('Spina Frigo'), false);
+
+  const prevDevicesMap = merossEnergy.devicesMap;
+  const prevMetrics = new Map(merossEnergy.metricsByName);
+  const prevRelay = new Map(merossEnergy.relayStateByName);
+  const prevOvenState = { ...merossEnergy.ovenState };
+  const prevCycles = [...merossEnergy.completedCycles];
+  const prevSaveCycles = merossEnergy.saveCycles;
+  const prevQuery = merossEnergy.queryDeviceElectricity;
+  const prevNotify = notifier.send;
+
+  const sentAlerts = [];
+  const toggleCalls = [];
+
+  try {
+    merossEnergy.saveCycles = () => {};
+    merossEnergy.queryDeviceElectricity = () => {};
+    notifier.send = async (payload) => { sentAlerts.push(payload); return { success: true }; };
+
+    // 1. Toggle bidirezionale: Spina Forno comanda anche device ancora chiamato Spina Freezer su Meross Cloud
+    merossEnergy.devicesMap = new Map([
+      ['uuid-forno', {
+        def: { uuid: 'uuid-forno', devName: 'Spina Freezer', onlineStatus: 1 },
+        device: {
+          controlToggleX: (ch, state, cb) => {
+            toggleCalls.push({ ch, state });
+            if (cb) cb(null, { ok: true });
+          }
+        }
+      }]
+    ]);
+    const toggleRes = await merossEnergy.togglePlugByName('Spina Forno', false);
+    assert.equal(toggleRes.success, true);
+    assert.equal(toggleRes.name, 'Spina Forno');
+    assert.equal(toggleCalls.length, 1);
+    assert.equal(toggleCalls[0].state, false);
+
+    // 2. Oven Cycle Tracker: ignora orologio/luce, resiste ai cicli termostato, allerta 2h e Away
+    merossEnergy.ovenState = {
+      status: 'idle',
+      startedAt: null,
+      lowPowerSince: null,
+      accumulatedWh: 0,
+      peakWatts: 0,
+      lastSampleAt: null,
+      longRunAlertSent: false,
+      awayAlertSent: false
+    };
+    merossEnergy.completedCycles = [];
+    const t0 = 1_765_800_000_000;
+
+    merossEnergy.updateOvenCycleTracker(2.0, t0);
+    assert.equal(merossEnergy.ovenState.status, 'idle', 'Standby orologio 2W non avvia cottura');
+
+    merossEnergy.updateOvenCycleTracker(2100, t0 + 60_000);
+    assert.equal(merossEnergy.ovenState.status, 'running', '2100W avvia cottura forno');
+
+    // Dip termostato per 5 minuti (< 12 min) non chiude la cottura
+    merossEnergy.updateOvenCycleTracker(12, t0 + 10 * 60_000);
+    assert.equal(merossEnergy.ovenState.status, 'cooling');
+    merossEnergy.updateOvenCycleTracker(2050, t0 + 15 * 60_000);
+    assert.equal(merossEnergy.ovenState.status, 'running', 'Ripresa termostato mantiene la stessa sessione');
+    assert.equal(merossEnergy.completedCycles.length, 0);
+
+    // Allerta dimenticanza dopo >= 120 min (una sola volta)
+    merossEnergy.updateOvenCycleTracker(1800, t0 + 125 * 60_000);
+    assert.equal(merossEnergy.ovenState.longRunAlertSent, true);
+    assert.ok(sentAlerts.some((a) => a.dedupKey === 'meross-oven-long-run'));
+
+    // Allerta sicurezza Casa Vuota (Away) con forno acceso
+    merossEnergy.metricsByName.set('spina forno', { name: 'Spina Forno', uuid: 'uuid-forno', powerW: 1800, isOn: true });
+    const awayTriggered = merossEnergy.handlePresenceChanged({ person: 'Casa', status: 'away' });
+    assert.equal(awayTriggered, true);
+    assert.ok(sentAlerts.some((a) => a.dedupKey === 'meross-oven-away' && a.level === 'critical'));
+
+    // Spegnimento sostenuto >= 12 min sotto 25W chiude il ciclo
+    merossEnergy.updateOvenCycleTracker(1.5, t0 + 130 * 60_000);
+    assert.equal(merossEnergy.ovenState.status, 'cooling');
+    merossEnergy.updateOvenCycleTracker(1.5, t0 + 143 * 60_000);
+    assert.equal(merossEnergy.ovenState.status, 'idle');
+    assert.equal(merossEnergy.completedCycles.length, 1);
+    assert.equal(merossEnergy.completedCycles[0].appliance, 'Forno Elettrico');
+
+    // Orologio forno 1.5W non viene marcato Vampire Power
+    merossEnergy.metricsByName.set('spina forno', { name: 'Spina Forno', uuid: 'uuid-forno', powerW: 1.5, voltageV: 230, currentA: 0.01, isOn: true, updatedAt: t0 });
+    const intel = merossEnergy.getIntelligenceSummary([]);
+    const fornoPlug = intel.plugs.find((p) => p.name === 'Spina Forno');
+    assert.ok(fornoPlug, 'Spina Forno deve apparire in intelligence.plugs');
+    assert.equal(fornoPlug.isStandbyVampire, false, 'Orologio forno <= 3W non deve essere vampire');
+    assert.ok(intel.smartAppliances.some((a) => a.type === 'oven' && a.name.includes('Forno Elettrico')));
+
+    // 3. unmonitoredHint non cita più il forno incasso e backfillFromConsumptionX normalizza Spina Freezer -> Spina Forno
+    const prevFetchDaily = merossEnergy.fetchDeviceDailyConsumption;
+    try {
+      db.memoryElectricityDaily.clear();
+      merossEnergy.fetchDeviceDailyConsumption = async () => [{ date: '2026-12-10', value: 1200 }];
+      const svc = new ElectricityHistoryService({ db, merossEnergy, nowFn: () => t0 });
+      await svc.backfillFromConsumptionX();
+      const backfilled = db.memoryElectricityDaily.get('meross|uuid-forno|2026-12-10');
+      assert.ok(backfilled, 'backfillFromConsumptionX deve salvare la riga giornaliera');
+      assert.equal(backfilled.device_name, 'Spina Forno');
+      assert.equal(backfilled.is_always_on, 0);
+
+      const analytics = await svc.getAnalytics({ timeframe: 'month', date: '2026-12-10' });
+      assert.equal(analytics.crossCheck.unmonitoredHint.toLowerCase().includes('forno'), false, 'unmonitoredHint non deve più elencare il forno come non monitorato');
+    } finally {
+      merossEnergy.fetchDeviceDailyConsumption = prevFetchDaily;
+      db.memoryElectricityDaily.clear();
+    }
+  } finally {
+    merossEnergy.devicesMap = prevDevicesMap;
+    merossEnergy.metricsByName = prevMetrics;
+    merossEnergy.relayStateByName = prevRelay;
+    merossEnergy.ovenState = prevOvenState;
+    merossEnergy.completedCycles = prevCycles;
+    merossEnergy.saveCycles = prevSaveCycles;
+    merossEnergy.queryDeviceElectricity = prevQuery;
+    notifier.send = prevNotify;
   }
 });
