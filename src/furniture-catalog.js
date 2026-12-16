@@ -407,10 +407,10 @@ const DEFAULT_FURNITURE_ITEMS = [
   { id: 'armchair_salone', type: 'armchair', label: 'Poltrona Lettura', room: 'Salone', cx: 571, cy: 1043, width: 42, height: 42, rotation: 0, height3d: 74, zOrder: 1 },
 
   // Cucina
-  { id: 'kitchen_l_cucina', type: 'kitchen_l', label: 'Blocco Cucina', room: 'Cucina', cx: 643, cy: 884, width: 198, height: 240, rotation: 0, height3d: 88, zOrder: 1 },
-  { id: 'stove_cucina', type: 'stove_unit', label: 'Piano Cottura', room: 'Cucina', cx: 719, cy: 892, width: 34, height: 54, rotation: 0, height3d: 90, zOrder: 2 },
-  { id: 'sink_cucina', type: 'sink_unit', label: 'Lavello', room: 'Cucina', cx: 637, cy: 784, width: 64, height: 32, rotation: 0, height3d: 90, zOrder: 2 },
-  { id: 'dining_table_cucina', type: 'dining_table_round', label: 'Tavolo Pranzo', room: 'Cucina', cx: 640, cy: 904, width: 76, height: 76, rotation: 0, height3d: 75, zOrder: 1 },
+  { id: 'kitchen_l_cucina', type: 'kitchen_l', label: 'Blocco Cucina ad L', room: 'Cucina', cx: 643, cy: 874, width: 202, height: 224, rotation: 0, height3d: 90, zOrder: 1 },
+  { id: 'stove_cucina', type: 'stove_unit', label: 'Piano Induzione & Cappa', room: 'Cucina', cx: 726, cy: 842, width: 36, height: 48, rotation: 0, height3d: 92, zOrder: 2 },
+  { id: 'sink_cucina', type: 'sink_unit', label: 'Lavello 2 Vasche', room: 'Cucina', cx: 726, cy: 924, width: 36, height: 64, rotation: 0, height3d: 92, zOrder: 2 },
+  { id: 'dining_table_cucina', type: 'dining_table_round', label: 'Tavolo Marmo & Sedie', room: 'Cucina', cx: 608, cy: 926, width: 72, height: 72, rotation: 0, height3d: 75, zOrder: 1 },
 
   // Balcone Sud
   { id: 'outdoor_table_sud', type: 'outdoor_table', label: 'Tavolino Terrazzo', room: 'Balcone Sud', cx: 692, cy: 1155, width: 44, height: 44, rotation: 0, height3d: 70, zOrder: 1 },

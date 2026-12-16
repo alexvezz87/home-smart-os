@@ -8,13 +8,22 @@ import {
   svgToWorld3D
 } from '../constants/spatialGeometry';
 import {
+  applySmartWallCutaway,
   buildActiveLightsGroup,
   buildBoxAutoShowroomGroup,
   buildFurniture3DMesh,
   buildRoomFloorMesh,
-  buildWallsAndOpeningsGroup,
+  buildWalls3DGroup,
   disposeObject3D
 } from '../utils/furniture3dBuilder';
+import { buildKitchen3DScene } from '../utils/kitchen3dBuilder';
+
+const KITCHEN_DEFAULT_FURNITURE_IDS = new Set([
+  'kitchen_l_cucina',
+  'stove_cucina',
+  'sink_cucina',
+  'dining_table_cucina'
+]);
 
 const props = defineProps({
   embedMode: { type: Boolean, default: false }
@@ -34,6 +43,9 @@ let hemiLight = null;
 let dirLight = null;
 let resizeObserver = null;
 let raycaster = null;
+let wallsGroupRef = null;
+let kitchenSceneRef = null;
+const targetVec = new THREE.Vector3();
 
 // Camera spherical orbit state
 const DEFAULT_CAM = { targetX: -35, targetZ: 0, distance: props.embedMode ? 1580 : 1920, polarDeg: 46, azimuthDeg: 38 };
@@ -171,6 +183,17 @@ function renderOneFrame() {
   }
 
   applyCameraFromState();
+  targetVec.set(camState.targetX, 12, camState.targetZ);
+  if (wallsGroupRef) {
+    applySmartWallCutaway(
+      wallsGroupRef,
+      camera.position,
+      targetVec,
+      store.wallMode3d,
+      store.selectedRoom,
+      kitchenSceneRef
+    );
+  }
   renderer.render(scene, camera);
   updateProjectedOverlays();
 
@@ -197,6 +220,8 @@ function tweenCameraTo(targetCam, durationMs = 450) {
 
 function rebuildSceneContents() {
   if (!scene || !worldRoot) return;
+  wallsGroupRef = null;
+  kitchenSceneRef = null;
   disposeObject3D(worldRoot);
   worldRoot.clear();
 
@@ -227,10 +252,11 @@ function rebuildSceneContents() {
     worldRoot.add(buildRoomFloorMesh(roomDef, phase, isSel, isDim));
   }
 
-  // 2. Muri & aperture
-  worldRoot.add(buildWallsAndOpeningsGroup(showBox));
+  // 2. Muri & aperture (con Smart Cutaway)
+  wallsGroupRef = buildWalls3DGroup(showBox, { wallMode: store.wallMode3d });
+  worldRoot.add(wallsGroupRef);
 
-  // 3. Arredi 3D sincronizzati con Furniture Studio
+  // 3. Arredi 3D sincronizzati con Furniture Studio (esclusi i 4 box default Cucina)
   const items = store.furnitureItems?.length
     ? store.furnitureItems
     : (window.homeData?.spatial?.furniture?.items || []);
@@ -242,8 +268,13 @@ function rebuildSceneContents() {
   };
   for (const item of items) {
     if (item.room === 'Box Auto' && !showBox) continue;
+    if (KITCHEN_DEFAULT_FURNITURE_IDS.has(item.id)) continue;
     worldRoot.add(buildFurniture3DMesh(item, ctx));
   }
+
+  // 3b. Cucina 3D Fotorealistica + Lampadario Verde Salvia Philips Hue (#323)
+  kitchenSceneRef = buildKitchen3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase });
+  worldRoot.add(kitchenSceneRef.group);
 
   // 4. Showroom Box Auto (Wallbox + Volvo EX30)
   if (showBox) {
@@ -466,11 +497,13 @@ watch(
 );
 
 watch(
-  () => [store.hoveredPin, store.selectedPin, store.showAllPins3d, store.viewMode],
+  () => [store.hoveredPin, store.selectedPin, store.showAllPins3d, store.viewMode, store.wallMode3d],
   () => scheduleRender()
 );
 
 onBeforeUnmount(() => {
+  wallsGroupRef = null;
+  kitchenSceneRef = null;
   if (rafId) cancelAnimationFrame(rafId);
   if (resizeObserver) resizeObserver.disconnect();
   window.removeEventListener('keydown', onKeyDown);
@@ -528,7 +561,33 @@ const showPinsBar = computed(() => !store.selectedRoom && !props.embedMode);
         </button>
       </div>
 
-      <div class="flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl pointer-events-auto">
+      <div class="flex flex-wrap items-center gap-1.5 bg-slate-900/85 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <div class="flex items-center gap-0.5 bg-slate-950/75 p-0.5 rounded-xl border border-slate-700/60">
+          <button
+            type="button"
+            @click="store.setWallMode3d('smart')"
+            class="px-2 py-1 rounded-lg text-[11px] font-semibold transition-all"
+            :class="store.wallMode3d === 'smart' ? 'bg-cyan-600 text-white shadow' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
+          >
+            🧱 Smart
+          </button>
+          <button
+            type="button"
+            @click="store.setWallMode3d('tall')"
+            class="px-2 py-1 rounded-lg text-[11px] font-semibold transition-all"
+            :class="store.wallMode3d === 'tall' ? 'bg-cyan-600 text-white shadow' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
+          >
+            Alti
+          </button>
+          <button
+            type="button"
+            @click="store.setWallMode3d('low')"
+            class="px-2 py-1 rounded-lg text-[11px] font-semibold transition-all"
+            :class="store.wallMode3d === 'low' ? 'bg-cyan-600 text-white shadow' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
+          >
+            Bassi
+          </button>
+        </div>
         <button
           v-if="showPinsBar"
           type="button"
