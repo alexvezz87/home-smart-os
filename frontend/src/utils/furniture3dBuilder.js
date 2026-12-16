@@ -203,6 +203,7 @@ export function buildWalls3DGroup(showBoxAuto = true, opts = {}) {
 
   for (const op of OPENINGS_3D) {
     if (op.type === 'garage_door' && !showBoxAuto) continue;
+    if (op.type === 'balcony_door' || op.type === 'kitchen_door') continue;
     const p1 = svgToWorld3D(op.x1, op.y1);
     const p2 = svgToWorld3D(op.x2, op.y2);
     const dx = p2.x - p1.x;
@@ -368,10 +369,10 @@ export function applySmartWallCutaway(
 
   if (kitchenScene?.updateWallCutaway) {
     kitchenScene.updateWallCutaway({
-      north: !isForeground(_kitchenNorthMid.x, _kitchenNorthMid.z),
-      east: !isForeground(_kitchenEastMid.x, _kitchenEastMid.z),
-      south: !isForeground(_kitchenSouthMid.x, _kitchenSouthMid.z),
-      west: !isForeground(_kitchenWestMid.x, _kitchenWestMid.z)
+      north: !(uz < -0.22),
+      east: !(ux > 0.22),
+      south: !(uz > 0.22),
+      west: !(ux < -0.22)
     }, 'smart');
   }
 }
@@ -686,7 +687,8 @@ export function buildActiveLightsGroup(pins = []) {
     disc.position.set(pos.x, 1.8, pos.z);
     group.add(disc);
 
-    if (pointLightsCount < 10) {
+    const isKitchenChand = p.chandelierId === 'cucina' || Number(p.pin) === 29;
+    if (!isKitchenChand && pointLightsCount < 10) {
       const pl = new THREE.PointLight(new THREE.Color(hex), 0.7 + bri * 1.1, 210, 1.6);
       pl.position.set(pos.x, 54, pos.z);
       group.add(pl);

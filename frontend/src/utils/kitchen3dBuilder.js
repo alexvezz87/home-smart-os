@@ -636,8 +636,9 @@ export function buildKitchen3DScene(pins = [], opts = {}) {
     color: 0xffffff,
     roughness: 0.6
   });
-  placeBoxSvg(group, 536, 766, 541, 834, 0, 102, walnutMat);
-  placeBoxSvg(group, 541, 822, 542.5, 829, 48, 50, goldMat, false);
+  placeBottomPivotedBoxSvg(sides.west.lowerCladding, 536, 766, 541, 834, 74, walnutMat);
+  placeBoxSvg(sides.west.upperGroup, 536, 766, 541, 834, 74, 102, walnutMat);
+  placeBoxSvg(sides.west.upperGroup, 541, 822, 542.5, 829, 48, 50, goldMat, false);
   placeBoxSvg(sides.west.upperGroup, 536, 766, 541, 834, 102, 126, blackGlassMat, false);
 
   // 6b. Credenzina Bassa Bianca con Top Legno Chiaro (x=542..566, y=882..974, h=46)
