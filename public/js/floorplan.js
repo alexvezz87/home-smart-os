@@ -2069,7 +2069,7 @@ class FloorplanEngine {
           <path d="M 538 665 L 538 758" />
           <path d="M 235 768 L 390 768" />
           <path d="M 235 768 L 235 1222 L 748 1222 L 748 758" />
-          <path d="M 538 835 L 538 1010 L 650 1010 M 708 1010 L 748 1010" />
+          <path d="M 538 835 L 538 1010 L 648 1010 M 734 1010 L 748 1010" />
           <path d="M 640 1010 L 640 1112 L 538 1112 L 538 1222" />
         </g>
         <g stroke="${wallFill}" stroke-width="4" stroke-linecap="square" fill="none">
@@ -2091,8 +2091,7 @@ class FloorplanEngine {
           <line x1="530" y1="95" x2="530" y2="165" />
           <line x1="605" y1="252" x2="685" y2="252" />
           <line x1="750" y1="455" x2="800" y2="455" />
-          <line x1="748" y1="840" x2="748" y2="935" />
-          <line x1="650" y1="1010" x2="708" y2="1010" />
+          <line x1="648" y1="1010" x2="734" y2="1010" />
           <line x1="335" y1="1222" x2="485" y2="1222" />
         </g>
         <g stroke="${doorCol}" stroke-width="1.8" fill="none" opacity="0.85">
@@ -2108,6 +2107,8 @@ class FloorplanEngine {
           <path d="M 544 642 A 50 50 0 0 0 594 592" stroke-dasharray="4 3" />
           <line x1="390" y1="680" x2="445" y2="695" stroke="#22d3ee" stroke-width="3.5" />
           <path d="M 445 695 A 58 58 0 0 1 390 738" stroke="#22d3ee" stroke-dasharray="4 3" />
+          <line x1="538" y1="766" x2="594" y2="766" stroke-width="2.5" />
+          <path d="M 594 766 A 68 68 0 0 1 538 834" stroke-dasharray="4 3" />
         </g>
       </g>
     `;

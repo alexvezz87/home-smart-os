@@ -14367,3 +14367,77 @@ test('#321 Spina Forno (#56), normalizzazione alias Meross, Oven Cycle & Safety 
     notifier.send = prevNotify;
   }
 });
+
+test('#323 Muri 3D a piena altezza (Smart Cutaway) & Cucina 3D Fotorealistica', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Verifica esistenza e isolamento Docker di kitchen3dBuilder.js
+  const kitchenBuilderPath = path.join(root, 'frontend/src/utils/kitchen3dBuilder.js');
+  assert.ok(fs.existsSync(kitchenBuilderPath), 'kitchen3dBuilder.js deve esistere');
+  const kitchenSrc = fs.readFileSync(kitchenBuilderPath, 'utf8');
+  assert.ok(
+    !/from\s+['"](?:\.\.\/)+src\//.test(kitchenSrc) && !/from\s+['"](?:\.\.\/)+public\//.test(kitchenSrc),
+    'kitchen3dBuilder.js non deve importare da ../../src o ../../public'
+  );
+  assert.ok(kitchenSrc.includes('export function buildKitchen3DScene'), 'kitchen3dBuilder.js deve esportare buildKitchen3DScene');
+  assert.ok(kitchenSrc.includes('export function createKitchenDiagonalTileTexture'), 'kitchen3dBuilder.js deve esportare createKitchenDiagonalTileTexture');
+
+  // 2. Verifica geometria 3D: muri >= 120, rimozione finestra Est fittizia, aggiunta balcony_door & kitchen_door
+  const geomMod = await import(pathToFileURL(path.join(root, 'frontend/src/constants/spatialGeometry.js')).href);
+  assert.ok(
+    geomMod.WALL_SEGMENTS_3D.every((s) => Number(s.height) >= 120 && Number(s.lowHeight) >= 36),
+    'Tutti i muri in WALL_SEGMENTS_3D devono avere height >= 120 e lowHeight definito'
+  );
+  assert.equal(
+    geomMod.OPENINGS_3D.some((o) => o.x1 === 748 && o.y1 === 840 && o.x2 === 748 && o.y2 === 935),
+    false,
+    'La finestra fittizia Est Cucina deve essere rimossa da OPENINGS_3D'
+  );
+  assert.ok(
+    geomMod.OPENINGS_3D.some((o) => o.type === 'balcony_door' && o.x1 === 648 && o.x2 === 734 && o.y1 === 1010),
+    'OPENINGS_3D deve includere balcony_door Sud Cucina (648..734)'
+  );
+  assert.ok(
+    geomMod.OPENINGS_3D.some((o) => o.type === 'kitchen_door' && o.x1 === 538 && o.y1 === 766 && o.y2 === 834),
+    'OPENINGS_3D deve includere kitchen_door Ovest Cucina (538, 766..834)'
+  );
+
+  // 3. Verifica piantina 2D & furniture-catalog.js
+  const floorplan2d = fs.readFileSync(path.join(root, 'public/js/floorplan.js'), 'utf8');
+  assert.equal(
+    floorplan2d.includes('x1="748" y1="840" x2="748" y2="935"'),
+    false,
+    'La finestra fittizia Est Cucina deve essere rimossa da public/js/floorplan.js'
+  );
+  assert.ok(
+    floorplan2d.includes('<line x1="648" y1="1010" x2="734" y2="1010" />'),
+    'public/js/floorplan.js deve avere porta-finestra Sud Cucina allineata (648..734)'
+  );
+
+  const furnCat = require('../src/furniture-catalog');
+  const kitchenL = furnCat.DEFAULT_FURNITURE_ITEMS.find((i) => i.id === 'kitchen_l_cucina');
+  const diningTbl = furnCat.DEFAULT_FURNITURE_ITEMS.find((i) => i.id === 'dining_table_cucina');
+  assert.ok(kitchenL && kitchenL.cy === 874 && kitchenL.height3d === 90, 'kitchen_l_cucina deve avere le coordinate aggiornate');
+  assert.ok(diningTbl && diningTbl.cx === 608 && diningTbl.cy === 926, 'dining_table_cucina deve avere le coordinate aggiornate');
+
+  // 4. Verifica furniture3dBuilder.js: altezza arredi >= 120 e Smart Cutaway
+  const furn3dSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/furniture3dBuilder.js'), 'utf8');
+  assert.ok(furn3dSrc.includes('Math.min(rawH3d, 134)'), 'buildFurniture3DMesh deve consentire altezze fino a 134');
+  assert.equal(furn3dSrc.includes('Math.min(rawH3d, 86)'), false, 'Il vecchio cap a 86 deve essere rimosso');
+  assert.ok(furn3dSrc.includes('export function buildWalls3DGroup'), 'furniture3dBuilder.js deve esportare buildWalls3DGroup');
+  assert.ok(furn3dSrc.includes('export function applySmartWallCutaway'), 'furniture3dBuilder.js deve esportare applySmartWallCutaway');
+
+  // 5. Verifica cache-busting e bundle Vite rigenerato
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/js/floorplan.js?v=323-cucina-3d'), 'index.html deve avere ?v=323-cucina-3d per floorplan.js');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=323-cucina-3d'), 'index.html deve avere ?v=323-cucina-3d per home-vue.js');
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('wallMode3d'), 'Bundle home-vue.js deve contenere wallMode3d');
+  assert.ok(bundleJs.includes('fp_3d_wall_mode'), 'Bundle home-vue.js deve contenere fp_3d_wall_mode');
+  assert.ok(bundleJs.includes('Kitchen Notes'), 'Bundle home-vue.js deve contenere la Cucina 3D (Kitchen Notes)');
+  assert.ok(bundleJs.includes('Cucina'), 'Bundle home-vue.js deve contenere Cucina');
+});

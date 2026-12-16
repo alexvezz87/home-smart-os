@@ -74,6 +74,9 @@ export const useFloorplanStore = defineStore('floorplan', {
     returnToBentoOnExit: false,
     homeReactiveTick: 0,
     showAllPins3d: false,
+    wallMode3d: (typeof localStorage !== 'undefined' && ['smart', 'tall', 'low'].includes(localStorage.getItem('fp_3d_wall_mode')))
+      ? localStorage.getItem('fp_3d_wall_mode')
+      : 'smart',
     pins: [],
     furnitureItems: [],
     hueScenes: { all: [], byRoom: {} }
@@ -312,6 +315,14 @@ export const useFloorplanStore = defineStore('floorplan', {
       }
       if (nextMode === '2d') {
         this.triggerFloorplanRender();
+      }
+    },
+
+    setWallMode3d(mode) {
+      const next = ['smart', 'tall', 'low'].includes(mode) ? mode : 'smart';
+      this.wallMode3d = next;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('fp_3d_wall_mode', next);
       }
     },
 

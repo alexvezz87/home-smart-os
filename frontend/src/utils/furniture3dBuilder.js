@@ -4,6 +4,7 @@ import {
   WALL_SEGMENTS_3D,
   OPENINGS_3D
 } from '../constants/spatialGeometry';
+import { createKitchenDiagonalTileTexture } from './kitchen3dBuilder';
 
 const _textureCache = new Map();
 
@@ -112,12 +113,17 @@ export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = f
   const geom = new THREE.ShapeGeometry(shape);
   geom.rotateX(-Math.PI / 2);
 
-  const tex = createFloorTexture(roomDef.floorType, dayPhase);
+  const isKitchen = roomDef.id === 'Cucina';
+  const tex = isKitchen
+    ? createKitchenDiagonalTileTexture(dayPhase)
+    : createFloorTexture(roomDef.floorType, dayPhase);
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness: roomDef.floorType === 'tile' ? 0.55 : 0.78,
     metalness: 0.08,
-    color: isSelected ? new THREE.Color('#dbeafe') : isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#cbd5e1'),
+    color: isKitchen
+      ? (isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#ffffff'))
+      : (isSelected ? new THREE.Color('#dbeafe') : isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#cbd5e1')),
     transparent: isDimmed,
     opacity: isDimmed ? 0.48 : 1.0,
     side: THREE.DoubleSide
@@ -130,11 +136,14 @@ export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = f
   return mesh;
 }
 
-export function buildWallsAndOpeningsGroup(showBoxAuto = true) {
+export function buildWalls3DGroup(showBoxAuto = true, opts = {}) {
   const group = new THREE.Group();
   const wallMatExt = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75, metalness: 0.1 });
   const wallMatInt = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78, metalness: 0.08 });
   const capMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 });
+
+  const wallMetas = [];
+  const openingMetas = [];
 
   for (const seg of WALL_SEGMENTS_3D) {
     if (seg.kind === 'garage' && !showBoxAuto) continue;
@@ -146,28 +155,41 @@ export function buildWallsAndOpeningsGroup(showBoxAuto = true) {
     if (len < 1) continue;
 
     const thickness = seg.kind === 'exterior' ? 8 : 6;
-    const h = seg.height || 44;
+    const h = seg.height || 138;
+    const lowH = seg.lowHeight || (seg.kind === 'garage' ? 40 : 44);
+    const midX = (p1.x + p2.x) / 2;
+    const midZ = (p1.z + p2.z) / 2;
+    const rotY = -Math.atan2(dz, dx);
 
+    const wallGeom = new THREE.BoxGeometry(len + thickness * 0.5, h, thickness);
+    wallGeom.translate(0, h / 2, 0);
     const wallMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(len + thickness * 0.5, h, thickness),
+      wallGeom,
       seg.kind === 'interior' ? wallMatInt : wallMatExt
     );
-    wallMesh.position.set((p1.x + p2.x) / 2, h / 2, (p1.z + p2.z) / 2);
-    wallMesh.rotation.y = -Math.atan2(dz, dx);
+    wallMesh.position.set(midX, 0, midZ);
+    wallMesh.rotation.y = rotY;
     wallMesh.castShadow = true;
     wallMesh.receiveShadow = true;
-    group.add(wallMesh);
 
     const cap = new THREE.Mesh(
       new THREE.BoxGeometry(len + thickness * 0.5, 2.2, thickness + 0.6),
       capMat
     );
-    cap.position.set((p1.x + p2.x) / 2, h + 1.1, (p1.z + p2.z) / 2);
-    cap.rotation.y = wallMesh.rotation.y;
+    cap.position.set(midX, h + 1.1, midZ);
+    cap.rotation.y = rotY;
+
+    const nx = -dz / len;
+    const nz = dx / len;
+    const wallMeta = { midX, midZ, nx, nz, fullH: h, lowH, kind: seg.kind, wallMesh, capMesh: cap };
+    wallMesh.userData.wallMeta = wallMeta;
+    wallMetas.push(wallMeta);
+
+    group.add(wallMesh);
     group.add(cap);
   }
 
-  // Finestre, porta d'ingresso e serranda Box Auto
+  // Finestre, porta d'ingresso, porta cucina, porta-finestra balcone e serranda Box Auto
   const winMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0284c7,
@@ -176,29 +198,183 @@ export function buildWallsAndOpeningsGroup(showBoxAuto = true) {
     opacity: 0.65
   });
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.45 });
+  const kitchenDoorMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.58 });
   const garageDoorMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55 });
 
   for (const op of OPENINGS_3D) {
     if (op.type === 'garage_door' && !showBoxAuto) continue;
+    if (op.type === 'balcony_door' || op.type === 'kitchen_door') continue;
     const p1 = svgToWorld3D(op.x1, op.y1);
     const p2 = svgToWorld3D(op.x2, op.y2);
     const dx = p2.x - p1.x;
     const dz = p2.z - p1.z;
     const len = Math.hypot(dx, dz);
-    const isGarage = op.type === 'garage_door';
-    const isDoor = op.type === 'entrance_door';
-    const h = isGarage ? 12 : isDoor ? 42 : 20;
-    const yPos = isGarage ? 6 : isDoor ? 21 : 38;
+    const midX = (p1.x + p2.x) / 2;
+    const midZ = (p1.z + p2.z) / 2;
+
+    let fullH = 56;
+    let fullY = 84;
+    let lowH = 18;
+    let lowY = 28;
+    let mat = winMat;
+
+    if (op.type === 'garage_door') {
+      fullH = 22;
+      fullY = 11;
+      lowH = 16;
+      lowY = 8;
+      mat = garageDoorMat;
+    } else if (op.type === 'balcony_door') {
+      fullH = 114;
+      fullY = 57;
+      lowH = 38;
+      lowY = 19;
+      mat = winMat;
+    } else if (op.type === 'entrance_door') {
+      fullH = 108;
+      fullY = 54;
+      lowH = 40;
+      lowY = 20;
+      mat = doorMat;
+    } else if (op.type === 'kitchen_door') {
+      fullH = 108;
+      fullY = 54;
+      lowH = 40;
+      lowY = 20;
+      mat = kitchenDoorMat;
+    }
+
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(len, h, isGarage ? 6 : 7),
-      isGarage ? garageDoorMat : isDoor ? doorMat : winMat
+      new THREE.BoxGeometry(len, fullH, op.type === 'garage_door' ? 6 : 7),
+      mat
     );
-    mesh.position.set((p1.x + p2.x) / 2, yPos, (p1.z + p2.z) / 2);
+    mesh.position.set(midX, fullY, midZ);
     mesh.rotation.y = -Math.atan2(dz, dx);
+
+    const openingMeta = {
+      midX,
+      midZ,
+      type: op.type,
+      fullH,
+      lowH,
+      fullY,
+      lowY,
+      fullScaleY: 1,
+      mesh
+    };
+    mesh.userData.openingMeta = openingMeta;
+    openingMetas.push(openingMeta);
     group.add(mesh);
   }
 
+  group.userData.wallMetas = wallMetas;
+  group.userData.openingMetas = openingMetas;
+  group.userData.wallMode = opts.wallMode || 'smart';
+
   return group;
+}
+
+export const buildWallsAndOpeningsGroup = buildWalls3DGroup;
+
+const _kitchenNorthMid = svgToWorld3D(643, 758);
+const _kitchenEastMid = svgToWorld3D(748, 884);
+const _kitchenSouthMid = svgToWorld3D(643, 1010);
+const _kitchenWestMid = svgToWorld3D(538, 884);
+
+export function applySmartWallCutaway(
+  wallsGroup,
+  cameraPos,
+  targetPos,
+  wallMode = 'smart',
+  focusRoomId = null,
+  kitchenScene = null
+) {
+  if (!wallsGroup?.userData) return;
+  const wallMetas = wallsGroup.userData.wallMetas || [];
+  const openingMetas = wallsGroup.userData.openingMetas || [];
+
+  if (wallMode === 'low') {
+    for (const m of wallMetas) {
+      m.wallMesh.scale.y = m.lowH / m.fullH;
+      m.capMesh.position.y = m.lowH + 1.1;
+    }
+    for (const o of openingMetas) {
+      if (o.type === 'window') {
+        o.mesh.visible = false;
+      } else {
+        o.mesh.visible = true;
+        o.mesh.scale.y = o.lowH / o.fullH;
+        o.mesh.position.y = o.lowY;
+      }
+    }
+    kitchenScene?.updateWallCutaway?.({ north: false, east: false, south: false, west: false }, 'low');
+    return;
+  }
+
+  if (wallMode === 'tall' || !cameraPos || !targetPos) {
+    for (const m of wallMetas) {
+      m.wallMesh.scale.y = 1;
+      m.capMesh.position.y = m.fullH + 1.1;
+    }
+    for (const o of openingMetas) {
+      o.mesh.visible = true;
+      o.mesh.scale.y = o.fullScaleY;
+      o.mesh.position.y = o.fullY;
+    }
+    kitchenScene?.updateWallCutaway?.({ north: true, east: true, south: true, west: true }, 'tall');
+    return;
+  }
+
+  // Modalità 'smart': abbassa i muri sul lato anteriore tra camera e target
+  const vx = cameraPos.x - targetPos.x;
+  const vz = cameraPos.z - targetPos.z;
+  const vLen = Math.hypot(vx, vz) || 1;
+  const ux = vx / vLen;
+  const uz = vz / vLen;
+
+  const isForeground = (mx, mz) => {
+    const rx = mx - targetPos.x;
+    const rz = mz - targetPos.z;
+    const dist = Math.hypot(rx, rz) || 1;
+    const dot = rx * ux + rz * uz;
+    if (focusRoomId) {
+      return dot > 12 && (dot / dist) > 0.05;
+    }
+    return dot > 0.18 * dist;
+  };
+
+  for (const m of wallMetas) {
+    const front = isForeground(m.midX, m.midZ);
+    const targetH = front ? (focusRoomId ? Math.min(m.lowH, 36) : m.lowH) : m.fullH;
+    m.wallMesh.scale.y = targetH / m.fullH;
+    m.capMesh.position.y = targetH + 1.1;
+  }
+
+  for (const o of openingMetas) {
+    const front = isForeground(o.midX, o.midZ);
+    if (front) {
+      if (o.type === 'window') {
+        o.mesh.visible = false;
+      } else {
+        o.mesh.visible = true;
+        o.mesh.scale.y = o.lowH / o.fullH;
+        o.mesh.position.y = o.lowY;
+      }
+    } else {
+      o.mesh.visible = true;
+      o.mesh.scale.y = o.fullScaleY;
+      o.mesh.position.y = o.fullY;
+    }
+  }
+
+  if (kitchenScene?.updateWallCutaway) {
+    kitchenScene.updateWallCutaway({
+      north: !(uz < -0.22),
+      east: !(ux > 0.22),
+      south: !(uz > 0.22),
+      west: !(ux < -0.22)
+    }, 'smart');
+  }
 }
 
 function addBox(group, w, h, d, x, y, z, mat) {
@@ -220,7 +396,7 @@ export function buildFurniture3DMesh(item, ctx = {}) {
   const d = Math.max(12, Number(item.height) || 40);
   const rawH3d = Number(item.height3d) || 50;
   const h = ['wardrobe', 'walkin_rack', 'bookshelf', 'garage_shelf', 'boiler_cabinet'].includes(item.type)
-    ? Math.min(rawH3d, 86)
+    ? Math.min(rawH3d, 134)
     : rawH3d;
 
   const woodDark = new THREE.MeshStandardMaterial({ color: 0x3b2f2f, roughness: 0.72 });
@@ -511,7 +687,8 @@ export function buildActiveLightsGroup(pins = []) {
     disc.position.set(pos.x, 1.8, pos.z);
     group.add(disc);
 
-    if (pointLightsCount < 10) {
+    const isKitchenChand = p.chandelierId === 'cucina' || Number(p.pin) === 29;
+    if (!isKitchenChand && pointLightsCount < 10) {
       const pl = new THREE.PointLight(new THREE.Color(hex), 0.7 + bri * 1.1, 210, 1.6);
       pl.position.set(pos.x, 54, pos.z);
       group.add(pl);
