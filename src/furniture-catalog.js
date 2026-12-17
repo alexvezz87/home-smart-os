@@ -365,10 +365,12 @@ const FURNITURE_CATALOG = {
 
 const DEFAULT_FURNITURE_ITEMS = [
   // Camera da letto
-  { id: 'nightstand_n', type: 'nightstand', label: 'Comodino Nord', room: 'Camera da letto', cx: 267, cy: 93, width: 38, height: 36, rotation: 0, height3d: 45, zOrder: 1 },
-  { id: 'bed_master', type: 'double_bed', label: 'Letto Matrimoniale', room: 'Camera da letto', cx: 319, cy: 179, width: 142, height: 122, rotation: 0, height3d: 48, zOrder: 1 },
-  { id: 'nightstand_s', type: 'nightstand', label: 'Comodino Sud', room: 'Camera da letto', cx: 267, cy: 265, width: 38, height: 36, rotation: 0, height3d: 45, zOrder: 1 },
-  { id: 'wardrobe_master', type: 'wardrobe', label: 'Armadio Camera', room: 'Camera da letto', cx: 506, cy: 145, width: 36, height: 150, rotation: 0, height3d: 125, zOrder: 1 },
+  { id: 'nightstand_n', type: 'nightstand', label: 'Comodino Cinzia', room: 'Camera da letto', cx: 264, cy: 92, width: 36, height: 32, rotation: 0, height3d: 34, zOrder: 1 },
+  { id: 'bed_master', type: 'double_bed', label: 'Letto Matrimoniale', room: 'Camera da letto', cx: 304, cy: 175, width: 118, height: 122, rotation: 0, height3d: 44, zOrder: 1 },
+  { id: 'nightstand_s', type: 'nightstand', label: 'Comodino Alex', room: 'Camera da letto', cx: 264, cy: 258, width: 36, height: 32, rotation: 0, height3d: 34, zOrder: 1 },
+  { id: 'wardrobe_master', type: 'wardrobe', label: 'Armadio 6 Ante', room: 'Camera da letto', cx: 509, cy: 143, width: 34, height: 166, rotation: 0, height3d: 128, zOrder: 1 },
+  { id: 'dresser_nord_camera', type: 'custom_box', label: 'Settimino Nord', room: 'Camera da letto', cx: 378, cy: 74, width: 58, height: 30, rotation: 0, height3d: 64, zOrder: 1 },
+  { id: 'dresser_sud_camera', type: 'custom_box', label: 'Cassettiera TV Sud', room: 'Camera da letto', cx: 337, cy: 301, width: 102, height: 28, rotation: 0, height3d: 44, zOrder: 1 },
 
   // Balcone Nord
   { id: 'ct_balcone_nord', type: 'boiler_cabinet', label: 'C.T.', room: 'Balcone Nord', cx: 557, cy: 221, width: 50, height: 58, rotation: 0, height3d: 140, zOrder: 1 },

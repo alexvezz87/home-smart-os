@@ -201,8 +201,9 @@ export const WALL_SEGMENTS_3D = [
 ];
 
 export const OPENINGS_3D = [
-  { x1: 335, y1: 55, x2: 455, y2: 55, type: 'window' },
-  { x1: 530, y1: 95, x2: 530, y2: 165, type: 'window' },
+  { x1: 274, y1: 55, x2: 338, y2: 55, type: 'bedroom_window' },
+  { x1: 418, y1: 55, x2: 482, y2: 55, type: 'bedroom_window' },
+  { x1: 405, y1: 320, x2: 462, y2: 320, type: 'bedroom_door' },
   { x1: 605, y1: 252, x2: 685, y2: 252, type: 'window' },
   { x1: 750, y1: 455, x2: 800, y2: 455, type: 'window' },
   { x1: 648, y1: 1010, x2: 734, y2: 1010, type: 'balcony_door' },

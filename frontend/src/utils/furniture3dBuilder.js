@@ -5,6 +5,7 @@ import {
   OPENINGS_3D
 } from '../constants/spatialGeometry';
 import { createKitchenDiagonalTileTexture } from './kitchen3dBuilder';
+import { createBedroomDiagonalTileTexture } from './bedroom3dBuilder';
 
 const _textureCache = new Map();
 
@@ -114,14 +115,17 @@ export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = f
   geom.rotateX(-Math.PI / 2);
 
   const isKitchen = roomDef.id === 'Cucina';
+  const isBedroom = roomDef.id === 'Camera da letto';
   const tex = isKitchen
     ? createKitchenDiagonalTileTexture(dayPhase)
-    : createFloorTexture(roomDef.floorType, dayPhase);
+    : isBedroom
+      ? createBedroomDiagonalTileTexture(dayPhase)
+      : createFloorTexture(roomDef.floorType, dayPhase);
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness: roomDef.floorType === 'tile' ? 0.55 : 0.78,
     metalness: 0.08,
-    color: isKitchen
+    color: (isKitchen || isBedroom)
       ? (isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#ffffff'))
       : (isSelected ? new THREE.Color('#dbeafe') : isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#cbd5e1')),
     transparent: isDimmed,
@@ -203,7 +207,7 @@ export function buildWalls3DGroup(showBoxAuto = true, opts = {}) {
 
   for (const op of OPENINGS_3D) {
     if (op.type === 'garage_door' && !showBoxAuto) continue;
-    if (op.type === 'balcony_door' || op.type === 'kitchen_door') continue;
+    if (op.type === 'balcony_door' || op.type === 'kitchen_door' || op.type === 'bedroom_window' || op.type === 'bedroom_door') continue;
     const p1 = svgToWorld3D(op.x1, op.y1);
     const p2 = svgToWorld3D(op.x2, op.y2);
     const dx = p2.x - p1.x;
@@ -287,11 +291,14 @@ export function applySmartWallCutaway(
   targetPos,
   wallMode = 'smart',
   focusRoomId = null,
-  kitchenScene = null
+  roomScenes = null
 ) {
   if (!wallsGroup?.userData) return;
   const wallMetas = wallsGroup.userData.wallMetas || [];
   const openingMetas = wallsGroup.userData.openingMetas || [];
+  const scenes = Array.isArray(roomScenes)
+    ? roomScenes.filter(Boolean)
+    : (roomScenes ? [roomScenes] : []);
 
   if (wallMode === 'low') {
     for (const m of wallMetas) {
@@ -307,7 +314,9 @@ export function applySmartWallCutaway(
         o.mesh.position.y = o.lowY;
       }
     }
-    kitchenScene?.updateWallCutaway?.({ north: false, east: false, south: false, west: false }, 'low');
+    for (const s of scenes) {
+      s?.updateWallCutaway?.({ north: false, east: false, south: false, west: false }, 'low');
+    }
     return;
   }
 
@@ -321,7 +330,9 @@ export function applySmartWallCutaway(
       o.mesh.scale.y = o.fullScaleY;
       o.mesh.position.y = o.fullY;
     }
-    kitchenScene?.updateWallCutaway?.({ north: true, east: true, south: true, west: true }, 'tall');
+    for (const s of scenes) {
+      s?.updateWallCutaway?.({ north: true, east: true, south: true, west: true }, 'tall');
+    }
     return;
   }
 
@@ -367,13 +378,14 @@ export function applySmartWallCutaway(
     }
   }
 
-  if (kitchenScene?.updateWallCutaway) {
-    kitchenScene.updateWallCutaway({
-      north: !(uz < -0.22),
-      east: !(ux > 0.22),
-      south: !(uz > 0.22),
-      west: !(ux < -0.22)
-    }, 'smart');
+  const sidesVisibility = {
+    north: !(uz < -0.22),
+    east: !(ux > 0.22),
+    south: !(uz > 0.22),
+    west: !(ux < -0.22)
+  };
+  for (const s of scenes) {
+    s?.updateWallCutaway?.(sidesVisibility, 'smart');
   }
 }
 
@@ -687,8 +699,8 @@ export function buildActiveLightsGroup(pins = []) {
     disc.position.set(pos.x, 1.8, pos.z);
     group.add(disc);
 
-    const isKitchenChand = p.chandelierId === 'cucina' || Number(p.pin) === 29;
-    if (!isKitchenChand && pointLightsCount < 10) {
+    const isCustomRoomLight = p.chandelierId === 'cucina' || [1, 3, 4, 29].includes(Number(p.pin));
+    if (!isCustomRoomLight && pointLightsCount < 10) {
       const pl = new THREE.PointLight(new THREE.Color(hex), 0.7 + bri * 1.1, 210, 1.6);
       pl.position.set(pos.x, 54, pos.z);
       group.add(pl);

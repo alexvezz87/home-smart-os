@@ -17,12 +17,22 @@ import {
   disposeObject3D
 } from '../utils/furniture3dBuilder';
 import { buildKitchen3DScene } from '../utils/kitchen3dBuilder';
+import { buildBedroom3DScene } from '../utils/bedroom3dBuilder';
 
 const KITCHEN_DEFAULT_FURNITURE_IDS = new Set([
   'kitchen_l_cucina',
   'stove_cucina',
   'sink_cucina',
   'dining_table_cucina'
+]);
+
+const BEDROOM_DEFAULT_FURNITURE_IDS = new Set([
+  'nightstand_n',
+  'bed_master',
+  'nightstand_s',
+  'wardrobe_master',
+  'dresser_nord_camera',
+  'dresser_sud_camera'
 ]);
 
 const props = defineProps({
@@ -45,6 +55,7 @@ let resizeObserver = null;
 let raycaster = null;
 let wallsGroupRef = null;
 let kitchenSceneRef = null;
+let bedroomSceneRef = null;
 const targetVec = new THREE.Vector3();
 
 // Camera spherical orbit state
@@ -191,7 +202,7 @@ function renderOneFrame() {
       targetVec,
       store.wallMode3d,
       store.selectedRoom,
-      kitchenSceneRef
+      [kitchenSceneRef, bedroomSceneRef].filter(Boolean)
     );
   }
   renderer.render(scene, camera);
@@ -222,6 +233,7 @@ function rebuildSceneContents() {
   if (!scene || !worldRoot) return;
   wallsGroupRef = null;
   kitchenSceneRef = null;
+  bedroomSceneRef = null;
   disposeObject3D(worldRoot);
   worldRoot.clear();
 
@@ -268,13 +280,17 @@ function rebuildSceneContents() {
   };
   for (const item of items) {
     if (item.room === 'Box Auto' && !showBox) continue;
-    if (KITCHEN_DEFAULT_FURNITURE_IDS.has(item.id)) continue;
+    if (KITCHEN_DEFAULT_FURNITURE_IDS.has(item.id) || BEDROOM_DEFAULT_FURNITURE_IDS.has(item.id)) continue;
     worldRoot.add(buildFurniture3DMesh(item, ctx));
   }
 
   // 3b. Cucina 3D Fotorealistica + Lampadario Verde Salvia Philips Hue (#323)
   kitchenSceneRef = buildKitchen3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase });
   worldRoot.add(kitchenSceneRef.group);
+
+  // 3c. Camera da letto 3D Fotorealistica + Lampadario Nuvoletta Hue (#325)
+  bedroomSceneRef = buildBedroom3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase });
+  worldRoot.add(bedroomSceneRef.group);
 
   // 4. Showroom Box Auto (Wallbox + Volvo EX30)
   if (showBox) {
@@ -504,6 +520,7 @@ watch(
 onBeforeUnmount(() => {
   wallsGroupRef = null;
   kitchenSceneRef = null;
+  bedroomSceneRef = null;
   if (rafId) cancelAnimationFrame(rafId);
   if (resizeObserver) resizeObserver.disconnect();
   window.removeEventListener('keydown', onKeyDown);
