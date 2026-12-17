@@ -8,16 +8,18 @@ const POLL_INTERVAL_MS = 5000;
 const WARNING_COOLDOWN_MS = 120000;
 const SAME_DEVICE_COOLDOWN_MS = 60000;
 const WALLBOX_COORD_COOLDOWN_MS = 20000;
+const PENDING_SHED_CREDIT_TTL_MS = 45000;
+const MARGINAL_LOAD_MAX_W = 300;
 
 const DEFAULT_PRIORITY_LIST = [
   { id: 'dyson_hp11', name: 'Purificatore Dyson (Cameretta)', room: 'Cameretta', kind: 'dyson', enabled: true },
   { id: 'haier_cameretta', name: 'Condizionatore Cameretta', room: 'Cameretta', kind: 'haier', unitId: 'cameretta', plugName: 'Presa Condizionatore Cameretta', enabled: true },
   { id: 'haier_salone', name: 'Condizionatore Salone', room: 'Salone', kind: 'haier', unitId: 'salone', estimatedW: 1000, enabled: true },
+  { id: 'plug_cucina', name: 'Presa Cucina (Angolo Snack)', room: 'Cucina', kind: 'meross', plugName: 'Presa cucina', enabled: true },
   { id: 'plug_asciugatrice', name: 'Asciugatrice', room: 'Bagno Alex', kind: 'meross', plugName: 'Spina asciugatrice', enabled: true },
   { id: 'plug_lavastoviglie', name: 'Lavastoviglie', room: 'Cucina', kind: 'meross', plugName: 'Presa lavastoviglie', enabled: true },
   { id: 'plug_lavatrice', name: 'Lavatrice', room: 'Bagno Alex', kind: 'meross', plugName: 'Spina lavatrice', enabled: true },
   { id: 'plug_forno', name: 'Forno', room: 'Cucina', kind: 'meross', plugName: 'Spina Forno', enabled: true },
-  { id: 'plug_cucina', name: 'Presa Cucina (Angolo Snack)', room: 'Cucina', kind: 'meross', plugName: 'Presa cucina', enabled: true },
   { id: 'shelly_cappa_cucina', name: 'Presa Cappa Cucina', room: 'Cucina', kind: 'shelly', shellyId: 'cappa_cucina', enabled: true },
   { id: 'plug_angolo_lettura', name: 'Angolo lettura', room: 'Salone', kind: 'meross', plugName: 'Angolo lettura', enabled: true },
   { id: 'plug_ciabatta_salotto', name: 'Ciabatta salotto', room: 'Salone', kind: 'meross', plugName: 'Ciabatta salotto', enabled: true },
@@ -27,8 +29,8 @@ const DEFAULT_PRIORITY_LIST = [
 const DEFAULT_CONFIG = {
   enabled: true,
   dryRun: false,
-  indoorWarningW: 2500,
-  indoorShedW: 2800,
+  indoorWarningW: 2800,
+  indoorShedW: 3000,
   mainBreakerShedW: 5600,
   persistSeconds: 15,
   cooldownBetweenShedsSeconds: 20,
@@ -69,8 +71,58 @@ class LoadSheddingService {
     this.lastWarningAt = null;
     this.lastWallboxCoordAt = null;
     this.lastShedById = new Map();
+    this.pendingShedCredits = new Map();
     this.compressorLockUntilByUnit = new Map();
     this.lastEvaluation = null;
+  }
+
+  _computePendingPhantomW(nowMs = Date.now()) {
+    let phantomW = 0;
+    const activeCredits = [];
+    if (!this.pendingShedCredits || this.pendingShedCredits.size === 0) {
+      return { phantomW: 0, activeCredits };
+    }
+    const list = this.getEffectivePriorityList();
+    for (const [id, credit] of this.pendingShedCredits.entries()) {
+      if (!credit || (nowMs - credit.shedAt) >= PENDING_SHED_CREDIT_TTL_MS) {
+        this.pendingShedCredits.delete(id);
+        continue;
+      }
+      const entry = list.find((item) => item.id === id);
+      if (!entry) {
+        this.pendingShedCredits.delete(id);
+        continue;
+      }
+      const st = this.resolveCandidateState(entry);
+      if (!st.active && st.powerW < 20) {
+        this.pendingShedCredits.delete(id);
+        continue;
+      }
+      const creditW = Math.min(credit.powerW, st.powerW > 0 ? st.powerW : credit.powerW);
+      phantomW += creditW;
+      activeCredits.push({
+        deviceId: credit.deviceId,
+        powerW: credit.powerW,
+        shedAt: credit.shedAt
+      });
+    }
+    return { phantomW: Math.round(phantomW), activeCredits };
+  }
+
+  _orderEligibleForMinimumShed(eligible, excessW) {
+    if (!Array.isArray(eligible) || eligible.length <= 1 || excessW <= 0) {
+      return eligible;
+    }
+    if (eligible[0].st.powerW >= excessW) {
+      return eligible;
+    }
+    if (eligible[0].st.powerW < MARGINAL_LOAD_MAX_W) {
+      const idx = eligible.findIndex((item, i) => i > 0 && item.st.powerW >= excessW);
+      if (idx > 0) {
+        return [eligible[idx], ...eligible.slice(0, idx), ...eligible.slice(idx + 1)];
+      }
+    }
+    return eligible;
   }
 
   isWithinNestActiveHours(nowMs = Date.now()) {
@@ -482,12 +534,33 @@ class LoadSheddingService {
       const notifier = this._dep('notifier');
       const nestCaster = this._dep('nestCaster');
 
-      const indoorOver = indoorLoadW >= this.config.indoorShedW;
-      const mainOver = mainMeterTotalW >= this.config.mainBreakerShedW;
+      const { phantomW } = forceDryRun ? { phantomW: 0 } : this._computePendingPhantomW(nowMs);
+      const effectiveIndoorLoadW = Math.max(0, indoorLoadW - phantomW);
+      const effectiveMainMeterTotalW = Math.max(0, mainMeterTotalW - phantomW);
+
+      if (
+        (indoorLoadW >= this.config.indoorShedW || mainMeterTotalW >= this.config.mainBreakerShedW) &&
+        effectiveIndoorLoadW < this.config.indoorShedW &&
+        effectiveMainMeterTotalW < this.config.mainBreakerShedW
+      ) {
+        this.overloadSinceAt = null;
+        const res = {
+          action: 'settling_after_shed',
+          phantomW,
+          effectiveIndoorLoadW,
+          effectiveMainMeterTotalW,
+          loads
+        };
+        this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        return res;
+      }
+
+      const indoorOver = effectiveIndoorLoadW >= this.config.indoorShedW;
+      const mainOver = effectiveMainMeterTotalW >= this.config.mainBreakerShedW;
 
       if (!indoorOver && !mainOver) {
         this.overloadSinceAt = null;
-        if (indoorLoadW >= this.config.indoorWarningW) {
+        if (effectiveIndoorLoadW >= this.config.indoorWarningW) {
           if (!this.lastWarningAt || (nowMs - this.lastWarningAt) >= WARNING_COOLDOWN_MS) {
             this.lastWarningAt = nowMs;
             if (typeof notifier?.send === 'function') {
@@ -495,7 +568,7 @@ class LoadSheddingService {
                 level: 'warning',
                 category: 'energy',
                 title: 'Pre-allarme Carico Elettrico',
-                message: `Carico casa a ${indoorLoadW} W (soglia pre-allarme ${this.config.indoorWarningW} W).`,
+                message: `Carico casa a ${effectiveIndoorLoadW} W (soglia pre-allarme ${this.config.indoorWarningW} W).`,
                 dedupKey: 'load-shedding-prewarning'
               }).catch(() => {});
             }
@@ -569,13 +642,18 @@ class LoadSheddingService {
         return res;
       }
 
+      const excessW = indoorOver
+        ? Math.max(0, effectiveIndoorLoadW - this.config.indoorShedW)
+        : Math.max(0, effectiveMainMeterTotalW - this.config.mainBreakerShedW);
+      const orderedEligible = this._orderEligibleForMinimumShed(eligible, excessW);
+
       const isDryRun = Boolean(this.config.dryRun || forceDryRun);
       const reason = indoorOver
-        ? `Quadro casa ${indoorLoadW}W >= ${this.config.indoorShedW}W`
-        : `Contatore generale ${mainMeterTotalW}W >= ${this.config.mainBreakerShedW}W`;
+        ? `Quadro casa ${effectiveIndoorLoadW}W >= ${this.config.indoorShedW}W`
+        : `Contatore generale ${effectiveMainMeterTotalW}W >= ${this.config.mainBreakerShedW}W`;
 
       if (isDryRun) {
-        const { entry: chosen, st: chosenState } = eligible[0];
+        const { entry: chosen, st: chosenState } = orderedEligible[0];
         const evt = {
           id: `shed_${nowMs}_${chosen.id}`,
           timestamp: new Date(nowMs).toISOString(),
@@ -585,12 +663,15 @@ class LoadSheddingService {
           kind: chosen.kind,
           powerW: chosenState.powerW,
           indoorLoadW,
+          effectiveIndoorLoadW,
           mainMeterTotalW,
+          excessW,
           reason
         };
         if (!forceDryRun) {
           this.lastShedAt = nowMs;
           this.lastShedById.set(chosen.id, nowMs);
+          this.overloadSinceAt = null;
         }
         await this._recordEvent(evt);
         if (typeof notifier?.send === 'function') {
@@ -613,7 +694,7 @@ class LoadSheddingService {
       let execRes = null;
       const errors = [];
 
-      for (const item of eligible) {
+      for (const item of orderedEligible) {
         try {
           execRes = await this._executeShedCommand(item.entry, nowMs);
           chosen = item.entry;
@@ -634,6 +715,13 @@ class LoadSheddingService {
 
       this.lastShedAt = nowMs;
       this.lastShedById.set(chosen.id, nowMs);
+      this.overloadSinceAt = null;
+      this.pendingShedCredits.set(chosen.id, {
+        deviceId: chosen.id,
+        powerW: chosenState.powerW,
+        shedAt: nowMs,
+        prevIndoorLoadW: indoorLoadW
+      });
 
       const canSpeakNow = this.config.announceOnNest !== false && this.isWithinNestActiveHours(nowMs);
       const nestSkippedReason = (this.config.announceOnNest !== false && !this.isWithinNestActiveHours(nowMs))
@@ -649,7 +737,9 @@ class LoadSheddingService {
         kind: chosen.kind,
         powerW: chosenState.powerW,
         indoorLoadW,
+        effectiveIndoorLoadW,
         mainMeterTotalW,
+        excessW,
         reason,
         command: execRes.command,
         nestAnnounced: Boolean(canSpeakNow && typeof nestCaster?.speak === 'function'),
@@ -671,9 +761,9 @@ class LoadSheddingService {
       }
 
       if (canSpeakNow && typeof nestCaster?.speak === 'function') {
-        const spokenW = indoorOver ? indoorLoadW : mainMeterTotalW;
+        const spokenW = indoorOver ? effectiveIndoorLoadW : effectiveMainMeterTotalW;
         const speech = `Attenzione, carico elettrico a ${spokenW} watt, oltre la soglia di sicurezza. Ho spento ${chosen.name} per evitare il distacco della corrente.`;
-        await nestCaster.speak(speech).catch(() => {});
+        Promise.resolve(nestCaster.speak(speech)).catch(() => {});
       }
 
       const res = { action: 'shed', event: evt, loads };
@@ -719,6 +809,7 @@ class LoadSheddingService {
     for (const [unitId, untilMs] of this.compressorLockUntilByUnit.entries()) {
       if (untilMs > now) lockEntries[unitId] = untilMs;
     }
+    const { activeCredits: pendingShedCredits } = this._computePendingPhantomW(now);
 
     return {
       enabled: Boolean(this.config.enabled),
@@ -731,6 +822,7 @@ class LoadSheddingService {
       events: this.events.slice(0, MAX_EVENTS),
       overloadSinceAt: this.overloadSinceAt,
       lastShedAt: this.lastShedAt,
+      pendingShedCredits,
       compressorLocks: lockEntries,
       lastEvaluation: this.lastEvaluation
     };

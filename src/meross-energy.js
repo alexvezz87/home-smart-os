@@ -15,6 +15,8 @@ class MerossEnergyService {
     this.devicesMap = new Map(); // uuid -> { device, def, electricity: null }
     this.metricsByName = new Map(); // normalized name -> { powerW, voltageV, currentA, updatedAt, uuid }
     this.relayStateByName = new Map(); // normalized name -> boolean (stato relè da togglex)
+    this.recentTurnOffAt = new Map(); // normalized name -> timestamp ms (grace anti-watt fantasma post-OFF)
+    this.turnOffGraceMs = 25000;
     this.rollingHistory = new Map(); // normalized name -> Array of { time, timestamp, powerW, voltageV }
     this.consumptionCache = new Map(); // deviceId -> { timestamp, data }
     this.lastAutoRestoreAt = new Map(); // deviceId/name -> timestamp ms (cooldown anti-loop Always-ON)
@@ -270,7 +272,19 @@ class MerossEnergyService {
             const relayOn = ch0.onoff === 1 || ch0.onoff === true;
             this.relayStateByName.set(normKey, relayOn);
             const existing = this.metricsByName.get(normKey);
-            if (existing) existing.isOn = relayOn;
+            if (existing) {
+              existing.isOn = relayOn;
+              if (relayOn === false) {
+                existing.powerW = 0;
+                existing.currentA = 0;
+              }
+            }
+            if (relayOn === true) {
+              const offAt = this.recentTurnOffAt.get(normKey);
+              if (!offAt || (Date.now() - offAt) >= 3000) {
+                this.recentTurnOffAt.delete(normKey);
+              }
+            }
             if (relayOn === false && this.isAlwaysOnProtectedPlug(name)) {
               this.enforceAlwaysOnPlug(deviceId, device, name, relayOn);
             }
@@ -287,19 +301,30 @@ class MerossEnergyService {
 
       if (res && res.electricity) {
         const el = res.electricity;
-        const powerW = el.power !== undefined ? +(el.power / 1000).toFixed(1) : 0;
+        let powerW = el.power !== undefined ? +(el.power / 1000).toFixed(1) : 0;
         const voltageV = el.voltage !== undefined ? +(el.voltage / 10).toFixed(1) : 0;
-        const currentA = el.current !== undefined ? +(el.current / 10000).toFixed(2) : 0;
+        let currentA = el.current !== undefined ? +(el.current / 10000).toFixed(2) : 0;
 
         const nowMs = Date.now();
         const knownRelay = this.relayStateByName.get(normKey);
+        const offAt = this.recentTurnOffAt.get(normKey);
+        const inTurnOffGrace = Boolean(offAt && (nowMs - offAt) < this.turnOffGraceMs);
+        if (offAt && !inTurnOffGrace) {
+          this.recentTurnOffAt.delete(normKey);
+        }
+        let isOn = typeof knownRelay === 'boolean' ? knownRelay : (el.power !== undefined ? powerW > 0.1 : false);
+        if (knownRelay === false || inTurnOffGrace) {
+          powerW = 0;
+          currentA = 0;
+          isOn = false;
+        }
         const data = {
           name,
           uuid: deviceId,
           powerW,
           voltageV,
           currentA,
-          isOn: typeof knownRelay === 'boolean' ? knownRelay : (el.power !== undefined ? powerW > 0.1 : false),
+          isOn,
           updatedAt: nowMs
         };
 
@@ -438,9 +463,10 @@ class MerossEnergyService {
     let totalW = 0;
     const activeHeavy = [];
     for (const m of this.metricsByName.values()) {
-      totalW += m.powerW || 0;
-      if (m.powerW > 150) {
-        activeHeavy.push(`${m.name} (${m.powerW}W)`);
+      const effectivePowerW = m?.isOn === false ? 0 : (Number(m?.powerW) || 0);
+      totalW += effectivePowerW;
+      if (effectivePowerW > 150) {
+        activeHeavy.push(`${m.name} (${effectivePowerW}W)`);
       }
     }
 
@@ -539,28 +565,29 @@ class MerossEnergyService {
     let standbyWatts = 0;
 
     for (const m of this.metricsByName.values()) {
-      totalWatts += m.powerW || 0;
+      const effectivePowerW = m?.isOn === false ? 0 : (Number(m?.powerW) || 0);
+      totalWatts += effectivePowerW;
       const isProtected = this.isAlwaysOnProtectedPlug(m.name);
-      const isOvenClock = this.isOvenPlug(m.name) && (m.powerW || 0) <= 3;
-      const isVampire = (isProtected || isOvenClock) ? false : (m.powerW > 0.4 && m.powerW <= 18);
+      const isOvenClock = this.isOvenPlug(m.name) && effectivePowerW <= 3;
+      const isVampire = (isProtected || isOvenClock) ? false : (effectivePowerW > 0.4 && effectivePowerW <= 18);
       if (isVampire) {
-        standbyWatts += m.powerW;
+        standbyWatts += effectivePowerW;
       }
 
-      const annualStandbyKwh = +((m.powerW * 24 * 365) / 1000).toFixed(1);
+      const annualStandbyKwh = +((effectivePowerW * 24 * 365) / 1000).toFixed(1);
       const annualStandbyEur = +(annualStandbyKwh * 0.25).toFixed(2);
 
       plugs.push({
         name: m.name,
         uuid: m.uuid,
-        powerW: m.powerW,
+        powerW: effectivePowerW,
         voltageV: m.voltageV,
-        currentA: m.currentA,
-        isOn: typeof m.isOn === 'boolean' ? m.isOn : (m.powerW > 0.1),
+        currentA: m?.isOn === false ? 0 : m.currentA,
+        isOn: typeof m.isOn === 'boolean' ? m.isOn : (effectivePowerW > 0.1),
         alwaysOn: isProtected,
         powerCutProtected: isProtected,
         isStandbyVampire: isVampire,
-        hourlyCostEur: +((m.powerW / 1000) * tariff.priceKwh).toFixed(4),
+        hourlyCostEur: +((effectivePowerW / 1000) * tariff.priceKwh).toFixed(4),
         annualProjectionEur: annualStandbyEur,
         updatedAt: m.updatedAt
       });
@@ -1341,6 +1368,11 @@ class MerossEnergyService {
       });
       const matchedUuid = partialMatch.def?.uuid || Array.from(this.devicesMap.entries()).find(([, v]) => v === partialMatch)?.[0] || null;
       this.relayStateByName.set(devName, Boolean(targetState));
+      if (!targetState) {
+        this.recentTurnOffAt.set(devName, Date.now());
+      } else {
+        this.recentTurnOffAt.delete(devName);
+      }
       const m = this.metricsByName.get(devName);
       if (m) {
         m.isOn = Boolean(targetState);
@@ -1373,7 +1405,8 @@ class MerossEnergyService {
   _computeTotalPowerW() {
     let total = 0;
     for (const m of this.metricsByName.values()) {
-      total += Number(m?.powerW) || 0;
+      const effectivePowerW = m?.isOn === false ? 0 : (Number(m?.powerW) || 0);
+      total += effectivePowerW;
     }
     return +total.toFixed(1);
   }
