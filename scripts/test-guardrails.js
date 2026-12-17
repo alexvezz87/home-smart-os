@@ -13673,6 +13673,59 @@ test('#315 enrichDevices totalWatts usa intelligence.totalWatts e mergeIntoEnerg
   assert.equal(enriched.energySummary.meterGuard.currentW, 19.6);
 });
 
+test('#328 ONVIF Events: skip GHB/porta 8000, stop su errore getTime e nessun teardown su socket hang up se terminationTime valida', async () => {
+  const EventEmitter = require('events');
+  const onvifProvider = require('../src/security/camera-ptz-onvif.provider');
+
+  // 1. GHB / Baby Monitor (porta 8000) escluso da ONVIF Events
+  assert.equal(onvifProvider.supportsOnvifEvents({ id: 'baby', model: 'GHB BABY6T 2K', onvifPort: 8000 }), false);
+  assert.equal(onvifProvider.supportsOnvifEvents({ id: 'salone', model: 'Tapo C250 4K', onvifPort: 2020 }), true);
+
+  let createCalls = 0;
+  const createdCams = [];
+  const camSalone = {
+    id: 'cam-salone-328',
+    name: 'Salone 4k',
+    room: 'Salone',
+    ip: '192.0.2.162',
+    user: 'tester',
+    password: 'secret',
+    online: true
+  };
+
+  const mockCtx = {
+    ...onvifProvider,
+    cameras: { [camSalone.id]: camSalone },
+    _eventPollingStarted: true,
+    _onvifCams: {},
+    checkCameraReachable: async () => true,
+    getOnvifCam: async (c) => {
+      const key = `${c.ip}:${c.user}`;
+      if (mockCtx._onvifCams[key]) return mockCtx._onvifCams[key];
+      createCalls++;
+      const emitter = new EventEmitter();
+      emitter.events = { terminationTime: new Date(Date.now() + 120000) };
+      mockCtx._onvifCams[key] = emitter;
+      createdCams.push(emitter);
+      return emitter;
+    }
+  };
+
+  await mockCtx.attachCameraEventWatcher(camSalone);
+  assert.equal(createCalls, 1);
+
+  // 2. socket hang up fisiologico con terminationTime futura -> NON ricrea il client
+  createdCams[0].emit('eventsError', new Error('socket hang up'));
+  await mockCtx.refreshCamerasReachability();
+  assert.equal(createCalls, 1, 'socket hang up con terminationTime valida non deve forzare teardown');
+
+  // 3. Errore reading getTime -> marca _onvifEventsUnsupported e non fa retry
+  createdCams[0].emit('eventsError', new Error("Cannot read properties of undefined (reading 'getTime')"));
+  assert.equal(camSalone._onvifEventsUnsupported, true);
+  await mockCtx.refreshCamerasReachability();
+  assert.equal(createCalls, 1, 'camera con errore getTime non deve più tentare recovery ONVIF Events');
+});
+
 test('#316 Auto-Restore post-comfort (getScheduledProgramSetpoint, TTL expiry, resetComfortAndRebalance), stima 1000W Salone, blocco Dyson su entrambi gli split e bypass noOtherHeat >=6.0C', async () => {
   const { ClimateOptimizer } = require('../src/climate-optimizer');
   const iliadboxClient = require('../src/iliadbox-client');
