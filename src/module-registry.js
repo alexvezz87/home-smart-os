@@ -212,6 +212,21 @@ const MODULES_CATALOG = [
     adminCard: 'dolomiti-bills'
   },
   {
+    id: 'load_shedding',
+    name: 'Load Shedding Dual-Breaker (3kW / 6kW)',
+    description: 'Controllo attivo carichi elettrici e taglio automatico anti-distacco su quadro casa 3 kW e contatore 6 kW.',
+    icon: 'fa-shield-bolt',
+    group: 'energy',
+    tier: 'ecosystem',
+    toggleable: true,
+    pins: [],
+    serviceStatusIds: ['load_shedding'],
+    aiTools: [],
+    serviceKeys: ['loadShedding'],
+    adminTab: 'energy',
+    adminCard: 'load-shedding'
+  },
+  {
     id: 'volvo_ev',
     name: 'Volvo EX30 Connected',
     description: 'Telemetria SoC, autonomia, climatizzazione remota, diario viaggi, mappa EV e presenza spaziale in Box Auto (Pin #57).',

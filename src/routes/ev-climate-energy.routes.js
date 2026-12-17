@@ -915,4 +915,36 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
       res.status(404).json({ success: false, error: error.message });
     }
   });
+
+  // 1f. Load Shedding Attivo Dual-Breaker (#277)
+  app.get('/api/load-shedding/status', (req, res) => {
+    if (!services.loadShedding) {
+      return res.status(503).json({ success: false, error: 'LoadSheddingService non inizializzato' });
+    }
+    res.json({ success: true, data: services.loadShedding.getStatus() });
+  });
+
+  app.post('/api/load-shedding/config', async (req, res) => {
+    try {
+      if (!services.loadShedding) {
+        return res.status(503).json({ success: false, error: 'LoadSheddingService non inizializzato' });
+      }
+      const data = await services.loadShedding.updateConfig(req.body || {});
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/load-shedding/simulate', async (req, res) => {
+    try {
+      if (!services.loadShedding) {
+        return res.status(503).json({ success: false, error: 'LoadSheddingService non inizializzato' });
+      }
+      const result = await services.loadShedding.testShedDryRun();
+      res.json({ success: true, result, data: services.loadShedding.getStatus() });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
 };

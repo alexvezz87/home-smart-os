@@ -161,6 +161,7 @@ Object.assign(window.AdminManager.prototype, {
 
   renderEnergyPane(data) {
     const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
+    const loadSheddingMarkup = modOn('load_shedding') ? this.renderLoadSheddingPane(data) : '';
     const merossMarkup = modOn('meross_plugs') ? this.renderPlugsPane(data) : '';
     const shellyMarkup = modOn('shelly_energy') ? this.renderShellyGen3Pane(data) : '';
     const dolomitiMarkup = modOn('dolomiti_bills') ? `
@@ -182,7 +183,108 @@ Object.assign(window.AdminManager.prototype, {
         </div>
       </div>
     ` : '';
-    return `<div class="space-y-5">${merossMarkup}${shellyMarkup}${dolomitiMarkup}</div>`;
+    return `<div class="space-y-5">${loadSheddingMarkup}${merossMarkup}${shellyMarkup}${dolomitiMarkup}</div>`;
+  },
+
+  renderLoadSheddingPane() {
+    setTimeout(() => {
+      if (typeof window.loadLoadSheddingPanel === 'function') window.loadLoadSheddingPanel();
+    }, 0);
+    return `
+      <div data-admin-card="load-shedding" class="glass-card rounded-2xl p-6 border border-rose-500/25 space-y-5 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center justify-center text-2xl">
+              <i class="fa-solid fa-shield-halved"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-base font-bold text-white tracking-tight">Load Shedding Dual-Breaker (3 kW / 6 kW)</h3>
+                <span id="ls-state-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">Caricamento...</span>
+              </div>
+              <p class="text-xs text-slate-400">Controllo carichi e taglio automatico anti-distacco con protezione Always-ON e annuncio Google Nest</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-4 text-right">
+            <div>
+              <span class="text-[11px] text-slate-400 block">Carico Casa</span>
+              <span id="ls-indoor-w" class="text-xl font-black text-amber-300 font-mono">0 W</span>
+            </div>
+            <div>
+              <span class="text-[11px] text-slate-400 block">Contatore Generale</span>
+              <span id="ls-main-w" class="text-xl font-black text-cyan-300 font-mono">0 W</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Pre-allarme Casa (W)</label>
+            <input id="ls-cfg-warning-w" type="number" min="500" max="5000" value="2500" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Taglio Casa 3kW (W)</label>
+            <input id="ls-cfg-indoor-shed-w" type="number" min="1000" max="6000" value="2800" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Taglio Generale 6kW (W)</label>
+            <input id="ls-cfg-main-shed-w" type="number" min="2000" max="10000" value="5600" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Anti-spunto (s)</label>
+            <input id="ls-cfg-persist-s" type="number" min="0" max="120" value="15" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Cooldown tagli (s)</label>
+            <input id="ls-cfg-cooldown-s" type="number" min="5" max="300" value="20" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Soglia minima (W)</label>
+            <input id="ls-cfg-min-w" type="number" min="10" max="1000" value="80" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+        </div>
+
+        <div class="flex items-center flex-wrap gap-5 text-xs text-slate-300">
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input id="ls-cfg-enabled" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+            <span class="font-semibold text-white">Attivo</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input id="ls-cfg-dryrun" type="checkbox" class="rounded border-slate-600 bg-slate-950" />
+            <span>Modalità Simulazione (Dry-Run)</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input id="ls-cfg-nest" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+            <span>Annuncio Vocale Google Nest</span>
+          </label>
+        </div>
+
+        <div class="space-y-2">
+          <div class="text-xs font-bold text-slate-200 uppercase tracking-wider">Ordine di Priorità Taglio (dal primo sacrificabile)</div>
+          <div id="ls-priority-list" class="space-y-1.5 max-h-72 overflow-y-auto pr-1 text-xs text-slate-300">
+            Caricamento lista priorità...
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between flex-wrap gap-3 pt-1">
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="window.simulateLoadShedding?.()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 text-xs font-semibold">
+              <i class="fa-solid fa-flask mr-1"></i>Simula Ora
+            </button>
+            <button type="button" onclick="window.saveLoadSheddingConfig?.()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">
+              <i class="fa-solid fa-floppy-disk mr-1"></i>Salva Regole
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-2 border-t border-slate-800 pt-3">
+          <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Ultimi Interventi Registrati</div>
+          <div id="ls-events-list" class="space-y-1 text-xs text-slate-400">
+            Nessun intervento registrato.
+          </div>
+        </div>
+      </div>
+    `;
   },
 
   renderShellyGen3Pane() {
@@ -1148,5 +1250,174 @@ window.toggleShellyGen3Device = async function(deviceId, turnOn) {
     await window.loadShellyGen3Panel();
   } catch (err) {
     if (typeof showToast === 'function') showToast(`Errore toggle Shelly: ${err.message}`, 'error');
+  }
+};
+
+window._lsStateCache = null;
+
+window.renderLoadSheddingPriorityList = function() {
+  const container = document.getElementById('ls-priority-list');
+  const st = window._lsStateCache;
+  if (!container || !st) return;
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const list = Array.isArray(st.config?.priorityList) ? st.config.priorityList : [];
+  const liveById = new Map((st.candidates || []).map((c) => [c.id, c]));
+
+  if (list.length === 0) {
+    container.innerHTML = '<div class="text-slate-500">Nessun dispositivo in lista priorità.</div>';
+    return;
+  }
+
+  container.innerHTML = list.map((item, idx) => {
+    const live = liveById.get(item.id) || {};
+    const powerW = Math.round(Number(live.livePowerW || 0));
+    const isProt = Boolean(live.protected);
+    const powerBadge = powerW > 0
+      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">${powerW} W</span>`
+      : `<span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-800 text-slate-400 border border-slate-700">0 W</span>`;
+    const protBadge = isProt
+      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Always-ON</span>`
+      : '';
+    return `
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/70 border border-slate-800">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="text-[10px] font-mono text-slate-500 w-5">#${idx + 1}</span>
+          <input type="checkbox" ${item.enabled !== false ? 'checked' : ''} onchange="window.toggleLoadSheddingPriority(${idx}, this.checked)" class="rounded border-slate-600 bg-slate-950" />
+          <div class="truncate">
+            <span class="font-semibold text-white">${esc(item.name)}</span>
+            ${item.room ? `<span class="text-[11px] text-slate-400 ml-1">(${esc(item.room)})</span>` : ''}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${protBadge}
+          ${powerBadge}
+          <button type="button" onclick="window.moveLoadSheddingPriority(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-200">↑</button>
+          <button type="button" onclick="window.moveLoadSheddingPriority(${idx}, 1)" ${idx === list.length - 1 ? 'disabled' : ''} class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-200">↓</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+};
+
+window.moveLoadSheddingPriority = function(idx, dir) {
+  const list = window._lsStateCache?.config?.priorityList;
+  if (!Array.isArray(list)) return;
+  const target = idx + dir;
+  if (target < 0 || target >= list.length) return;
+  const [moved] = list.splice(idx, 1);
+  list.splice(target, 0, moved);
+  window.renderLoadSheddingPriorityList();
+};
+
+window.toggleLoadSheddingPriority = function(idx, enabled) {
+  const list = window._lsStateCache?.config?.priorityList;
+  if (!Array.isArray(list) || !list[idx]) return;
+  list[idx].enabled = Boolean(enabled);
+};
+
+window.loadLoadSheddingPanel = async function() {
+  try {
+    const json = await fetch('/api/load-shedding/status').then((r) => r.json());
+    if (!json.success || !json.data) return;
+    const st = json.data;
+    window._lsStateCache = st;
+
+    const badge = document.getElementById('ls-state-badge');
+    if (badge) {
+      const map = {
+        active: ['Attivo', 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'],
+        dry_run: ['Simulazione (Dry-Run)', 'bg-amber-500/15 text-amber-300 border-amber-500/30'],
+        paused: ['In pausa', 'bg-slate-800 text-slate-400 border-slate-700'],
+        disabled: ['Disabilitato', 'bg-rose-500/15 text-rose-300 border-rose-500/30']
+      };
+      const [label, cls] = map[st.state] || map.active;
+      badge.textContent = label;
+      badge.className = `px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${cls}`;
+    }
+
+    const indoorEl = document.getElementById('ls-indoor-w');
+    const mainEl = document.getElementById('ls-main-w');
+    if (indoorEl) indoorEl.textContent = `${Math.round(st.loads?.indoorLoadW || 0)} W`;
+    if (mainEl) mainEl.textContent = `${Math.round(st.loads?.mainMeterTotalW || 0)} W`;
+
+    const cfg = st.config || {};
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+    setVal('ls-cfg-warning-w', cfg.indoorWarningW ?? 2500);
+    setVal('ls-cfg-indoor-shed-w', cfg.indoorShedW ?? 2800);
+    setVal('ls-cfg-main-shed-w', cfg.mainBreakerShedW ?? 5600);
+    setVal('ls-cfg-persist-s', cfg.persistSeconds ?? 15);
+    setVal('ls-cfg-cooldown-s', cfg.cooldownBetweenShedsSeconds ?? 20);
+    setVal('ls-cfg-min-w', cfg.minDevicePowerW ?? 80);
+    setChk('ls-cfg-enabled', cfg.enabled !== false);
+    setChk('ls-cfg-dryrun', Boolean(cfg.dryRun));
+    setChk('ls-cfg-nest', cfg.announceOnNest !== false);
+
+    window.renderLoadSheddingPriorityList();
+
+    const evEl = document.getElementById('ls-events-list');
+    if (evEl) {
+      const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const evs = Array.isArray(st.events) ? st.events.slice(0, 8) : [];
+      evEl.innerHTML = evs.length === 0
+        ? '<div class="text-slate-500">Nessun intervento registrato.</div>'
+        : evs.map((e) => `
+          <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900/50 border border-slate-800/80">
+            <div>
+              <span class="font-bold ${e.simulated ? 'text-amber-300' : 'text-rose-300'}">${e.simulated ? '[SIM]' : '[TAGLIO]'}</span>
+              <span class="text-white font-semibold ml-1">${esc(e.deviceName)}</span>
+              <span class="text-slate-400 ml-1">(${Math.round(e.powerW || 0)} W · ${esc(e.reason)})</span>
+            </div>
+            <span class="text-[10px] font-mono text-slate-500 shrink-0">${esc(new Date(e.timestamp).toLocaleString('it-IT'))}</span>
+          </div>
+        `).join('');
+    }
+  } catch (_) {}
+};
+
+window.saveLoadSheddingConfig = async function() {
+  const num = (id, fb) => Number(document.getElementById(id)?.value ?? fb);
+  const chk = (id) => Boolean(document.getElementById(id)?.checked);
+  const payload = {
+    enabled: chk('ls-cfg-enabled'),
+    dryRun: chk('ls-cfg-dryrun'),
+    announceOnNest: chk('ls-cfg-nest'),
+    indoorWarningW: num('ls-cfg-warning-w', 2500),
+    indoorShedW: num('ls-cfg-indoor-shed-w', 2800),
+    mainBreakerShedW: num('ls-cfg-main-shed-w', 5600),
+    persistSeconds: num('ls-cfg-persist-s', 15),
+    cooldownBetweenShedsSeconds: num('ls-cfg-cooldown-s', 20),
+    minDevicePowerW: num('ls-cfg-min-w', 80),
+    priorityList: window._lsStateCache?.config?.priorityList
+  };
+  try {
+    const json = await fetch('/api/load-shedding/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then((r) => r.json());
+    if (!json.success) throw new Error(json.error || 'Salvataggio fallito');
+    if (typeof showToast === 'function') showToast('✅ Regole Load Shedding salvate', 'success');
+    await window.loadLoadSheddingPanel();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore salvataggio Load Shedding: ${err.message}`, 'error');
+  }
+};
+
+window.simulateLoadShedding = async function() {
+  try {
+    const json = await fetch('/api/load-shedding/simulate', { method: 'POST' }).then((r) => r.json());
+    if (!json.success) throw new Error(json.error || 'Simulazione fallita');
+    const act = json.result?.action || 'nominal';
+    const nextCand = json.result?.nextCandidate;
+    const msg = act === 'simulated_shed'
+      ? `🧪 Simulazione: verrebbe spento ${json.result?.event?.deviceName} (${json.result?.event?.powerW} W)`
+      : nextCand
+        ? `🧪 Simulazione: carico nominale — prossimo candidato attivo: ${nextCand.name} (${nextCand.powerW} W)`
+        : `🧪 Simulazione completata: stato ${act} (nessun carico attivo sacrificabile)`;
+    if (typeof showToast === 'function') showToast(msg, 'info');
+    await window.loadLoadSheddingPanel();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore simulazione: ${err.message}`, 'error');
   }
 };

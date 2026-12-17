@@ -349,6 +349,14 @@ Per abilitare lo sviluppo di nuove viste reattive senza riscritture traumatiche 
   - `AGENTS.md` (§5) e `DEVELOPMENT.md` (§8, §10) impongono che ogni nuovo dispositivo, Pin, servizio di stato, tool AI o card Admin (`data-admin-card`) sia censito in `src/module-registry.js` e in `frontend/src/constants/adminSearchCatalog.js`.
   - `scripts/test-guardrails.js` esegue automaticamente in CI/test la verifica bloccante di **100% Pin Coverage** (58/58, inclusa pertinenza Box Auto `#57`/`#58`), **100% ServiceStatus Coverage** (zero servizi orfani) e **100% Admin Card & Search Catalog Coverage** (allineamento tra `data-admin-card`, `ADMIN_SEARCH_CATALOG` e `MODULES_CATALOG`).
 
+---
+
+## 16. Persistenza & Architettura `LoadSheddingService` (`#277`)
+- **Chiavi TiDB Cloud (`kv_store`)**:
+  - `load-shedding-config`: soglie `indoorWarningW` (`2500`), `indoorShedW` (`2800`), `mainBreakerShedW` (`5600`), `persistSeconds` (`15`), `cooldownBetweenShedsSeconds` (`20`), `compressorLockMinutes` (`5`), `minDevicePowerW` (`80`), `dryRun`, `announceOnNest` e `priorityList` ordinabile.
+  - `load-shedding-events`: ring-buffer persistito degli ultimi `30` interventi reali o simulati (`dryRun`).
+- **Route & SSE**: endpoint `/api/load-shedding/status`, `/api/load-shedding/config` e `/api/load-shedding/simulate` in `src/routes/ev-climate-energy.routes.js`; evento `energy:load_shed` in `PUSH_EVENTS` (`src/routes/admin-system.routes.js`); modulo `load_shedding` in `src/module-registry.js` e servizio `load_shedding` in `src/service-status.js`.
+
 
 
 

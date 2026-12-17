@@ -290,6 +290,34 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const lsSvc = modules.loadShedding;
+  const lsSt = safeCall(() => lsSvc?.getStatus?.(), null);
+  let lsStatus = 'degraded';
+  let lsDetail = 'Load Shedding non inizializzato';
+  if (lsSt) {
+    if (lsSt.paused) {
+      lsStatus = 'degraded';
+      lsDetail = 'Modulo in pausa';
+    } else if (!lsSt.enabled) {
+      lsStatus = 'degraded';
+      lsDetail = 'Protezione carichi disabilitata';
+    } else if (lsSt.dryRun) {
+      lsStatus = 'degraded';
+      lsDetail = `Modalità Simulazione (Dry-Run) · Casa ${lsSt.loads?.indoorLoadW || 0}W`;
+    } else {
+      lsStatus = 'operational';
+      lsDetail = `Attivo · Casa ${lsSt.loads?.indoorLoadW || 0}W / Contatore ${lsSt.loads?.mainMeterTotalW || 0}W`;
+    }
+  }
+  services.push({
+    id: 'load_shedding',
+    category: 'lan',
+    name: 'Load Shedding Dual-Breaker',
+    status: lsStatus,
+    detail: lsDetail,
+    actionArea: 'admin'
+  });
+
   const bthomeSvc = modules.shellyBthome;
   const bthomeSt = safeCall(() => bthomeSvc?.getStatus?.(), null);
   let bthomeStatus = 'degraded';
