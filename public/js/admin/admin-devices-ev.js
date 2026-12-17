@@ -257,6 +257,13 @@ Object.assign(window.AdminManager.prototype, {
             <input id="ls-cfg-nest" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
             <span>Annuncio Vocale Google Nest</span>
           </label>
+          <div class="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span>Dalle h</span>
+            <input id="ls-cfg-nest-start-h" type="number" min="0" max="23" value="8" class="w-14 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-center" />
+            <span>alle h</span>
+            <input id="ls-cfg-nest-end-h" type="number" min="0" max="23" value="20" class="w-14 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-center" />
+            <span class="text-slate-500">(notte silenzioso)</span>
+          </div>
         </div>
 
         <div class="space-y-2">
@@ -1352,6 +1359,8 @@ window.loadLoadSheddingPanel = async function() {
     setChk('ls-cfg-enabled', cfg.enabled !== false);
     setChk('ls-cfg-dryrun', Boolean(cfg.dryRun));
     setChk('ls-cfg-nest', cfg.announceOnNest !== false);
+    setVal('ls-cfg-nest-start-h', cfg.nestActiveStartHour ?? 8);
+    setVal('ls-cfg-nest-end-h', cfg.nestActiveEndHour ?? 20);
 
     window.renderLoadSheddingPriorityList();
 
@@ -1382,6 +1391,8 @@ window.saveLoadSheddingConfig = async function() {
     enabled: chk('ls-cfg-enabled'),
     dryRun: chk('ls-cfg-dryrun'),
     announceOnNest: chk('ls-cfg-nest'),
+    nestActiveStartHour: num('ls-cfg-nest-start-h', 8),
+    nestActiveEndHour: num('ls-cfg-nest-end-h', 20),
     indoorWarningW: num('ls-cfg-warning-w', 2500),
     indoorShedW: num('ls-cfg-indoor-shed-w', 2800),
     mainBreakerShedW: num('ls-cfg-main-shed-w', 5600),

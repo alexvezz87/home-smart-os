@@ -35,6 +35,9 @@ const DEFAULT_CONFIG = {
   compressorLockMinutes: 5,
   minDevicePowerW: 80,
   announceOnNest: true,
+  nestActiveStartHour: 8,
+  nestActiveEndHour: 20,
+  nestTimeZone: 'Europe/Rome',
   priorityList: DEFAULT_PRIORITY_LIST
 };
 
@@ -68,6 +71,27 @@ class LoadSheddingService {
     this.lastShedById = new Map();
     this.compressorLockUntilByUnit = new Map();
     this.lastEvaluation = null;
+  }
+
+  isWithinNestActiveHours(nowMs = Date.now()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: this.config.nestTimeZone || 'Europe/Rome',
+        hour: '2-digit',
+        hour12: false
+      }).formatToParts(new Date(nowMs));
+      const hourStr = parts.find((p) => p.type === 'hour')?.value || '12';
+      const hour = Number(hourStr) % 24;
+      const startH = Number(this.config.nestActiveStartHour ?? 8);
+      const endH = Number(this.config.nestActiveEndHour ?? 20);
+      if (startH === endH) return true;
+      if (startH < endH) {
+        return hour >= startH && hour < endH;
+      }
+      return hour >= startH || hour < endH;
+    } catch (_) {
+      return true;
+    }
   }
 
   _dep(key) {
@@ -104,6 +128,9 @@ class LoadSheddingService {
       compressorLockMinutes: clampNum(src.compressorLockMinutes, cur.compressorLockMinutes ?? DEFAULT_CONFIG.compressorLockMinutes, 1, 30),
       minDevicePowerW: clampNum(src.minDevicePowerW, cur.minDevicePowerW ?? DEFAULT_CONFIG.minDevicePowerW, 10, 1000),
       announceOnNest: src.announceOnNest !== undefined ? Boolean(src.announceOnNest) : (cur.announceOnNest !== false),
+      nestActiveStartHour: clampNum(src.nestActiveStartHour, cur.nestActiveStartHour ?? DEFAULT_CONFIG.nestActiveStartHour, 0, 23),
+      nestActiveEndHour: clampNum(src.nestActiveEndHour, cur.nestActiveEndHour ?? DEFAULT_CONFIG.nestActiveEndHour, 0, 23),
+      nestTimeZone: String(src.nestTimeZone || cur.nestTimeZone || DEFAULT_CONFIG.nestTimeZone).trim() || 'Europe/Rome',
       priorityList
     };
   }
@@ -608,6 +635,11 @@ class LoadSheddingService {
       this.lastShedAt = nowMs;
       this.lastShedById.set(chosen.id, nowMs);
 
+      const canSpeakNow = this.config.announceOnNest !== false && this.isWithinNestActiveHours(nowMs);
+      const nestSkippedReason = (this.config.announceOnNest !== false && !this.isWithinNestActiveHours(nowMs))
+        ? 'quiet_hours'
+        : null;
+
       const evt = {
         id: `shed_${nowMs}_${chosen.id}`,
         timestamp: new Date(nowMs).toISOString(),
@@ -619,7 +651,9 @@ class LoadSheddingService {
         indoorLoadW,
         mainMeterTotalW,
         reason,
-        command: execRes.command
+        command: execRes.command,
+        nestAnnounced: Boolean(canSpeakNow && typeof nestCaster?.speak === 'function'),
+        ...(nestSkippedReason ? { nestSkippedReason } : {})
       };
       await this._recordEvent(evt);
 
@@ -636,7 +670,7 @@ class LoadSheddingService {
         }).catch(() => {});
       }
 
-      if (this.config.announceOnNest !== false && typeof nestCaster?.speak === 'function') {
+      if (canSpeakNow && typeof nestCaster?.speak === 'function') {
         const spokenW = indoorOver ? indoorLoadW : mainMeterTotalW;
         const speech = `Attenzione, carico elettrico a ${spokenW} watt, oltre la soglia di sicurezza. Ho spento ${chosen.name} per evitare il distacco della corrente.`;
         await nestCaster.speak(speech).catch(() => {});

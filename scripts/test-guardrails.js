@@ -14662,10 +14662,10 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
     };
   };
 
-  // 1. Finestra anti-spunto 15s + Spegnimento sicuro Dyson + Nest + Notifier
+  // 1. Finestra anti-spunto 15s + Spegnimento sicuro Dyson + Nest diurno (14:00 Europe/Rome) + Notifier
   {
     const h = buildHarness();
-    const t0 = 1_700_000_000_000;
+    const t0 = Date.parse('2026-12-17T14:00:00+01:00');
     const r1 = await h.svc.evaluate(t0);
     assert.equal(r1.action, 'waiting_persist');
     assert.equal(h.calls.dyson.length, 0);
@@ -14677,6 +14677,7 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
     const r3 = await h.svc.evaluate(t0 + 15_000);
     assert.equal(r3.action, 'shed');
     assert.equal(r3.event.deviceId, 'dyson_hp11');
+    assert.equal(r3.event.nestAnnounced, true);
     assert.equal(h.calls.dyson.length, 1);
     assert.deepEqual(h.calls.dyson[0], { heatMode: false, power: false });
     assert.equal(h.calls.meross.some((m) => m.name === 'Spina Dyson'), false, 'Mai spegnere la Spina Dyson a caldo');
@@ -14759,6 +14760,21 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
     assert.equal(res.action, 'shed');
     assert.equal(res.event.deviceId, 'haier_cameretta');
     assert.equal(h.calls.haier.length, 1);
+  }
+
+  // 6b. Fascia silenziosa notturna (#330): dopo le 20:00 e di notte (03:00) taglia e notifica ma Nest resta zitto
+  {
+    for (const tsIso of ['2026-12-17T20:05:00+01:00', '2026-12-18T03:00:00+01:00']) {
+      const h = buildHarness();
+      const t0 = Date.parse(tsIso);
+      await h.svc.evaluate(t0);
+      const res = await h.svc.evaluate(t0 + 16_000);
+      assert.equal(res.action, 'shed');
+      assert.equal(res.event.nestAnnounced, false);
+      assert.equal(res.event.nestSkippedReason, 'quiet_hours');
+      assert.equal(h.calls.nest.length, 0, `Nest deve stare zitto alle ${tsIso}`);
+      assert.ok(h.calls.notifier.some((n) => n.level === 'critical'), 'Notifica silenziosa app/Telegram sempre attiva');
+    }
   }
 
   // 7. Conformita #244: pause()/resume(), ModuleRegistry, ServiceStatus, adminSearchCatalog
