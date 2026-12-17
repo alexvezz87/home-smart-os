@@ -525,9 +525,11 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   const ironDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.7 });
   const glassWinMat = new THREE.MeshStandardMaterial({
     color: 0xbae6fd,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.22,
     roughness: 0.15,
     transparent: true,
-    opacity: 0.42
+    opacity: 0.58
   });
   const curtainBeigeMat = new THREE.MeshStandardMaterial({
     color: 0xc9b99b,
@@ -582,29 +584,29 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   // 1. RIVESTIMENTI PARETI (Verde Ottanio #0a4c56 vs Bianco Caldo #f3f1eb)
   // =========================================================================
   // Parete Ovest (x = 240 + 4.6 = 244.6, y = 55..320) -> 100% Verde Ottanio + battiscopa noce + filettatura bianca
-  placeBottomPivotedBoxSvg(sides.west.lowerCladding, 243.5, 58, 245.5, 316, 74, tealWallMat);
-  placeBottomPivotedBoxSvg(sides.west.lowerCladding, 245.4, 58, 246.2, 316, 5, walnutMat);
-  placeBoxSvg(sides.west.upperGroup, 243.5, 58, 245.5, 316, 74, 135, tealWallMat, false);
-  placeBoxSvg(sides.west.upperGroup, 243.5, 58, 245.5, 316, 135, 137, warmWhiteMat, false);
+  placeBottomPivotedBoxSvg(sides.west.lowerCladding, 244.2, 59.5, 245.8, 314.2, 74, tealWallMat);
+  placeBottomPivotedBoxSvg(sides.west.lowerCladding, 245.8, 59.5, 246.5, 314.2, 5, walnutMat);
+  placeBoxSvg(sides.west.upperGroup, 244.2, 59.5, 245.8, 314.2, 74, 135, tealWallMat, false);
+  placeBoxSvg(sides.west.upperGroup, 244.2, 59.5, 245.8, 314.2, 135, 137, warmWhiteMat, false);
 
-  // Parete Nord (y = 55 + 4.6 = 59.6, x = 240..530)
-  // Fascia sinistra (240..274) + pilastro centrale (338..418) -> Verde Ottanio
-  placeBottomPivotedBoxSvg(sides.north.lowerCladding, 244, 58.5, 274, 60.5, 74, tealWallMat);
-  placeBoxSvg(sides.north.upperGroup, 244, 58.5, 274, 60.5, 74, 135, tealWallMat, false);
-  placeBoxSvg(sides.north.upperGroup, 244, 58.5, 274, 60.5, 135, 137, warmWhiteMat, false);
+  // Parete Nord (y = 55, muro strutturale 51..59 -> cladding interno 59.2..60.8)
+  // Fascia sinistra (244..274) + pilastro centrale (338..418) -> Verde Ottanio
+  placeBottomPivotedBoxSvg(sides.north.lowerCladding, 244, 59.2, 274, 60.8, 74, tealWallMat);
+  placeBoxSvg(sides.north.upperGroup, 244, 59.2, 274, 60.8, 74, 135, tealWallMat, false);
+  placeBoxSvg(sides.north.upperGroup, 244, 59.2, 274, 60.8, 135, 137, warmWhiteMat, false);
 
-  placeBottomPivotedBoxSvg(sides.north.lowerCladding, 338, 58.5, 418, 60.5, 74, tealWallMat);
-  placeBoxSvg(sides.north.upperGroup, 338, 58.5, 418, 60.5, 74, 135, tealWallMat, false);
-  placeBoxSvg(sides.north.upperGroup, 338, 58.5, 418, 60.5, 135, 137, warmWhiteMat, false);
+  placeBottomPivotedBoxSvg(sides.north.lowerCladding, 338, 59.2, 418, 60.8, 74, tealWallMat);
+  placeBoxSvg(sides.north.upperGroup, 338, 59.2, 418, 60.8, 74, 135, tealWallMat, false);
+  placeBoxSvg(sides.north.upperGroup, 338, 59.2, 418, 60.8, 135, 137, warmWhiteMat, false);
 
-  // Sottofinestra (y_h = 0..56) e cassonetti tapparella (y_h = 114..136) -> Bianco Caldo
+  // Sottofinestra (y_h = 0..56) e cassonetti tapparella sporgenti (y_h = 114..136) -> Bianco Caldo
   for (const [wx1, wx2] of [[274, 338], [418, 482]]) {
-    placeBottomPivotedBoxSvg(sides.north.lowerCladding, wx1, 58.5, wx2, 60.5, 56, warmWhiteMat);
-    placeBoxSvg(sides.north.upperGroup, wx1, 57, wx2, 62, 114, 136, warmWhiteMat, false);
+    placeBottomPivotedBoxSvg(sides.north.lowerCladding, wx1, 59.2, wx2, 60.8, 56, warmWhiteMat);
+    placeBoxSvg(sides.north.upperGroup, wx1, 59.2, wx2, 64.0, 114, 136, warmWhiteMat, false);
   }
-  // Fascia dietro l'armadio (482..527) -> Bianco Caldo
-  placeBottomPivotedBoxSvg(sides.north.lowerCladding, 482, 58.5, 527, 60.5, 74, warmWhiteMat);
-  placeBoxSvg(sides.north.upperGroup, 482, 58.5, 527, 60.5, 74, 137, warmWhiteMat, false);
+  // Fascia dietro l'armadio (482..526) -> Bianco Caldo
+  placeBottomPivotedBoxSvg(sides.north.lowerCladding, 482, 59.2, 526, 60.8, 74, warmWhiteMat);
+  placeBoxSvg(sides.north.upperGroup, 482, 59.2, 526, 60.8, 74, 137, warmWhiteMat, false);
 
   // Parete Sud (y = 320 - 4.6 = 315.4)
   // Lato Ovest fino alla porta (240..405) -> 100% Verde Ottanio + battiscopa noce + filettatura bianca
@@ -613,17 +615,18 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   placeBoxSvg(sides.south.upperGroup, 244, 314.5, 405, 316.5, 74, 135, tealWallMat, false);
   placeBoxSvg(sides.south.upperGroup, 244, 314.5, 405, 316.5, 135, 137, warmWhiteMat, false);
 
-  // Lato Est della porta (462..489) + spalla a L interna (492 - 3.6, 252..320 e 252 - 3.6, 492..530) -> Bianco Caldo
+  // Lato Est della porta (462..489) + spalla orizzontale -> Bianco Caldo (sides.south)
   placeBottomPivotedBoxSvg(sides.south.lowerCladding, 462, 314.5, 489, 316.5, 74, warmWhiteMat);
   placeBoxSvg(sides.south.upperGroup, 462, 314.5, 489, 316.5, 74, 137, warmWhiteMat, false);
-  placeBottomPivotedBoxSvg(sides.south.lowerCladding, 487.5, 249, 489.5, 316.5, 74, warmWhiteMat);
-  placeBoxSvg(sides.south.upperGroup, 487.5, 249, 489.5, 316.5, 74, 137, warmWhiteMat, false);
-  placeBottomPivotedBoxSvg(sides.south.lowerCladding, 488, 247.5, 527, 249.5, 74, warmWhiteMat);
-  placeBoxSvg(sides.south.upperGroup, 488, 247.5, 527, 249.5, 74, 137, warmWhiteMat, false);
+  placeBottomPivotedBoxSvg(sides.south.lowerCladding, 488, 247.5, 526, 249.5, 74, warmWhiteMat);
+  placeBoxSvg(sides.south.upperGroup, 488, 247.5, 526, 249.5, 74, 137, warmWhiteMat, false);
+  // Spalla a L Sud-Est verticale (parallela alla parete Est) -> sides.east
+  placeBottomPivotedBoxSvg(sides.east.lowerCladding, 487.5, 249, 489.5, 316.5, 74, warmWhiteMat);
+  placeBoxSvg(sides.east.upperGroup, 487.5, 249, 489.5, 316.5, 74, 137, warmWhiteMat, false);
 
   // Parete Est (x = 530 - 3.6 = 526.4, y = 58..249) -> 100% Bianco Caldo
-  placeBottomPivotedBoxSvg(sides.east.lowerCladding, 525.5, 58, 527.5, 249, 74, warmWhiteMat);
-  placeBoxSvg(sides.east.upperGroup, 525.5, 58, 527.5, 249, 74, 137, warmWhiteMat, false);
+  placeBottomPivotedBoxSvg(sides.east.lowerCladding, 525.2, 59.5, 526.8, 249, 74, warmWhiteMat);
+  placeBoxSvg(sides.east.upperGroup, 525.2, 59.5, 526.8, 249, 74, 137, warmWhiteMat, false);
 
   // =========================================================================
   // 2. PARETE NORD — 2 FINESTRE GEMELLE, SETTIMINO, TERMOSIFONE #35, POLTRONCINA
@@ -631,24 +634,24 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   const graniteMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.4 });
   for (const [wx1, wx2] of [[274, 338], [418, 482]]) {
     const wMid = (wx1 + wx2) / 2;
-    // Davanzale granito chiaro
-    placeBoxSvg(sides.north.lowerCladding, wx1 - 2, 54, wx2 + 2, 62, 54, 56.5, graniteMat, false);
-    // Telai bianchi doppia anta + vetri (upperGroup Nord)
-    placeBoxSvg(sides.north.upperGroup, wx1, 53, wx2, 58, 56.5, 114, glassWinMat, false);
-    placeBoxSvg(sides.north.upperGroup, wx1, 52, wx1 + 3, 59, 56.5, 114, pureWhiteMat);
-    placeBoxSvg(sides.north.upperGroup, wx2 - 3, 52, wx2, 59, 56.5, 114, pureWhiteMat);
-    placeBoxSvg(sides.north.upperGroup, wMid - 1.5, 52, wMid + 1.5, 59, 56.5, 114, pureWhiteMat);
-    placeBoxSvg(sides.north.upperGroup, wx1, 52, wx2, 59, 56.5, 59, pureWhiteMat);
-    placeBoxSvg(sides.north.upperGroup, wx1, 52, wx2, 59, 111.5, 114, pureWhiteMat);
+    // Davanzale granito chiaro sporgente verso l'interno (fuori dal muro strutturale 51..59)
+    placeBoxSvg(sides.north.lowerCladding, wx1 - 2, 59.2, wx2 + 2, 63.8, 54, 56.5, graniteMat, false);
+    // Telai bianchi doppia anta + vetri visibili (upperGroup Nord)
+    placeBoxSvg(sides.north.upperGroup, wx1, 59.5, wx2, 60.4, 56.5, 114, glassWinMat, false);
+    placeBoxSvg(sides.north.upperGroup, wx1, 59.2, wx1 + 3, 62.0, 56.5, 114, pureWhiteMat);
+    placeBoxSvg(sides.north.upperGroup, wx2 - 3, 59.2, wx2, 62.0, 56.5, 114, pureWhiteMat);
+    placeBoxSvg(sides.north.upperGroup, wMid - 1.5, 59.2, wMid + 1.5, 62.0, 56.5, 114, pureWhiteMat);
+    placeBoxSvg(sides.north.upperGroup, wx1, 59.2, wx2, 62.0, 56.5, 59, pureWhiteMat);
+    placeBoxSvg(sides.north.upperGroup, wx1, 59.2, wx2, 62.0, 111.5, 114, pureWhiteMat);
   }
   // Bastone tenda chiaro + tende lunghe beige-sabbia raccolte ai lati esterni
-  placeBoxSvg(sides.north.upperGroup, 260, 62.5, 492, 64, 128, 130, goldMat, false);
+  placeBoxSvg(sides.north.upperGroup, 260, 63.8, 492, 65.2, 128, 130, goldMat, false);
   // Tenda sinistra raccolta a Ovest (x ~ 268)
-  placeBoxSvg(sides.north.upperGroup, 260, 61, 276, 68, 6, 128, curtainBeigeMat, false);
-  placeBoxSvg(sides.north.upperGroup, 259, 60.5, 277, 68.5, 46, 49, tieBordeauxMat, false);
+  placeBoxSvg(sides.north.upperGroup, 260, 62.2, 276, 69.0, 6, 128, curtainBeigeMat, false);
+  placeBoxSvg(sides.north.upperGroup, 259, 61.7, 277, 69.5, 46, 49, tieBordeauxMat, false);
   // Tenda destra raccolta a Est (x ~ 484)
-  placeBoxSvg(sides.north.upperGroup, 476, 61, 491, 68, 6, 128, curtainBeigeMat, false);
-  placeBoxSvg(sides.north.upperGroup, 475, 60.5, 492, 68.5, 46, 49, tieBordeauxMat, false);
+  placeBoxSvg(sides.north.upperGroup, 476, 62.2, 491, 69.0, 6, 128, curtainBeigeMat, false);
+  placeBoxSvg(sides.north.upperGroup, 475, 61.7, 492, 69.5, 46, 49, tieBordeauxMat, false);
 
   // Settimino alto 4 cassetti al pilastro centrale (x=378, y=74 -> x=349..407, y=60..89, h=64)
   placeBoxSvg(group, 349, 60, 407, 89, 0, 64, birchMat);
@@ -878,9 +881,11 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   });
   placeBoxSvg(sides.south.upperGroup, 322, 313, 358, 315, 74, 118, ovalMirrorMat, false);
 
-  // Porta Ingresso Noce con Sopraluce (x=405..462, y=320, cardini a x=462)
-  placeBoxSvg(group, 404, 316, 408, 323, 0, 128, walnutMat);
-  placeBoxSvg(group, 459, 316, 463, 323, 0, 128, walnutMat);
+  // Porta Ingresso Noce con Sopraluce (x=405..462, y=320, cardini a x=462) — sincronizzata con Smart Cutaway Sud
+  placeBottomPivotedBoxSvg(sides.south.lowerCladding, 404, 316, 408, 323, 36, walnutMat, true);
+  placeBottomPivotedBoxSvg(sides.south.lowerCladding, 459, 316, 463, 323, 36, walnutMat, true);
+  placeBoxSvg(sides.south.upperGroup, 404, 316, 408, 323, 36, 128, walnutMat);
+  placeBoxSvg(sides.south.upperGroup, 459, 316, 463, 323, 36, 128, walnutMat);
   placeBoxSvg(sides.south.upperGroup, 404, 316, 463, 323, 102, 105, walnutMat);
   placeBoxSvg(sides.south.upperGroup, 404, 316, 463, 323, 125, 128, walnutMat);
   const frostedTransomMat = new THREE.MeshStandardMaterial({
@@ -890,7 +895,7 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
     opacity: 0.62
   });
   placeBoxSvg(sides.south.upperGroup, 408, 318, 459, 321, 105, 125, frostedTransomMat, false);
-  // Anta socchiusa verso l'interno (cardini a x=460, y=319)
+  // Anta socchiusa verso l'interno (cardini a x=460, y=319) su south.upperGroup
   const hingePos = svgToWorld3D(460, 319);
   const doorPivot = new THREE.Group();
   doorPivot.position.set(hingePos.x, 0, hingePos.z);
@@ -902,7 +907,7 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   const doorHandle = new THREE.Mesh(new THREE.BoxGeometry(5, 1.8, 5.5), goldMat);
   doorHandle.position.set(-46, 48, 0);
   doorPivot.add(doorHandle);
-  group.add(doorPivot);
+  sides.south.upperGroup.add(doorPivot);
 
   // =========================================================================
   // 5. PARETE EST — GRANDE ARMADIO A 6 ANTE (h=128) & NICCHIA BIANCA SUD-EST
