@@ -283,7 +283,68 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
 
     const updatedRooms = [];
     const skippedRooms = [];
+    const hybridRooms = [];
+    const hybridZoneIds = new Set();
     const source = options?.source || 'voice_comfort_boost';
+
+    if (cleanIntent === 'cold' && options?.allLivedRooms === true) {
+      const loads = typeof climateOptimizer?.getElectricalLoads === 'function'
+        ? climateOptimizer.getElectricalLoads()
+        : { indoorLoadW: 0, mainMeterTotalW: 0, maxBreakerWatts: 6000, dysonHeatActive: false };
+      let virtualIndoorLoadW = Number(loads?.indoorLoadW || 0);
+      let virtualMainMeterW = Number(loads?.mainMeterTotalW || 0);
+      const outdoorTemp = status?.bosch?.outdoorTemp ?? climateOptimizer?.metrics?.weatherSummary?.outdoorTemp ?? null;
+      const switchoverC = Number(cfg.hybridSwitchoverTempC ?? 4.0);
+      const maxAutoLoadW = Number(cfg.maxHouseLoadForAutoAcW ?? 2000);
+      const maxBreakerWatts = Number(loads?.maxBreakerWatts ?? 6000);
+      const estSaloneW = Number(cfg.acSaloneEstimatedW ?? 1000);
+      const hybridEnabled = cfg.enableHybridAc !== false;
+      const outdoorOk = outdoorTemp !== null && Number.isFinite(Number(outdoorTemp)) && Number(outdoorTemp) >= switchoverC;
+
+      for (const roomName of ['Salone', 'Cameretta']) {
+        const z = zones.find((zoneItem) => {
+          const zId = String(zoneItem?.id || '').toLowerCase();
+          const zName = String(zoneItem?.name || '').toLowerCase();
+          if (zId === 'zn6' || zName.includes('bagno alex')) return false;
+          return canonicalRoom(zoneItem?.name) === roomName;
+        });
+        if (!z) continue;
+
+        const tActual = Number.isFinite(Number(z.tempActual)) ? Number(z.tempActual) : null;
+        if (tActual !== null && tActual >= coldTarget) continue;
+
+        const unitId = roomName === 'Salone' ? 'salone' : 'cameretta';
+        const timeAllowed = typeof climateOptimizer?.isHybridTimeAllowed === 'function'
+          ? climateOptimizer.isHybridTimeAllowed(unitId)
+          : true;
+        const unitSt = typeof haierAc?.getUnitStatus === 'function' ? haierAc.getUnitStatus(unitId) : null;
+        const isManagedOrOff = !unitSt?.isOn || climateOptimizer?.hybridManagedUnits?.has?.(unitId);
+        const loadOk = virtualIndoorLoadW < maxAutoLoadW && virtualMainMeterW < (maxBreakerWatts - 1000);
+
+        if (
+          hybridEnabled
+          && timeAllowed
+          && unitSt
+          && unitSt.online === true
+          && isManagedOrOff
+          && outdoorOk
+          && loads?.dysonHeatActive !== true
+          && loadOk
+        ) {
+          await climateOptimizer.startHybridComfortBoost(unitId, {
+            room: roomName,
+            zoneId: z.id,
+            durationMinutes: 20,
+            targetBoschC: coldTarget,
+            totalWindowMinutes: overrideMin
+          });
+          virtualIndoorLoadW += estSaloneW;
+          virtualMainMeterW += estSaloneW;
+          hybridRooms.push(roomName);
+          hybridZoneIds.add(String(z.id));
+        }
+      }
+    }
 
     const roomTasks = targetRooms.map(async (roomName) => {
       if (!roomName || roomName === 'Bagno Alex') return;
@@ -294,6 +355,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
         return canonicalRoom(zoneItem?.name) === roomName;
       });
       if (!z) return;
+      if (hybridZoneIds.has(String(z.id))) return;
 
       const tActual = Number.isFinite(Number(z.tempActual)) ? Number(z.tempActual) : null;
       const tSet = Number.isFinite(Number(z.tempSetpoint)) ? Number(z.tempSetpoint) : null;
@@ -368,7 +430,17 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
 
     const mainTemp = cleanIntent === 'cold' ? coldTarget : hotTarget;
     let reply = '';
-    if (updatedRooms.length > 0) {
+    if (hybridRooms.length > 0 && updatedRooms.length > 0) {
+      const acList = formatRoomListIt(hybridRooms);
+      const boschList = formatRoomListIt(updatedRooms.map((u) => u.room));
+      const acPrefix = hybridRooms.length === 1 ? 'il condizionatore in' : 'i condizionatori in';
+      const boschPrefix = updatedRooms.length === 1 ? 'il termosifone di' : 'i termosifoni di';
+      reply = `Ho attivato ${acPrefix} ${acList} e regolato ${boschPrefix} ${boschList} a ${formatTempIt(mainTemp)} gradi per ${overrideMin} minuti.`;
+    } else if (hybridRooms.length > 0) {
+      const acList = formatRoomListIt(hybridRooms);
+      const acPrefix = hybridRooms.length === 1 ? 'il condizionatore in' : 'i condizionatori in';
+      reply = `Ho attivato ${acPrefix} ${acList} in pompa di calore per 20 minuti con staffetta automatica.`;
+    } else if (updatedRooms.length > 0) {
       const roomList = formatRoomListIt(updatedRooms.map((u) => u.room));
       const prefix = updatedRooms.length === 1 ? 'Ho regolato il termosifone di' : 'Ho regolato i termosifoni di';
       reply = `${prefix} ${roomList} a ${formatTempIt(mainTemp)} gradi per ${overrideMin} minuti.`;
@@ -387,6 +459,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
       source,
       intent: cleanIntent,
       updatedRooms: updatedRooms.map((u) => u.room),
+      hybridRooms,
       skippedRooms: skippedRooms.map((s) => s.room),
       ttlMinutes: overrideMin
     });
@@ -398,8 +471,9 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
       temperature: mainTemp,
       ttlMinutes: overrideMin,
       updatedRooms: updatedRooms.map((u) => u.room),
+      hybridRooms,
       skippedRooms: skippedRooms.map((s) => s.room),
-      alreadyOptimal: updatedRooms.length === 0,
+      alreadyOptimal: updatedRooms.length === 0 && hybridRooms.length === 0,
       source,
       reply,
       ts: Date.now()
@@ -407,11 +481,12 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
 
     return {
       success: true,
-      action: updatedRooms.length > 0 ? 'comfort_boost_multi' : 'comfort_boost_already_warm',
+      action: (updatedRooms.length > 0 || hybridRooms.length > 0) ? 'comfort_boost_multi' : 'comfort_boost_already_warm',
       intent: cleanIntent,
       temperature: mainTemp,
       ttlMinutes: overrideMin,
       updatedRooms,
+      hybridRooms,
       skippedRooms,
       bedroomOccupancy: bedroomOcc,
       speech,
@@ -488,14 +563,9 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
 
   if (cleanIntent === 'cold' && !deltaC && (resolved.room === 'Salone' || resolved.room === 'Cameretta')) {
     const unitId = resolved.room === 'Salone' ? 'salone' : 'cameretta';
-    const romeHour = Number(new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Rome',
-      hour: '2-digit',
-      hour12: false
-    }).format(new Date()));
-    const camerettaAllowed = unitId !== 'cameretta'
-      || (romeHour >= 8 && romeHour < 20)
-      || climateOptimizer?.config?.allowCamerettaNightAc === true;
+    const timeAllowed = typeof climateOptimizer?.isHybridTimeAllowed === 'function'
+      ? climateOptimizer.isHybridTimeAllowed(unitId)
+      : true;
     const unitSt = typeof haierAc?.getUnitStatus === 'function' ? haierAc.getUnitStatus(unitId) : null;
     const hybridEnabled = climateOptimizer?.config?.enableHybridAc !== false;
     const outdoorTemp = status?.bosch?.outdoorTemp ?? climateOptimizer?.metrics?.weatherSummary?.outdoorTemp ?? null;
@@ -506,11 +576,8 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
       : { indoorLoadW: 0 };
     const loadOk = loads.indoorLoadW < Number(climateOptimizer?.config?.maxHouseLoadForAutoAcW ?? 2000);
     const isManagedOrOff = !unitSt?.isOn || climateOptimizer?.hybridManagedUnits?.has?.(unitId);
-    const presence = iliadboxClient.getPresenceState?.();
-    const blockOnlyCinzia = climateOptimizer?.config?.blockHybridOnlyCinzia === true;
-    const onlyCinziaHome = blockOnlyCinzia && Boolean(presence?.lastUpdated && presence.cinzia?.status === 'home' && presence.alex?.status !== 'home');
 
-    if (!onlyCinziaHome && camerettaAllowed && hybridEnabled && unitSt && unitSt.online === true && isManagedOrOff && outdoorOk && loadOk && loads.dysonHeatActive !== true) {
+    if (timeAllowed && hybridEnabled && unitSt && unitSt.online === true && isManagedOrOff && outdoorOk && loadOk && loads.dysonHeatActive !== true) {
       await climateOptimizer.startHybridComfortBoost(unitId, {
         room: resolved.room,
         zoneId: zone.id || resolved.room,

@@ -473,6 +473,8 @@ class HaierAcManager extends EventEmitter {
               unitId: rec.config.id,
               room: rec.config.room,
               name: rec.config.name,
+              prevPower,
+              powerChanged: prevPower !== rec.state.power,
               ...rec.state
             }, 'haier-ac');
           }

@@ -1388,6 +1388,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                     },
                     actionFn: () => this.haierAc.controlUnit(haierDev.unitId, { power: true })
                   });
+                  this.climateOptimizer?.clearManualAcOffLockout?.(haierDev.unitId);
                   commandResults.push({
                     ids: [devId],
                     status: 'SUCCESS',
@@ -1400,6 +1401,11 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   continue;
                 }
                 const ctrlRes = await this.haierAc.controlUnit(haierDev.unitId, { power: turnOn });
+                if (!turnOn) {
+                  this.climateOptimizer?.recordManualAcOff?.(haierDev.unitId, Date.now(), { source: 'google_smarthome_voice' });
+                } else {
+                  this.climateOptimizer?.clearManualAcOffLockout?.(haierDev.unitId);
+                }
                 const updatedUnit = ctrlRes?.unit || { ...unit, isOn: turnOn };
                 commandResults.push({
                   ids: [devId],
@@ -1697,6 +1703,11 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   ? { power: false }
                   : { power: true, mode: reqMode === 'fan-only' ? 'fan' : reqMode };
                 const ctrlRes = await this.haierAc.controlUnit(haierDev.unitId, patch);
+                if (reqMode === 'off') {
+                  this.climateOptimizer?.recordManualAcOff?.(haierDev.unitId, Date.now(), { source: 'google_smarthome_voice' });
+                } else {
+                  this.climateOptimizer?.clearManualAcOffLockout?.(haierDev.unitId);
+                }
                 const updatedUnit = ctrlRes?.unit || {
                   ...unit,
                   isOn: patch.power,
