@@ -353,6 +353,14 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 - **Archivio JSON 60gg (`src/electricity-archiver.js`)**: retention calda 60 giorni su TiDB, esportazione automatica *Write → Verify → Delete* in `data/electricity-archive/` con `daily-index.json` e lettura trasparente oltre i 60 giorni.
 - **Badge Live Wallbox nell'Header & Controllo Ricarica in `Ricarica EV & Risparmio` (`#287`)**: quando la **Wallbox ABB Terra AC** è in carica (`isCharging || powerW > 50`), l'header mostra su desktop un pill verde separato (`#wallbox-header-badge`, `hidden sm:flex`) con la potenza istantanea (`kW`/`W`) e su mobile un micro-indicatore inline (`#stat-wallbox-inline`) dentro `#energy-badge`; il click apre direttamente la tab `Ricarica EV & Risparmio` in `EnergyView.vue`, che integra la card live della Wallbox (stato, SoC Volvo EX30, 4 KPI real-time, barra carico totale contatore `6 kW`, selettore Ampere `6A–16A`, Load Balancing e pulsante **`⏹️ Interrompi Ricarica`**).
 
+---
+
+## 🛡️ 26. Load Shedding Attivo Dual-Breaker (`3 kW / 6 kW`, `#277`)
+- **Motore di Protezione Carichi (`src/load-shedding.js`, `LoadSheddingService`)**: previene il distacco del contatore monitorando ogni `5s` (timer `.unref()`) sia il **Quadro Casa (`3 kW`, soglia pre-allarme `2500W`, taglio `2800W`)** sia il **Contatore Generale (`6 kW`, taglio `5600W` con Wallbox ABB)** tramite `climateOptimizer.getElectricalLoads()` (con fallback diretto su `merossEnergy + shellyEnergy`).
+- **Anti-Spunto, Cooldown & Coordinamento Wallbox**: finestra di persistenza `15s` (`persistSeconds`) prima di intervenire, cooldown `20s` tra tagli consecutivi e coordinamento preventivo della Wallbox (`evClimateHub.controlWallbox`) quando sfora il solo contatore `6 kW` con ricarica attiva.
+- **Protezione Assoluta Always-ON & Spegnimenti Sicuri**: esclude categoricamente `Spina Frigo` e qualsiasi dispositivo con `alwaysOn`, `powerCutProtected` o nome contenente `frigo`/`caldaia`/`ups`. Esegue spegnimento sicuro su **Dyson HP11** (`sendControl({ heatMode: false, power: false })`, mai sulla `Spina Dyson` a caldo) e spegnimento morbido su **Haier SmartAir2** (`controlUnit` con lock compressore `5m`). Supporta auto-discovery dei nuovi dispositivi **Shelly Gen3** non protetti in coda alla lista di priorità.
+- **Notifiche, Google Nest & Admin UI**: pubblica `energy:load_shed` su EventBus/SSE, invia notifiche `critical` tramite `Notifier`, annuncia l'intervento su **Google Nest (`nestCaster.speak`)** e offre la card `data-admin-card="load-shedding"` nella tab `Energia` con soglie configurabili, lista priorità riordinabile, modalità **Simulazione (Dry-Run)** e storico ultimi 30 eventi su TiDB.
+
 
 
 

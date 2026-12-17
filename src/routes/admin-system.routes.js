@@ -41,7 +41,8 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'appliance:state_changed',
       'volvo:state_changed',
       'wallbox:state_changed',
-      'spatial:layout_changed'
+      'spatial:layout_changed',
+      'energy:load_shed'
     ]);
 
     const onEvent = (evt) => {

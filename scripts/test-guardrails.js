@@ -10408,7 +10408,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
 
   // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
-  assert.equal(MODULES_CATALOG.length, 22, 'Devono esistere 22 moduli nel catalogo');
+  assert.equal(MODULES_CATALOG.length, 23, 'Devono esistere 23 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
   assert.equal(allDefaultPins.length, 60, 'spatialEngine.defaultPins deve contenere 60 pin');
   for (const p of allDefaultPins) {
@@ -14514,4 +14514,222 @@ test('#325 Camera da letto 3D Fotorealistica (Verde Ottanio/Bianco, Nuvoletta Hu
 
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('Bedroom3DScene'), 'Bundle home-vue.js deve contenere Bedroom3DScene');
+});
+
+test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/Haier sicuri, Always-ON, Nest, dryRun, cooldown 20s & #244', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const { LoadSheddingService } = require('../src/load-shedding');
+
+  const buildHarness = (overrides = {}) => {
+    const calls = {
+      dyson: [],
+      haier: [],
+      meross: [],
+      shelly: [],
+      nest: [],
+      notifier: [],
+      dbSets: []
+    };
+    let indoorLoadW = overrides.indoorLoadW ?? 3050;
+    let mainMeterTotalW = overrides.mainMeterTotalW ?? 3050;
+    const plugs = overrides.plugs ?? [
+      { name: 'Spina Frigo', isOn: true, powerW: 1800 },
+      { name: 'Spina Dyson', isOn: true, powerW: 1600 },
+      { name: 'Presa Condizionatore Cameretta', isOn: true, powerW: 900 },
+      { name: 'Spina asciugatrice', isOn: true, powerW: 1200 },
+      { name: 'Presa lavastoviglie', isOn: true, powerW: 1900 },
+      { name: 'Spina lavatrice', isOn: true, powerW: 50 }, // < minDevicePowerW (80W)
+      { name: 'Spina Forno', isOn: true, powerW: 2100 }
+    ];
+    let dysonState = overrides.dysonState ?? { isOn: true, heatMode: true };
+    let haierUnits = overrides.haierUnits ?? [
+      { id: 'cameretta', room: 'Cameretta', isOn: true },
+      { id: 'salone', room: 'Salone', isOn: false }
+    ];
+
+    const svc = new LoadSheddingService({
+      db: {
+        get: async () => null,
+        set: async (k, v) => { calls.dbSets.push({ k, v }); }
+      },
+      climateOptimizer: {
+        getElectricalLoads: () => ({ indoorLoadW, mainMeterTotalW, wallboxWatts: 0, maxBreakerWatts: 6000 })
+      },
+      merossEnergy: {
+        getStatus: () => ({ totalWatts: indoorLoadW, plugs }),
+        isAlwaysOnProtectedPlug: (name) => String(name || '').toLowerCase().includes('frigo'),
+        togglePlugByName: async (name, state) => {
+          calls.meross.push({ name, state });
+          const p = plugs.find((x) => x.name.toLowerCase() === String(name).toLowerCase());
+          if (p) { p.isOn = state; if (!state) p.powerW = 0; }
+        }
+      },
+      shellyEnergy: {
+        config: { devices: [] },
+        getStatus: () => ({ devices: [] }),
+        getDeviceState: () => null,
+        setSwitch: async (id, on) => { calls.shelly.push({ id, on }); return { success: true }; }
+      },
+      dysonPurifier: {
+        getStatus: () => dysonState,
+        sendControl: async (cmd) => {
+          calls.dyson.push(cmd);
+          if (cmd.power === false) {
+            dysonState = { isOn: false, heatMode: false };
+            const dp = plugs.find((x) => x.name === 'Spina Dyson');
+            if (dp) dp.powerW = 0;
+          }
+          return { ok: true };
+        }
+      },
+      haierAc: {
+        getStatus: () => ({ units: haierUnits }),
+        controlUnit: async (unitId, params) => {
+          calls.haier.push({ unitId, params });
+          const u = haierUnits.find((x) => x.id === unitId);
+          if (u && params.power === false) u.isOn = false;
+          return { success: true };
+        }
+      },
+      nestCaster: {
+        speak: async (text) => { calls.nest.push(text); return { success: true }; }
+      },
+      notifier: {
+        send: async (msg) => { calls.notifier.push(msg); return { success: true }; }
+      }
+    });
+
+    return {
+      svc,
+      calls,
+      plugs,
+      setLoads: (inW, mainW) => { indoorLoadW = inW; mainMeterTotalW = mainW; }
+    };
+  };
+
+  // 1. Finestra anti-spunto 15s + Spegnimento sicuro Dyson + Nest + Notifier
+  {
+    const h = buildHarness();
+    const t0 = 1_700_000_000_000;
+    const r1 = await h.svc.evaluate(t0);
+    assert.equal(r1.action, 'waiting_persist');
+    assert.equal(h.calls.dyson.length, 0);
+
+    const r2 = await h.svc.evaluate(t0 + 10_000);
+    assert.equal(r2.action, 'waiting_persist');
+    assert.equal(h.calls.dyson.length, 0);
+
+    const r3 = await h.svc.evaluate(t0 + 15_000);
+    assert.equal(r3.action, 'shed');
+    assert.equal(r3.event.deviceId, 'dyson_hp11');
+    assert.equal(h.calls.dyson.length, 1);
+    assert.deepEqual(h.calls.dyson[0], { heatMode: false, power: false });
+    assert.equal(h.calls.meross.some((m) => m.name === 'Spina Dyson'), false, 'Mai spegnere la Spina Dyson a caldo');
+    assert.equal(h.calls.nest.length, 1, 'Annuncio vocale Nest inviato');
+    assert.ok(h.calls.notifier.some((n) => n.level === 'critical'), 'Notifica critical inviata');
+
+    // 6. Cooldown 20s tra tagli consecutivi
+    const r4 = await h.svc.evaluate(t0 + 25_000);
+    assert.equal(r4.action, 'cooldown');
+    assert.equal(h.calls.haier.length, 0);
+
+    // 2. Ordine di sacrificio esatto: dopo 20s tocca a Haier Cameretta (morbido) -> Asciugatrice -> Lavastoviglie -> salta Lavatrice (50W < 80W) -> Forno
+    const r5 = await h.svc.evaluate(t0 + 36_000);
+    assert.equal(r5.action, 'shed');
+    assert.equal(r5.event.deviceId, 'haier_cameretta');
+    assert.equal(h.calls.haier.length, 1);
+    assert.deepEqual(h.calls.haier[0], { unitId: 'cameretta', params: { power: false } });
+
+    const r6 = await h.svc.evaluate(t0 + 57_000);
+    assert.equal(r6.action, 'shed');
+    assert.equal(r6.event.deviceId, 'plug_asciugatrice');
+
+    const r7 = await h.svc.evaluate(t0 + 78_000);
+    assert.equal(r7.action, 'shed');
+    assert.equal(r7.event.deviceId, 'plug_lavastoviglie');
+
+    const r8 = await h.svc.evaluate(t0 + 99_000);
+    assert.equal(r8.action, 'shed');
+    assert.equal(r8.event.deviceId, 'plug_forno', 'Deve saltare Lavatrice (50W < 80W) e spegnere Forno');
+  }
+
+  // 3. Esclusione tassativa Always-ON (Spina Frigo) anche se inserita manualmente in priorityList
+  {
+    const h = buildHarness({
+      plugs: [
+        { name: 'Spina Frigo', isOn: true, powerW: 1800 },
+        { name: 'Spina asciugatrice', isOn: true, powerW: 1200 }
+      ],
+      dysonState: { isOn: false, heatMode: false },
+      haierUnits: []
+    });
+    await h.svc.updateConfig({
+      priorityList: [
+        { id: 'plug_frigo', name: 'Spina Frigo', kind: 'meross', plugName: 'Spina Frigo', enabled: true },
+        { id: 'plug_asciugatrice', name: 'Asciugatrice', kind: 'meross', plugName: 'Spina asciugatrice', enabled: true }
+      ]
+    });
+    const t0 = 1_700_000_200_000;
+    await h.svc.evaluate(t0);
+    const res = await h.svc.evaluate(t0 + 16_000);
+    assert.equal(res.action, 'shed');
+    assert.equal(res.event.deviceId, 'plug_asciugatrice');
+    assert.equal(h.calls.meross.some((m) => m.name.toLowerCase().includes('frigo')), false);
+  }
+
+  // 5. Modalita dryRun senza comandi hardware
+  {
+    const h = buildHarness();
+    await h.svc.updateConfig({ dryRun: true });
+    const t0 = 1_700_000_300_000;
+    await h.svc.evaluate(t0);
+    const res = await h.svc.evaluate(t0 + 16_000);
+    assert.equal(res.action, 'simulated_shed');
+    assert.equal(res.event.simulated, true);
+    assert.equal(h.calls.dyson.length, 0);
+    assert.equal(h.calls.meross.length, 0);
+    assert.equal(h.calls.nest.length, 0);
+    assert.ok(h.calls.notifier.some((n) => n.level === 'warning' && n.title.includes('[SIMULAZIONE]')));
+  }
+
+  // 6. Failover automatico su errore comando candidato (Dyson error -> passa a Haier Cameretta)
+  {
+    const h = buildHarness();
+    h.svc.deps.dysonPurifier.sendControl = async () => {
+      throw new Error('MQTT disconnesso');
+    };
+    const t0 = 1_700_000_350_000;
+    await h.svc.evaluate(t0);
+    const res = await h.svc.evaluate(t0 + 16_000);
+    assert.equal(res.action, 'shed');
+    assert.equal(res.event.deviceId, 'haier_cameretta');
+    assert.equal(h.calls.haier.length, 1);
+  }
+
+  // 7. Conformita #244: pause()/resume(), ModuleRegistry, ServiceStatus, adminSearchCatalog
+  {
+    const h = buildHarness();
+    h.svc.pause();
+    assert.equal(h.svc.getStatus().paused, true);
+    const pRes = await h.svc.evaluate(1_700_000_400_000);
+    assert.equal(pRes.action, 'paused');
+    h.svc.resume();
+    assert.equal(h.svc.getStatus().paused, false);
+    h.svc.stop();
+
+    const moduleRegistry = require('../src/module-registry');
+    const modDef = moduleRegistry.MODULES_CATALOG.find((m) => m.id === 'load_shedding');
+    assert.ok(modDef && modDef.group === 'energy' && modDef.adminCard === 'load-shedding', 'ModuleRegistry deve contenere load_shedding');
+
+    const snapshot = serviceStatus.evaluateServicesSnapshot({ loadShedding: h.svc });
+    const lsStatus = snapshot.find((s) => s.id === 'load_shedding');
+    assert.ok(lsStatus && lsStatus.status === 'operational', 'ServiceStatus deve esporre load_shedding');
+
+    const root = path.resolve(__dirname, '..');
+    const catalogMod = await import(pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href);
+    const catEntry = catalogMod.ADMIN_SEARCH_CATALOG.find((c) => c.id === 'load-shedding');
+    assert.ok(catEntry && catEntry.moduleId === 'load_shedding' && catEntry.tab === 'energy', 'adminSearchCatalog deve contenere load-shedding');
+  }
 });

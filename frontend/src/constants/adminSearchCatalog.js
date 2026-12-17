@@ -231,6 +231,17 @@ export const ADMIN_SEARCH_CATALOG = [
     keywords: 'meross prese smart watt carichi 3kw cucina lavatrice asciugatrice frigo freezer forno storico consumi elettricità picchi quiete baseload archivio json retention standby vampire csv'
   },
   {
+    id: 'load-shedding',
+    title: 'Load Shedding Dual-Breaker (3 kW / 6 kW)',
+    subtitle: 'Taglio automatico carichi anti-distacco, priorità e dry-run',
+    tab: 'energy',
+    tabLabel: 'Energia',
+    moduleId: 'load_shedding',
+    targetSelector: '[data-admin-card="load-shedding"]',
+    icon: 'fa-shield-halved',
+    keywords: 'load shedding distacco contatore 3kw 6kw carichi priorità taglio automatico dry run nest'
+  },
+  {
     id: 'shelly-gen3',
     title: 'Shelly Gen3 (RPC LAN)',
     subtitle: 'Presa Cappa Cucina (Pin #59) e carichi Shelly locali',
