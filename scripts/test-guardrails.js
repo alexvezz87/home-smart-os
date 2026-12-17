@@ -7840,10 +7840,8 @@ test('TEST 84: Grafici Analisi Termica AC, Blocco Ibrido Solo-Cinzia & Haier AC 
     opt.config.enabled = true;
     opt.config.enableHybridAc = true;
     opt.config.allowCamerettaNightAc = false;
-    assert.equal(opt.config.blockHybridOnlyCinzia, false, 'Default blockHybridOnlyCinzia deve essere false');
-    assert.equal(opt.getStatus().hybridBlockedOnlyCinzia, false, 'Con default false, solo Cinzia non blocca');
-    opt.config.blockHybridOnlyCinzia = true;
-    assert.equal(opt.getStatus().hybridBlockedOnlyCinzia, true, 'Con blockHybridOnlyCinzia=true deve bloccare');
+    assert.equal(opt.config.blockHybridOnlyCinzia, true, 'Default blockHybridOnlyCinzia deve essere true');
+    assert.equal(opt.getStatus().hybridBlockedOnlyCinzia, true, 'Con default true, solo Cinzia blocca avvii automatici');
 
     // Unità gestita da optimizer attiva con solo Cinzia -> deve fermarsi
     opt.hybridManagedUnits.set('salone', {
@@ -7856,14 +7854,34 @@ test('TEST 84: Grafici Analisi Termica AC, Blocco Ibrido Solo-Cinzia & Haier AC 
       targetBoschC: 20.5,
       boostTimer: null
     });
-    await opt.evaluateNow({ reason: 'test_only_cinzia' });
+    const noonCinzia = new Date();
+    noonCinzia.setHours(12, 0, 0, 0);
+    await opt.evaluateNow({ reason: 'test_only_cinzia', nowMs: noonCinzia.getTime() });
     assert.equal(opt.hybridManagedUnits.has('salone'), false, 'Con solo Cinzia l\'unità optimizer deve essere fermata');
     assert.ok(haierCalls.some((c) => c.id === 'salone' && c.patch.power === false));
+
+    // Unità gestita da comfort_boost ("Ho freddo") con solo Cinzia -> NON deve essere fermata da onlyCinziaHome
+    haierCalls.length = 0;
+    unitOn = true;
+    opt.hybridManagedUnits.set('salone', {
+      unitId: 'salone',
+      zoneId: 'zn10',
+      room: 'Salone',
+      startedAt: noonCinzia.getTime() - 5 * 60 * 1000,
+      mode: 'heat',
+      source: 'comfort_boost',
+      targetBoschC: 20.5,
+      boostTimer: null
+    });
+    await opt.evaluateNow({ reason: 'test_only_cinzia_comfort_boost_kept', nowMs: noonCinzia.getTime() });
+    assert.equal(opt.hybridManagedUnits.has('salone'), true, 'Un comfort_boost esplicito NON deve essere fermato da onlyCinziaHome');
+    assert.equal(haierCalls.filter((c) => c.patch.power === false).length, 0);
+    opt.hybridManagedUnits.delete('salone');
 
     // Unità spenta con solo Cinzia -> NON deve avviare Haier automaticamente
     haierCalls.length = 0;
     unitOn = false;
-    await opt.evaluateNow({ reason: 'test_only_cinzia_no_start' });
+    await opt.evaluateNow({ reason: 'test_only_cinzia_no_start', nowMs: noonCinzia.getTime() });
     assert.equal(haierCalls.filter((c) => c.patch.power === true).length, 0, 'Con solo Cinzia non deve avviare Haier');
 
     // Con Alex presente -> consente avvio automatico (in fascia oraria 08:00-22:00)
@@ -15007,5 +15025,366 @@ test('#332 Load Shedding Anti-Cascata: Meross OFF zero watt fantasma, replay 17/
     const res = await h.svc.evaluate(t0 + 15_000);
     assert.equal(res.action, 'shed');
     assert.equal(h.svc._evaluating, false, '_evaluating deve essere rilasciato subito anche con speak() pendente');
+  }
+});
+
+test('#334 Ibrido Haier: Consenso Esplicito Cinzia ("Ho freddo" 4 stanze), Stop Serale 20:00 & Lockout 60m Spegnimento Manuale/Voce', async () => {
+  const climateOptimizer = require('../src/climate-optimizer');
+  const { ClimateOptimizer } = climateOptimizer;
+  const evClimateHub = require('../src/ev-climate-hub');
+  const haierAc = require('../src/haier-ac');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const aiGateway = require('../src/ai-gateway');
+  const eventLogger = require('../src/event-logger');
+  const eventBus = require('../src/event-bus');
+  const db = require('../src/db');
+  const { handleComfortBoost } = require('../src/assistant');
+  const { GoogleSmartHomeManager } = require('../src/google-smarthome');
+
+  // 1. Stop Serale configurabile hybridCutoffHour (default 20:00)
+  {
+    const boschCalls = [];
+    const haierCalls = [];
+    const opt = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 10,
+            flameOn: false,
+            zones: [
+              { id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: 20.5, valvePosition: 0 },
+              { id: 'zn3', name: 'Cameretta', tempActual: 19.0, tempSetpoint: 20.5, valvePosition: 0 }
+            ]
+          }
+        }),
+        setBoschZoneSetpoint: async (zoneId, temp) => {
+          boschCalls.push({ zoneId, temp });
+        }
+      },
+      haierAc: {
+        getStatus: () => ({
+          units: [
+            { id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 22 },
+            { id: 'cameretta', room: 'Cameretta', online: true, isOn: false, mode: 'heat', targetTemperature: 22 }
+          ]
+        }),
+        controlUnit: async (id, patch) => {
+          haierCalls.push({ id, patch });
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    opt.persistState = async () => {};
+    opt.config.enabled = true;
+    opt.config.enableHybridAc = true;
+    opt.config.enableNightShift = false;
+    opt.config.enableSolarTrim = false;
+    opt.config.hybridCutoffHour = 20;
+
+    const t2005 = Date.parse('2026-12-17T20:05:00+01:00');
+    const t1955 = Date.parse('2026-12-17T19:55:00+01:00');
+    assert.equal(opt.isHybridTimeAllowed('salone', t1955), true);
+    assert.equal(opt.isHybridTimeAllowed('cameretta', t1955), true);
+    assert.equal(opt.isHybridTimeAllowed('salone', t2005), false);
+    assert.equal(opt.isHybridTimeAllowed('cameretta', t2005), false);
+
+    // Unità gestita come optimizer alle 20:05 -> stop con activateRelay: false
+    const origPresence = iliadboxClient.getPresenceState;
+    iliadboxClient.getPresenceState = () => ({ lastUpdated: t2005, anyHome: true, alex: { status: 'home' }, cinzia: { status: 'home' } });
+    const finishCalls = [];
+    const origFinish = opt._finishComfortBoostUnit.bind(opt);
+    opt._finishComfortBoostUnit = async (unitId, opts) => {
+      finishCalls.push({ unitId, ...opts });
+      return origFinish(unitId, opts);
+    };
+    try {
+      opt.hybridManagedUnits.set('salone', {
+        unitId: 'salone',
+        zoneId: 'zn10',
+        room: 'Salone',
+        startedAt: t2005 - 15 * 60 * 1000,
+        mode: 'heat',
+        source: 'optimizer',
+        targetBoschC: 20.5,
+        boostTimer: null
+      });
+      await opt.evaluateNow({ reason: 'test_evening_optimizer', nowMs: t2005 });
+      assert.equal(opt.hybridManagedUnits.has('salone'), false);
+      assert.ok(haierCalls.some((c) => c.id === 'salone' && c.patch.power === false));
+      assert.equal(finishCalls[0]?.activateRelay, false, 'Optimizer stop alle 20:05 NON deve attivare staffetta Bosch');
+      assert.equal(finishCalls[0]?.reason, 'evening_cutoff');
+
+      // Unità gestita come comfort_boost alle 20:05 -> stop con activateRelay: true (staffetta Bosch)
+      haierCalls.length = 0;
+      boschCalls.length = 0;
+      finishCalls.length = 0;
+      opt.hybridManagedUnits.set('salone', {
+        unitId: 'salone',
+        zoneId: 'zn10',
+        room: 'Salone',
+        startedAt: t2005 - 10 * 60 * 1000,
+        boostStartedAtMs: t2005 - 10 * 60 * 1000,
+        totalWindowMs: 60 * 60 * 1000,
+        mode: 'heat',
+        source: 'comfort_boost',
+        targetBoschC: 21.5,
+        relayTargetC: 21.0,
+        boostTimer: null
+      });
+      await opt.evaluateNow({ reason: 'test_evening_boost', nowMs: t2005 });
+      assert.equal(opt.hybridManagedUnits.has('salone'), false);
+      assert.ok(haierCalls.some((c) => c.id === 'salone' && c.patch.power === false));
+      assert.equal(finishCalls[0]?.activateRelay, true, 'Comfort boost stop alle 20:05 deve attivare staffetta Bosch');
+      assert.equal(finishCalls[0]?.reason, 'evening_cutoff');
+      assert.ok(boschCalls.some((c) => c.zoneId === 'zn10' && c.temp === 21.0), 'Comfort boost stop alle 20:05 deve impostare staffetta Bosch');
+    } finally {
+      iliadboxClient.getPresenceState = origPresence;
+    }
+
+    // Clamp updateConfig per hybridCutoffHour e manualAcOffLockoutMinutes
+    const stUpd = await opt.updateConfig({ hybridCutoffHour: 25, manualAcOffLockoutMinutes: 5 });
+    assert.equal(stUpd.config.hybridCutoffHour, 23);
+    assert.equal(stUpd.config.manualAcOffLockoutMinutes, 15);
+    assert.equal(stUpd.hybridStatus.hybridCutoffHour, 23);
+    assert.equal(stUpd.hybridStatus.manualAcOffLockoutMinutes, 15);
+  }
+
+  // 2. Lockout 60 min dopo spegnimento manuale/IR/voce + persistenza TiDB + sblocco su "Ho freddo"
+  {
+    const origDbGet = db.get;
+    const origDbSet = db.set;
+    const origPresence = iliadboxClient.getPresenceState;
+    const origLog = eventLogger.log;
+    let persistedPayload = null;
+    const haierCalls = [];
+    let unitOn = false;
+
+    db.get = async () => persistedPayload;
+    db.set = async (_k, val) => { persistedPayload = val; };
+    iliadboxClient.getPresenceState = () => ({ lastUpdated: Date.now(), anyHome: true, alex: { status: 'home' }, cinzia: { status: 'home' } });
+    eventLogger.log = () => {};
+
+    try {
+      const opt = new ClimateOptimizer({
+        evClimateHub: {
+          getUnifiedStatus: () => ({
+            bosch: {
+              connected: true,
+              outdoorTemp: 10,
+              flameOn: false,
+              zones: [{ id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: 20.5, valvePosition: 0 }]
+            }
+          }),
+          setBoschZoneSetpoint: async () => ({})
+        },
+        haierAc: {
+          getStatus: () => ({ units: [{ id: 'salone', room: 'Salone', online: true, isOn: unitOn, mode: 'heat', targetTemperature: 22 }] }),
+          controlUnit: async (id, patch) => {
+            haierCalls.push({ id, patch });
+            if (typeof patch.power === 'boolean') unitOn = patch.power;
+            return { success: true };
+          }
+        },
+        merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+      });
+
+      await opt.init();
+      clearInterval(opt.evaluateTimer);
+      clearInterval(opt.loadWatchdogTimer);
+      if (opt.forecastTimer) clearInterval(opt.forecastTimer);
+
+      // Evento prevPower: false -> NON deve attivare lockout
+      eventBus.publish('haier:state_changed', { unitId: 'salone', power: false, prevPower: false });
+      assert.equal(opt.isManualAcOffLockoutActive('salone'), false);
+
+      // Evento prevPower: true -> power: false (anche NON in hybridManagedUnits) -> attiva lockout 60 min
+      eventBus.publish('haier:state_changed', { unitId: 'salone', power: false, prevPower: true });
+      assert.equal(opt.isManualAcOffLockoutActive('salone'), true);
+      assert.ok(opt.getManualAcOffLockoutRemainingMin('salone') >= 59);
+
+      // evaluateNow entro i 60 min -> NON deve riavviare salone
+      const tNoon = Date.parse('2026-12-17T12:00:00+01:00');
+      opt.manualAcOffLockoutUntilByUnit.set('salone', tNoon + 60 * 60 * 1000);
+      haierCalls.length = 0;
+      await opt.evaluateNow({ reason: 'test_lockout_block', nowMs: tNoon + 10 * 60 * 1000 });
+      assert.equal(haierCalls.filter((c) => c.patch.power === true).length, 0, 'Entro 60m il lockout deve bloccare il riavvio automatico');
+
+      // Persistenza su TiDB e reload su nuova istanza (con TTL futuro rispetto a Date.now())
+      opt.manualAcOffLockoutUntilByUnit.set('salone', Date.now() + 50 * 60 * 1000);
+      await opt.persistState();
+      assert.ok(persistedPayload?.manualAcOffLockoutUntilByUnit?.salone > Date.now());
+      const optReloaded = new ClimateOptimizer();
+      await optReloaded.init();
+      clearInterval(optReloaded.evaluateTimer);
+      clearInterval(optReloaded.loadWatchdogTimer);
+      if (optReloaded.forecastTimer) clearInterval(optReloaded.forecastTimer);
+      assert.equal(optReloaded.isManualAcOffLockoutActive('salone'), true, 'Lockout deve sopravvivere al riavvio via TiDB');
+
+      // Dopo 61 min -> lockout scaduto, evaluateNow può riavviare
+      opt.manualAcOffLockoutUntilByUnit.set('salone', tNoon + 60 * 60 * 1000);
+      haierCalls.length = 0;
+      await opt.evaluateNow({ reason: 'test_lockout_expired', nowMs: tNoon + 61 * 60 * 1000 });
+      assert.ok(haierCalls.some((c) => c.id === 'salone' && c.patch.power === true), 'Dopo 61m il lockout scade e può riavviare');
+
+      // GoogleSmartHomeManager OnOff: false su haier-ac-salone attiva lockout su climateOptimizer
+      let mockSalone = { id: 'salone', online: true, isOn: true, mode: 'heat', targetTemperature: 22 };
+      const gm = new GoogleSmartHomeManager({
+        climateOptimizer: opt,
+        evClimateHub: { getUnifiedStatus: () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} }) },
+        haierAc: {
+          getStatus: () => ({ units: [mockSalone] }),
+          controlUnit: async (_id, patch) => {
+            mockSalone = { ...mockSalone, isOn: Boolean(patch.power) };
+            return { success: true, unit: mockSalone };
+          }
+        }
+      });
+      await gm.handleFulfillment({
+        requestId: 'r-off-334',
+        inputs: [{
+          intent: 'action.devices.EXECUTE',
+          payload: {
+            commands: [{ devices: [{ id: 'haier-ac-salone' }], execution: [{ command: 'action.devices.commands.OnOff', params: { on: false } }] }]
+          }
+        }]
+      });
+      assert.equal(opt.isManualAcOffLockoutActive('salone'), true, 'Spegnimento vocale Google Home deve attivare lockout');
+
+      // startHybridComfortBoost ("Ho freddo") rimuove subito il lockout e avvia lo split
+      await opt.startHybridComfortBoost('salone', { room: 'Salone', zoneId: 'zn10', durationMinutes: 20, targetBoschC: 21.5 });
+      assert.equal(opt.isManualAcOffLockoutActive('salone'), false, 'startHybridComfortBoost deve azzerare il lockout');
+    } finally {
+      db.get = origDbGet;
+      db.set = origDbSet;
+      iliadboxClient.getPresenceState = origPresence;
+      eventLogger.log = origLog;
+    }
+  }
+
+  // 3. "Hey Google, ho freddo" (allLivedRooms: true) + Consenso Cinzia + Stop serale 20:00 + Budget 3kW progressivo
+  {
+    const origGetUnifiedStatus = evClimateHub.getUnifiedStatus;
+    const origSetBoschZoneSetpoint = evClimateHub.setBoschZoneSetpoint;
+    const origRecordManualOverride = climateOptimizer.recordManualOverride;
+    const origStartHybrid = climateOptimizer.startHybridComfortBoost;
+    const origIsTimeAllowed = climateOptimizer.isHybridTimeAllowed;
+    const origGetLoads = climateOptimizer.getElectricalLoads;
+    const origGetUnitStatus = haierAc.getUnitStatus;
+    const origConfig = { ...climateOptimizer.config };
+    const origPresence = iliadboxClient.getPresenceState;
+    const origValidate = aiGateway.validateHardwareAction;
+    const origLog = eventLogger.log;
+
+    try {
+      const boschCalls = [];
+      const hybridStarts = [];
+      let fakeTimeAllowed = true;
+      let fakeIndoorW = 300;
+      let camerettaOnline = false;
+
+      const zones = [
+        { id: 'zn1', name: 'Salone', tempActual: 19.0, tempSetpoint: 19.0 },
+        { id: 'zn2', name: 'Camera da letto', tempActual: 19.0, tempSetpoint: 19.0 },
+        { id: 'zn3', name: 'Cameretta', tempActual: 19.0, tempSetpoint: 19.0 },
+        { id: 'zn4', name: 'Cucina', tempActual: 19.0, tempSetpoint: 19.0 }
+      ];
+
+      evClimateHub.getUnifiedStatus = () => ({ bosch: { outdoorTemp: 10, zones } });
+      evClimateHub.setBoschZoneSetpoint = async (zoneId, temp) => { boschCalls.push({ zoneId, temp }); };
+      climateOptimizer.recordManualOverride = () => {};
+      climateOptimizer.startHybridComfortBoost = async (unitId, opts) => {
+        hybridStarts.push({ unitId, ...opts });
+        return { success: true, unitId };
+      };
+      climateOptimizer.isHybridTimeAllowed = () => fakeTimeAllowed;
+      climateOptimizer.getElectricalLoads = () => ({
+        indoorLoadW: fakeIndoorW,
+        mainMeterTotalW: fakeIndoorW,
+        maxBreakerWatts: 6000,
+        dysonHeatActive: false
+      });
+      haierAc.getUnitStatus = (unitId) => {
+        if (unitId === 'salone') return { id: 'salone', online: true, isOn: false };
+        if (unitId === 'cameretta') return { id: 'cameretta', online: camerettaOnline, isOn: false };
+        return null;
+      };
+      iliadboxClient.getPresenceState = () => ({
+        lastUpdated: Date.now(),
+        anyHome: true,
+        alex: { status: 'away' },
+        cinzia: { status: 'home' }
+      });
+      aiGateway.validateHardwareAction = async ({ value }) => ({ allowed: true, finalValue: value });
+      eventLogger.log = () => {};
+
+      climateOptimizer.config.enableHybridAc = true;
+      climateOptimizer.config.blockHybridOnlyCinzia = true;
+      climateOptimizer.config.comfortColdTempC = 21.5;
+      climateOptimizer.config.comfortOverrideMinutes = 60;
+      climateOptimizer.config.maxHouseLoadForAutoAcW = 2000;
+      climateOptimizer.config.acSaloneEstimatedW = 1000;
+
+      // Caso A: sola Cinzia in casa, ore 15:00, Salone online, carico 300W -> Salone in Haier, altre 3 su Bosch
+      const resA = await handleComfortBoost({
+        intent: 'cold',
+        text: 'ho freddo',
+        options: { allLivedRooms: true, source: 'test_334_cinzia' }
+      });
+      assert.equal(resA.success, true);
+      assert.deepEqual(hybridStarts.map((h) => h.unitId), ['salone']);
+      assert.ok(!boschCalls.some((b) => b.zoneId === 'zn1'), 'Salone escluso dal boost Bosch 21.5°C');
+      assert.ok(boschCalls.some((b) => b.zoneId === 'zn2' && b.temp === 21.5));
+      assert.ok(boschCalls.some((b) => b.zoneId === 'zn3' && b.temp === 21.5));
+      assert.ok(boschCalls.some((b) => b.zoneId === 'zn4' && b.temp === 21.5));
+      assert.ok(resA.reply.includes('condizionatore in Salone'));
+
+      // Caso B: budget progressivo 3kW (1200W + 1000W Salone = 2200W >= 2000W -> Cameretta online NON parte insieme!)
+      hybridStarts.length = 0;
+      boschCalls.length = 0;
+      fakeIndoorW = 1200;
+      camerettaOnline = true;
+      await handleComfortBoost({
+        intent: 'cold',
+        text: 'ho freddo',
+        options: { allLivedRooms: true, source: 'test_334_budget' }
+      });
+      assert.deepEqual(hybridStarts.map((h) => h.unitId), ['salone'], 'Budget progressivo deve impedire avvio simultaneo di Cameretta');
+      assert.ok(boschCalls.some((b) => b.zoneId === 'zn3' && b.temp === 21.5), 'Cameretta ripiega su Bosch');
+
+      // Caso C: dopo le 20:00 (isHybridTimeAllowed === false) -> anche allLivedRooms e singolo usano solo Bosch
+      hybridStarts.length = 0;
+      boschCalls.length = 0;
+      fakeTimeAllowed = false;
+      fakeIndoorW = 300;
+      await handleComfortBoost({
+        intent: 'cold',
+        text: 'ho freddo',
+        options: { allLivedRooms: true, source: 'test_334_after20' }
+      });
+      assert.equal(hybridStarts.length, 0, 'Dopo le 20:00 allLivedRooms non deve avviare Haier');
+      assert.ok(boschCalls.some((b) => b.zoneId === 'zn1' && b.temp === 21.5));
+
+      boschCalls.length = 0;
+      await handleComfortBoost({
+        intent: 'cold',
+        text: 'ho freddo in salone',
+        options: { room: 'Salone', source: 'test_334_single_after20' }
+      });
+      assert.equal(hybridStarts.length, 0, 'Dopo le 20:00 stanza singola non deve avviare Haier');
+    } finally {
+      evClimateHub.getUnifiedStatus = origGetUnifiedStatus;
+      evClimateHub.setBoschZoneSetpoint = origSetBoschZoneSetpoint;
+      climateOptimizer.recordManualOverride = origRecordManualOverride;
+      climateOptimizer.startHybridComfortBoost = origStartHybrid;
+      climateOptimizer.isHybridTimeAllowed = origIsTimeAllowed;
+      climateOptimizer.getElectricalLoads = origGetLoads;
+      haierAc.getUnitStatus = origGetUnitStatus;
+      Object.assign(climateOptimizer.config, origConfig);
+      iliadboxClient.getPresenceState = origPresence;
+      aiGateway.validateHardwareAction = origValidate;
+      eventLogger.log = origLog;
+    }
   }
 });

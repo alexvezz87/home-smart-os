@@ -103,7 +103,9 @@ class ClimateOptimizer {
       enableBagnoCinziaEco: true,
       bagnoCinziaEcoTempC: 18.5,
       dysonHeatEstimatedW: 1600,
-      blockHybridOnlyCinzia: false,
+      blockHybridOnlyCinzia: true,
+      hybridCutoffHour: 20,
+      manualAcOffLockoutMinutes: 60,
       acSaloneEstimatedW: 1000,
       hybridBypassOtherHeatTempC: 6.0
     };
@@ -123,6 +125,8 @@ class ClimateOptimizer {
     this.hybridManagedUnits = new Map(); // unitId -> { unitId, zoneId, room, startedAt, mode, source, targetBoschC, boostTimer }
     this.lastHybridStopAtByUnit = new Map(); // unitId -> stoppedAtMs
     this._internalHaierStopAt = new Map(); // unitId -> tsMs
+    this._internalHaierStartAt = new Map(); // unitId -> tsMs
+    this.manualAcOffLockoutUntilByUnit = new Map(); // unitId -> untilMs
     this._lastHumidityAdviceAt = 0;
 
     this.metrics = {
@@ -232,6 +236,16 @@ class ClimateOptimizer {
             }
           }
         }
+        if (saved.manualAcOffLockoutUntilByUnit && typeof saved.manualAcOffLockoutUntilByUnit === 'object') {
+          this.manualAcOffLockoutUntilByUnit.clear();
+          const nowLockoutMs = Date.now();
+          for (const [uId, untilRaw] of Object.entries(saved.manualAcOffLockoutUntilByUnit)) {
+            const untilMs = Number(untilRaw);
+            if (uId && Number.isFinite(untilMs) && untilMs > nowLockoutMs) {
+              this.manualAcOffLockoutUntilByUnit.set(String(uId).toLowerCase(), untilMs);
+            }
+          }
+        }
       }
     } catch (err) {
       console.warn('⚠️ [ClimateOptimizer] Errore lettura metriche da TiDB:', err.message);
@@ -264,13 +278,21 @@ class ClimateOptimizer {
       this._haierSubscribed = true;
       eventBus.on('haier:state_changed', (evt) => {
         const unitId = String(evt?.data?.unitId || evt?.data?.id || '').toLowerCase();
-        if (evt?.data?.power === false && unitId && this.hybridManagedUnits.has(unitId)) {
+        if (evt?.data?.power === false && evt?.data?.prevPower !== false && unitId) {
           const internalAt = this._internalHaierStopAt.get(unitId) || 0;
           if (Date.now() - internalAt > 5000) {
-            const meta = this.hybridManagedUnits.get(unitId);
-            if (meta?.boostTimer) clearTimeout(meta.boostTimer);
-            this.hybridManagedUnits.delete(unitId);
-            this.lastHybridStopAtByUnit.set(unitId, Date.now());
+            this.recordManualAcOff(unitId, Date.now(), { source: 'haier_external_off' });
+            if (this.hybridManagedUnits.has(unitId)) {
+              const meta = this.hybridManagedUnits.get(unitId);
+              if (meta?.boostTimer) clearTimeout(meta.boostTimer);
+              this.hybridManagedUnits.delete(unitId);
+              this.lastHybridStopAtByUnit.set(unitId, Date.now());
+            }
+          }
+        } else if (evt?.data?.power === true && evt?.data?.prevPower === false && unitId) {
+          const internalStartAt = this._internalHaierStartAt.get(unitId) || 0;
+          if (Date.now() - internalStartAt > 5000) {
+            this.clearManualAcOffLockout(unitId);
           }
         }
         if (this.config.enabled && this.config.enableHybridAc !== false) {
@@ -534,6 +556,65 @@ class ClimateOptimizer {
     return presence.cinzia?.status === 'home' && presence.alex?.status !== 'home';
   }
 
+  isHybridTimeAllowed(unitId, nowMs = Date.now()) {
+    const cleanId = String(unitId || '').toLowerCase();
+    const clk = getRomeClock(new Date(nowMs));
+    const cutoffHour = Number.isFinite(Number(this.config.hybridCutoffHour))
+      ? Math.round(Number(this.config.hybridCutoffHour))
+      : 20;
+    if (clk.hour >= cutoffHour) return false;
+    if (cleanId === 'salone') {
+      return clk.totalMinutes >= (7 * 60 + 30);
+    }
+    if (cleanId === 'cameretta') {
+      return clk.hour >= 8 || this.config.allowCamerettaNightAc === true;
+    }
+    return true;
+  }
+
+  recordManualAcOff(unitId, nowMs = Date.now(), meta = {}) {
+    const cleanId = String(unitId || '').toLowerCase();
+    if (!cleanId) return;
+    const ttlMin = Math.max(15, Math.min(240, Number(this.config.manualAcOffLockoutMinutes ?? 60)));
+    const untilMs = nowMs + ttlMin * 60 * 1000;
+    this.manualAcOffLockoutUntilByUnit.set(cleanId, untilMs);
+    eventLogger.log('haier_ac', `Lockout riavvio automatico Haier ${cleanId} per ${ttlMin}m (spegnimento manuale/voce)`, {
+      source: meta?.source || 'manual_ac_off',
+      unitId: cleanId,
+      ttlMinutes: ttlMin,
+      untilMs
+    });
+    this.persistState().catch(() => {});
+  }
+
+  clearManualAcOffLockout(unitId) {
+    const cleanId = String(unitId || '').toLowerCase();
+    if (!cleanId) return false;
+    const removed = this.manualAcOffLockoutUntilByUnit.delete(cleanId);
+    if (removed) {
+      this.persistState().catch(() => {});
+    }
+    return removed;
+  }
+
+  isManualAcOffLockoutActive(unitId, nowMs = Date.now()) {
+    const cleanId = String(unitId || '').toLowerCase();
+    const untilMs = this.manualAcOffLockoutUntilByUnit.get(cleanId);
+    if (!untilMs) return false;
+    if (nowMs >= untilMs) {
+      this.manualAcOffLockoutUntilByUnit.delete(cleanId);
+      this.persistState().catch(() => {});
+      return false;
+    }
+    return true;
+  }
+
+  getManualAcOffLockoutRemainingMin(unitId, nowMs = Date.now()) {
+    if (!this.isManualAcOffLockoutActive(unitId, nowMs)) return 0;
+    const untilMs = this.manualAcOffLockoutUntilByUnit.get(String(unitId || '').toLowerCase()) || 0;
+    return Math.max(0, Math.ceil((untilMs - nowMs) / 60000));
+  }
+
   async _finishComfortBoostUnit(unitId, { activateRelay = true, reason = 'timer', nowMs = Date.now() } = {}) {
     const cleanId = String(unitId || '').toLowerCase();
     const entry = this.hybridManagedUnits.get(cleanId);
@@ -783,6 +864,9 @@ class ClimateOptimizer {
     const targetZoneId = zoneId || (cleanId === 'salone' ? 'zn10' : 'zn3');
     const targetRoom = room || (cleanId === 'salone' ? 'Salone' : 'Cameretta');
     const relayTargetC = Number((Number(targetBoschC) - Number(relayDeltaC)).toFixed(1));
+
+    this._internalHaierStartAt.set(cleanId, nowMs);
+    this.clearManualAcOffLockout(cleanId);
 
     await haierAc.controlUnit(cleanId, {
       power: true,
@@ -1354,16 +1438,28 @@ class ClimateOptimizer {
 
         if (managed && (managed.source === 'optimizer' || managed.source === 'comfort_boost')) {
           const isOverload = loads.indoorLoadW > shedThresholdW || loads.mainMeterTotalW > (loads.maxBreakerWatts - 400);
-          const isNightCamerettaBlocked = unitId === 'cameretta' && (clk.hour >= 20 || clk.hour < 8) && !this.config.allowCamerettaNightAc;
-          const mustImmediateStop = isOverload || allAway || onlyCinziaHome || prop.badge === 'window_pause' || isNightCamerettaBlocked;
+          const isEveningCutoffBlocked = !this.isHybridTimeAllowed(unitId, nowMs);
+          const stopDueToOnlyCinzia = onlyCinziaHome && managed.source === 'optimizer';
+          const mustImmediateStop = isOverload || allAway || stopDueToOnlyCinzia || prop.badge === 'window_pause' || isEveningCutoffBlocked;
           const targetReached = prop.currentTemp !== null
             && prop.currentTemp >= (managed.targetBoschC + 0.1)
             && (nowMs - managed.startedAt) >= minRunMs;
 
           if (mustImmediateStop) {
+            const activateRelayOnStop = isEveningCutoffBlocked
+              && managed.source === 'comfort_boost'
+              && !isOverload
+              && !allAway
+              && prop.badge !== 'window_pause';
             await this._finishComfortBoostUnit(unitId, {
-              activateRelay: false,
-              reason: isOverload ? 'overload' : (allAway ? 'all_away' : (onlyCinziaHome ? 'only_cinzia_home' : 'safety_stop')),
+              activateRelay: activateRelayOnStop,
+              reason: isOverload
+                ? 'overload'
+                : (allAway
+                  ? 'all_away'
+                  : (stopDueToOnlyCinzia
+                    ? 'only_cinzia_home'
+                    : (isEveningCutoffBlocked ? 'evening_cutoff' : 'safety_stop'))),
               nowMs
             });
             eventLogger.log('haier_ac', `Stop automatico Haier ${unitId} (condizione sicurezza/orario)`, {
@@ -1386,9 +1482,8 @@ class ClimateOptimizer {
 
         const isResetReason = reason === 'comfort_reset' || reason === 'test_reset' || reason === 'admin_reset' || reason === 'user_off';
         if (!isResetReason && haierUnit.online && !haierUnit.isOn && !this.hybridManagedUnits.has(unitId)) {
-          const saloneAllowed = unitId === 'salone' && clk.totalMinutes >= (7 * 60 + 30) && clk.totalMinutes <= (22 * 60 + 30);
-          const camerettaAllowed = unitId === 'cameretta' && ((clk.hour >= 8 && clk.hour < 20) || this.config.allowCamerettaNightAc === true);
-          const slotAllowed = saloneAllowed || camerettaAllowed;
+          const slotAllowed = this.isHybridTimeAllowed(unitId, nowMs);
+          const manualOffBlocked = this.isManualAcOffLockoutActive(unitId, nowMs);
           const lastStop = this.lastHybridStopAtByUnit.get(unitId) || 0;
           const cooldownOk = !lastStop || (nowMs - lastStop) >= minOffMs;
           const needsHeat = prop.currentTemp !== null && (prop.targetSetpoint - prop.currentTemp) >= 0.4;
@@ -1403,6 +1498,7 @@ class ClimateOptimizer {
 
           if (
             slotAllowed
+            && !manualOffBlocked
             && !allAway
             && !onlyCinziaHome
             && prop.badge !== 'window_pause'
@@ -1416,6 +1512,7 @@ class ClimateOptimizer {
           ) {
             const acTarget = Math.min(23, Math.max(18, Math.round(prop.targetSetpoint + Number(this.config.acStratificationOffsetC ?? 2))));
             try {
+              this._internalHaierStartAt.set(unitId, nowMs);
               await haierAc.controlUnit(unitId, {
                 power: true,
                 mode: 'heat',
@@ -1617,7 +1714,8 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
         config: this.config,
         metrics: this.metrics,
         baselineByZone: Object.fromEntries(this.baselineByZone),
-        overrideMetaByZone: Object.fromEntries(this.overrideMetaByZone)
+        overrideMetaByZone: Object.fromEntries(this.overrideMetaByZone),
+        manualAcOffLockoutUntilByUnit: Object.fromEntries(this.manualAcOffLockoutUntilByUnit)
       }, false);
     } catch (_) {}
   }
@@ -1686,6 +1784,12 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
     if (patch.blockHybridOnlyCinzia !== undefined) {
       this.config.blockHybridOnlyCinzia = Boolean(patch.blockHybridOnlyCinzia);
     }
+    if (patch.hybridCutoffHour !== undefined && Number.isFinite(Number(patch.hybridCutoffHour))) {
+      this.config.hybridCutoffHour = Math.round(Math.max(17, Math.min(23, Number(patch.hybridCutoffHour))));
+    }
+    if (patch.manualAcOffLockoutMinutes !== undefined && Number.isFinite(Number(patch.manualAcOffLockoutMinutes))) {
+      this.config.manualAcOffLockoutMinutes = Math.round(Math.max(15, Math.min(240, Number(patch.manualAcOffLockoutMinutes))));
+    }
     if (patch.acSaloneEstimatedW !== undefined && Number.isFinite(Number(patch.acSaloneEstimatedW))) {
       this.config.acSaloneEstimatedW = Math.round(Math.max(0, Math.min(3000, Number(patch.acSaloneEstimatedW))));
     }
@@ -1726,6 +1830,13 @@ Restituisci JSON con schema: { "motivation": "frase breve in italiano", "adjustm
         enabled: Boolean(this.config.enableHybridAc),
         hybridBlockedOnlyCinzia: this._isOnlyCinziaHome(iliadboxClient.getPresenceState()),
         blockHybridOnlyCinzia: Boolean(this.config.blockHybridOnlyCinzia),
+        hybridCutoffHour: Number(this.config.hybridCutoffHour ?? 20),
+        manualAcOffLockoutMinutes: Number(this.config.manualAcOffLockoutMinutes ?? 60),
+        eveningBlocked: getRomeClock().hour >= Number(this.config.hybridCutoffHour ?? 20),
+        manualOffLockouts: {
+          salone: this.getManualAcOffLockoutRemainingMin('salone'),
+          cameretta: this.getManualAcOffLockoutRemainingMin('cameretta')
+        },
         hybridBypassOtherHeatTempC: Number(this.config.hybridBypassOtherHeatTempC ?? 6.0),
         acSaloneEstimatedW: loads.acSaloneEstimatedW,
         indoorLoadW: loads.indoorLoadW,

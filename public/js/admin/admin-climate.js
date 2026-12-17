@@ -1002,12 +1002,22 @@ AdminManager.prototype.renderClimateOptimizerPanel = function() {
       const managedText = managed.length > 0
         ? `Attivo su: ${managed.map((u) => this.escapeHtml(u.room || u.unitId)).join(', ')}`
         : 'Nessuno split in gestione automatica';
+      const lockouts = hyb.manualOffLockouts || {};
+      const lockoutParts = [];
+      if (Number(lockouts.salone || 0) > 0) lockoutParts.push(`Salone ${lockouts.salone}m`);
+      if (Number(lockouts.cameretta || 0) > 0) lockoutParts.push(`Cameretta ${lockouts.cameretta}m`);
+      const eveningTag = hyb.eveningBlocked
+        ? ` · <span class="text-amber-300">🌙 Stop serale (≥${hyb.hybridCutoffHour ?? 20}:00)</span>`
+        : '';
+      const lockoutTag = lockoutParts.length > 0
+        ? ` · <span class="text-rose-300">⏸ Lockout manuale: ${lockoutParts.join(', ')}</span>`
+        : '';
       return `
       <div class="flex flex-col gap-2 text-xs pt-2 border-t border-slate-800/70">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div class="text-[11px] font-semibold text-cyan-300">❄️🔥 Climatizzazione Ibrida (Bosch + Haier · Quadro 3 kW)</div>
           <div class="text-[10px] font-mono ${managed.length > 0 ? 'text-emerald-300' : 'text-slate-400'}">
-            ${managedText} · Carico casa: ${hyb.indoorLoadW ?? 0}W${Number(hyb.acSaloneEstimatedW || 0) > 0 ? ` <span class="text-amber-300">(incl. stima Salone +${hyb.acSaloneEstimatedW}W pre-Shelly)</span>` : ''}
+            ${managedText} · Carico casa: ${hyb.indoorLoadW ?? 0}W${Number(hyb.acSaloneEstimatedW || 0) > 0 ? ` <span class="text-amber-300">(incl. stima Salone +${hyb.acSaloneEstimatedW}W pre-Shelly)</span>` : ''}${eveningTag}${lockoutTag}
           </div>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
@@ -1041,9 +1051,23 @@ AdminManager.prototype.renderClimateOptimizerPanel = function() {
             <span>Consenti Cameretta Notte 20–08</span>
           </label>
           <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-            <input type="checkbox" ${cfg.blockHybridOnlyCinzia ? 'checked' : ''} onchange="window.toggleClimateOptimizer({ blockHybridOnlyCinzia: this.checked })" />
-            <span>Blocca ibrido Haier se solo Cinzia è in casa</span>
+            <input type="checkbox" ${cfg.blockHybridOnlyCinzia !== false ? 'checked' : ''} onchange="window.toggleClimateOptimizer({ blockHybridOnlyCinzia: this.checked })" />
+            <span>Blocca avvii automatici Haier se solo Cinzia/Josella in casa (consente "Ho freddo")</span>
           </label>
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Stop serale modalità ibrida (ora):</span>
+            <input id="opt-hybrid-cutoff-hour" type="number" step="1" min="17" max="23" value="${cfg.hybridCutoffHour ?? 20}"
+                   class="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-amber-300 font-mono text-[11px]" />
+            <button onclick="window.toggleClimateOptimizer({ hybridCutoffHour: Number(document.getElementById('opt-hybrid-cutoff-hour').value || 20) })"
+                    class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700">OK</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Lockout dopo spegnimento manuale/voce (min):</span>
+            <input id="opt-hybrid-manual-off-lockout" type="number" step="5" min="15" max="240" value="${cfg.manualAcOffLockoutMinutes ?? 60}"
+                   class="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-rose-300 font-mono text-[11px]" />
+            <button onclick="window.toggleClimateOptimizer({ manualAcOffLockoutMinutes: Number(document.getElementById('opt-hybrid-manual-off-lockout').value || 60) })"
+                    class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700">OK</button>
+          </div>
           <div class="flex items-center gap-1.5">
             <span class="text-slate-400 text-[11px]">Soglia esterna bypass altre zone (°C):</span>
             <input id="opt-hybrid-bypass-other-temp" type="number" step="0.5" min="-5" max="20" value="${cfg.hybridBypassOtherHeatTempC ?? 6.0}"
