@@ -201,8 +201,9 @@ Object.assign(window.AdminManager.prototype, {
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-base font-bold text-white tracking-tight">Load Shedding Dual-Breaker (3 kW / 6 kW)</h3>
                 <span id="ls-state-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">Caricamento...</span>
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">Anti-cascata attivo</span>
               </div>
-              <p class="text-xs text-slate-400">Controllo carichi e taglio automatico anti-distacco con protezione Always-ON e annuncio Google Nest</p>
+              <p class="text-xs text-slate-400">Controllo carichi e taglio automatico anti-distacco con protezione Always-ON e annuncio Google Nest · <span class="text-emerald-300/90">Assestamento post-taglio + nuova persistenza + filtro watt fantasma OFF</span></p>
             </div>
           </div>
           <div class="flex items-center gap-4 text-right">
@@ -220,11 +221,11 @@ Object.assign(window.AdminManager.prototype, {
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Pre-allarme Casa (W)</label>
-            <input id="ls-cfg-warning-w" type="number" min="500" max="5000" value="2500" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+            <input id="ls-cfg-warning-w" type="number" min="500" max="5000" value="2800" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Taglio Casa 3kW (W)</label>
-            <input id="ls-cfg-indoor-shed-w" type="number" min="1000" max="6000" value="2800" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+            <input id="ls-cfg-indoor-shed-w" type="number" min="1000" max="6000" value="3000" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Taglio Generale 6kW (W)</label>
@@ -1350,8 +1351,8 @@ window.loadLoadSheddingPanel = async function() {
     const cfg = st.config || {};
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
     const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
-    setVal('ls-cfg-warning-w', cfg.indoorWarningW ?? 2500);
-    setVal('ls-cfg-indoor-shed-w', cfg.indoorShedW ?? 2800);
+    setVal('ls-cfg-warning-w', cfg.indoorWarningW ?? 2800);
+    setVal('ls-cfg-indoor-shed-w', cfg.indoorShedW ?? 3000);
     setVal('ls-cfg-main-shed-w', cfg.mainBreakerShedW ?? 5600);
     setVal('ls-cfg-persist-s', cfg.persistSeconds ?? 15);
     setVal('ls-cfg-cooldown-s', cfg.cooldownBetweenShedsSeconds ?? 20);
@@ -1393,8 +1394,8 @@ window.saveLoadSheddingConfig = async function() {
     announceOnNest: chk('ls-cfg-nest'),
     nestActiveStartHour: num('ls-cfg-nest-start-h', 8),
     nestActiveEndHour: num('ls-cfg-nest-end-h', 20),
-    indoorWarningW: num('ls-cfg-warning-w', 2500),
-    indoorShedW: num('ls-cfg-indoor-shed-w', 2800),
+    indoorWarningW: num('ls-cfg-warning-w', 2800),
+    indoorShedW: num('ls-cfg-indoor-shed-w', 3000),
     mainBreakerShedW: num('ls-cfg-main-shed-w', 5600),
     persistSeconds: num('ls-cfg-persist-s', 15),
     cooldownBetweenShedsSeconds: num('ls-cfg-cooldown-s', 20),
