@@ -159,10 +159,17 @@ module.exports = {
     });
   },
 
+  supportsOnvifEvents(cam) {
+    if (!cam || cam._onvifEventsUnsupported === true || cam.supportsOnvifEvents === false) return false;
+    if (Number(cam.onvifPort) === 8000) return false;
+    if (/\bghb\b|baby6t/i.test(String(cam.model || ''))) return false;
+    return true;
+  },
+
   async refreshCamerasReachability() {
     for (const cam of Object.values(this.cameras)) {
       cam.online = await this.checkCameraReachable(cam);
-      if (cam.online && this._eventPollingStarted && cam.ip && cam.user && cam.password) {
+      if (cam.online && this._eventPollingStarted && this.supportsOnvifEvents(cam) && cam.ip && cam.user && cam.password) {
         if (this._onvifAttachInFlight?.[cam.id] || this._onvifEventRecoveryInFlight?.[cam.id]) {
           continue;
         }
@@ -170,7 +177,14 @@ module.exports = {
         const onvifCam = this._onvifCams && this._onvifCams[key];
         const termTime = onvifCam?.events?.terminationTime ? new Date(onvifCam.events.terminationTime).getTime() : null;
         const isExpired = termTime !== null && Number.isFinite(termTime) && (Date.now() - termTime > 90000);
-        const needsRecovery = !onvifCam || !onvifCam._homeOsEventsAttached || Boolean(onvifCam._eventsErrorPending) || isExpired;
+        const transientStalled = Boolean(onvifCam?._transientEventsError)
+          && (Date.now() - (onvifCam?._lastEventsErrorAt || 0) > 90000)
+          && (termTime === null || Date.now() > termTime);
+        const needsRecovery = !onvifCam
+          || !onvifCam._homeOsEventsAttached
+          || Boolean(onvifCam._eventsErrorPending)
+          || isExpired
+          || transientStalled;
         if (needsRecovery) {
           this.recoverOnvifEventWatcher(cam).catch(() => {});
         }
@@ -179,7 +193,7 @@ module.exports = {
   },
 
   async recoverOnvifEventWatcher(cam) {
-    if (!cam || !cam.ip || !cam.user || !cam.password) return false;
+    if (!cam || !this.supportsOnvifEvents(cam) || !cam.ip || !cam.user || !cam.password) return false;
     this._onvifEventRecoveryInFlight = this._onvifEventRecoveryInFlight || {};
     if (this._onvifEventRecoveryInFlight[cam.id]) return false;
     this._onvifEventRecoveryInFlight[cam.id] = true;
@@ -206,16 +220,19 @@ module.exports = {
     if (this._eventPollingStarted) return;
     this._eventPollingStarted = true;
 
+    for (const cam of Object.values(this.cameras)) {
+      if (this.supportsOnvifEvents(cam)) {
+        this.attachCameraEventWatcher(cam);
+      }
+    }
+
     // Controllo immediato e periodico dello stato di raggiungibilità reale delle telecamere
     this.refreshCamerasReachability().catch(() => {});
     setInterval(() => this.refreshCamerasReachability().catch(() => {}), 30000);
-
-    for (const cam of Object.values(this.cameras)) {
-      this.attachCameraEventWatcher(cam);
-    }
   },
 
   async attachCameraEventWatcher(cam) {
+    if (!this.supportsOnvifEvents(cam)) return;
     this._onvifAttachInFlight = this._onvifAttachInFlight || {};
     if (this._onvifAttachInFlight[cam?.id]) return;
     if (cam?.id) this._onvifAttachInFlight[cam.id] = true;
@@ -225,19 +242,35 @@ module.exports = {
       if (onvifCam._homeOsEventsAttached) return;
       onvifCam._homeOsEventsAttached = true;
       onvifCam._eventsErrorPending = false;
+      onvifCam._transientEventsError = false;
 
       onvifCam.on('eventsError', (err) => {
+        const msg = String(err?.message || err || '');
+        if (/reading 'getTime'|terminationTime/i.test(msg)) {
+          cam._onvifEventsUnsupported = true;
+          try { onvifCam.removeAllListeners?.('event'); } catch (_) {}
+          try { onvifCam.removeAllListeners?.('eventsError'); } catch (_) {}
+          console.info(`ℹ️ [ONVIF Events] Listener disattivato per ${cam.name} (PullPoint senza terminationTime).`);
+          return;
+        }
+        onvifCam._lastEventsErrorAt = Date.now();
+        if (/socket hang up|ECONNRESET/i.test(msg)) {
+          // Tapo chiude fisiologicamente la long-poll PullMessages ogni ~60s: node-onvif auto-rinnova; interveniamo solo se scade davvero
+          onvifCam._transientEventsError = true;
+          return;
+        }
         onvifCam._eventsErrorPending = true;
         this._lastOnvifErrLogAt = this._lastOnvifErrLogAt || {};
         const now = Date.now();
         if (now - (this._lastOnvifErrLogAt[cam.id] || 0) > 60000) {
           this._lastOnvifErrLogAt[cam.id] = now;
-          console.warn(`⚠️ [ONVIF Events] Errore listener per ${cam.name} (verrà ripristinato):`, err?.message || err);
+          console.warn(`⚠️ [ONVIF Events] Errore listener per ${cam.name} (verrà ripristinato):`, msg);
         }
       });
 
       onvifCam.on('event', async (camMessage) => {
         onvifCam._eventsErrorPending = false;
+        onvifCam._transientEventsError = false;
         try {
           const topic = camMessage?.topic?._ || '';
           const simpleItems = camMessage?.message?.message?.data?.simpleItem;
