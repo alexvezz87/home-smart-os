@@ -2087,16 +2087,16 @@ class FloorplanEngine {
           <text x="130" y="490" text-anchor="middle" fill="${wallFill}" font-size="8.5" font-weight="bold" letter-spacing="1" opacity="0.75">PERTINENZA · BOX AUTO</text>
         ` : ''}
         <g stroke="${winCol}" stroke-width="5" opacity="0.95">
-          <line x1="335" y1="55" x2="455" y2="55" />
-          <line x1="530" y1="95" x2="530" y2="165" />
+          <line x1="274" y1="55" x2="338" y2="55" />
+          <line x1="418" y1="55" x2="482" y2="55" />
           <line x1="605" y1="252" x2="685" y2="252" />
           <line x1="750" y1="455" x2="800" y2="455" />
           <line x1="648" y1="1010" x2="734" y2="1010" />
           <line x1="335" y1="1222" x2="485" y2="1222" />
         </g>
         <g stroke="${doorCol}" stroke-width="1.8" fill="none" opacity="0.85">
-          <line x1="405" y1="320" x2="405" y2="265" stroke-width="2.5" />
-          <path d="M 405 265 A 55 55 0 0 1 462 320" stroke-dasharray="4 3" />
+          <line x1="462" y1="320" x2="462" y2="265" stroke-width="2.5" />
+          <path d="M 462 265 A 57 57 0 0 0 405 320" stroke-dasharray="4 3" />
           <line x1="390" y1="355" x2="342" y2="355" stroke-width="2.5" />
           <path d="M 342 355 A 48 48 0 0 0 390 405" stroke-dasharray="4 3" />
           <line x1="510" y1="455" x2="510" y2="408" stroke-width="2.5" />

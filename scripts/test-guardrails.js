@@ -14432,12 +14432,86 @@ test('#323 Muri 3D a piena altezza (Smart Cutaway) & Cucina 3D Fotorealistica', 
 
   // 5. Verifica cache-busting e bundle Vite rigenerato
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/js/floorplan.js?v=323-cucina-3d'), 'index.html deve avere ?v=323-cucina-3d per floorplan.js');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=323-cucina-3d'), 'index.html deve avere ?v=323-cucina-3d per home-vue.js');
+  assert.ok(/\/js\/floorplan\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere ?v=<num>-... per floorplan.js');
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere ?v=<num>-... per home-vue.js');
 
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('wallMode3d'), 'Bundle home-vue.js deve contenere wallMode3d');
   assert.ok(bundleJs.includes('fp_3d_wall_mode'), 'Bundle home-vue.js deve contenere fp_3d_wall_mode');
   assert.ok(bundleJs.includes('Kitchen Notes'), 'Bundle home-vue.js deve contenere la Cucina 3D (Kitchen Notes)');
   assert.ok(bundleJs.includes('Cucina'), 'Bundle home-vue.js deve contenere Cucina');
+});
+
+test('#325 Camera da letto 3D Fotorealistica (Verde Ottanio/Bianco, Nuvoletta Hue, Finestre Nord & Pin #35)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Esistenza e isolamento Docker di bedroom3dBuilder.js
+  const bedroomBuilderPath = path.join(root, 'frontend/src/utils/bedroom3dBuilder.js');
+  assert.ok(fs.existsSync(bedroomBuilderPath), 'bedroom3dBuilder.js deve esistere');
+  const bedroomSrc = fs.readFileSync(bedroomBuilderPath, 'utf8');
+  assert.ok(
+    !/from\s+['"](?:\.\.\/)+src\//.test(bedroomSrc) && !/from\s+['"](?:\.\.\/)+public\//.test(bedroomSrc),
+    'bedroom3dBuilder.js non deve importare da ../../src o ../../public'
+  );
+  assert.ok(bedroomSrc.includes('export function buildBedroom3DScene'), 'bedroom3dBuilder.js deve esportare buildBedroom3DScene');
+  assert.ok(bedroomSrc.includes('export function createBedroomDiagonalTileTexture'), 'bedroom3dBuilder.js deve esportare createBedroomDiagonalTileTexture');
+
+  // 2. Rimozione finestra fittizia Est & 2 finestre gemelle Nord + bedroom_door in OPENINGS_3D e floorplan.js
+  const geomMod = await import(pathToFileURL(path.join(root, 'frontend/src/constants/spatialGeometry.js')).href);
+  assert.equal(
+    geomMod.OPENINGS_3D.some((o) => o.x1 === 530 && o.y1 === 95),
+    false,
+    'La finestra fittizia Est Camera deve essere rimossa da OPENINGS_3D'
+  );
+  const bedroomWins = geomMod.OPENINGS_3D.filter((o) => o.type === 'bedroom_window');
+  assert.equal(bedroomWins.length, 2, 'OPENINGS_3D deve avere 2 finestre gemelle Nord (bedroom_window)');
+  assert.ok(
+    geomMod.OPENINGS_3D.some((o) => o.type === 'bedroom_door' && o.x1 === 405 && o.x2 === 462 && o.y1 === 320),
+    'OPENINGS_3D deve avere bedroom_door (405..462, y=320)'
+  );
+
+  const floorplan2d = fs.readFileSync(path.join(root, 'public/js/floorplan.js'), 'utf8');
+  assert.equal(
+    floorplan2d.includes('x1="530" y1="95" x2="530" y2="165"'),
+    false,
+    'La finestra fittizia Est Camera deve essere rimossa da public/js/floorplan.js'
+  );
+  assert.ok(
+    floorplan2d.includes('<line x1="274" y1="55" x2="338" y2="55" />') &&
+    floorplan2d.includes('<line x1="418" y1="55" x2="482" y2="55" />'),
+    'public/js/floorplan.js deve avere le 2 finestre gemelle Nord'
+  );
+
+  // 3. Coordinate Pin #35 (Termovalvola Camera da letto) & Default Furniture
+  const spatialEngineSrc = fs.readFileSync(path.join(root, 'src/spatial-engine.js'), 'utf8');
+  assert.ok(
+    /pin:\s*35[\s\S]*?x:\s*45\.0,\s*y:\s*6\.2/.test(spatialEngineSrc),
+    'Pin #35 deve avere coordinate aggiornate x: 45.0, y: 6.2'
+  );
+  const furnCat = require('../src/furniture-catalog');
+  assert.ok(
+    furnCat.DEFAULT_FURNITURE_ITEMS.some((i) => i.id === 'dresser_nord_camera' && i.room === 'Camera da letto'),
+    'DEFAULT_FURNITURE_ITEMS deve includere dresser_nord_camera'
+  );
+  assert.ok(
+    furnCat.DEFAULT_FURNITURE_ITEMS.some((i) => i.id === 'dresser_sud_camera' && i.room === 'Camera da letto'),
+    'DEFAULT_FURNITURE_ITEMS deve includere dresser_sud_camera'
+  );
+
+  // 4. Skip anti-z-fighting, multi-room applySmartWallCutaway e deduplicazione PointLight #1/#3/#4 in furniture3dBuilder.js
+  const furn3dSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/furniture3dBuilder.js'), 'utf8');
+  assert.ok(furn3dSrc.includes("'bedroom_window'") && furn3dSrc.includes("'bedroom_door'"), 'buildWalls3DGroup deve skippare bedroom_window e bedroom_door');
+  assert.ok(furn3dSrc.includes('Array.isArray(roomScenes)'), 'applySmartWallCutaway deve supportare array multi-stanza roomScenes');
+  assert.ok(/\[1,\s*3,\s*4,\s*29\]/.test(furn3dSrc), 'buildActiveLightsGroup deve evitare duplicazione PointLight per Pin #1, #3, #4, #29');
+
+  // 5. Cache-busting e bundle Vite rigenerato
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/js/floorplan.js?v=325-camera-3d'), 'index.html deve avere ?v=325-camera-3d per floorplan.js');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=325-camera-3d'), 'index.html deve avere ?v=325-camera-3d per home-vue.js');
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('Bedroom3DScene'), 'Bundle home-vue.js deve contenere Bedroom3DScene');
 });

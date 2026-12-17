@@ -541,8 +541,8 @@ class SpatialEngine {
         vendor: 'Bosch Radiator Thermostat',
         boschName: 'Camera da letto',
         zoneId: 'zn7',
-        x: 26.2,
-        y: 19.4,
+        x: 45.0,
+        y: 6.2,
         nearbyPins: [4, 6, 1]
       },
       {
