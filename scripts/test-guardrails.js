@@ -14642,7 +14642,13 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
         controlUnit: async (unitId, params) => {
           calls.haier.push({ unitId, params });
           const u = haierUnits.find((x) => x.id === unitId);
-          if (u && params.power === false) u.isOn = false;
+          if (u && params.power === false) {
+            u.isOn = false;
+            if (unitId === 'cameretta') {
+              const hp = plugs.find((x) => x.name === 'Presa Condizionatore Cameretta');
+              if (hp) { hp.isOn = false; hp.powerW = 0; }
+            }
+          }
           return { success: true };
         }
       },
@@ -14684,27 +14690,38 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
     assert.equal(h.calls.nest.length, 1, 'Annuncio vocale Nest inviato');
     assert.ok(h.calls.notifier.some((n) => n.level === 'critical'), 'Notifica critical inviata');
 
-    // 6. Cooldown 20s tra tagli consecutivi
+    // 6. Cooldown / anti-cascata: dopo taglio overloadSinceAt si azzera -> serve riapertura + persistenza 15s + cooldown 20s
     const r4 = await h.svc.evaluate(t0 + 25_000);
-    assert.equal(r4.action, 'cooldown');
+    assert.equal(r4.action, 'waiting_persist');
     assert.equal(h.calls.haier.length, 0);
 
-    // 2. Ordine di sacrificio esatto: dopo 20s tocca a Haier Cameretta (morbido) -> Asciugatrice -> Lavastoviglie -> salta Lavatrice (50W < 80W) -> Forno
-    const r5 = await h.svc.evaluate(t0 + 36_000);
+    // 2. Ordine di sacrificio esatto (con plug_cucina prima di asciugatrice/lavastoviglie in DEFAULT_PRIORITY_LIST):
+    // Haier Cameretta -> Asciugatrice -> Lavastoviglie -> salta Lavatrice (50W < 80W) -> Forno
+    const prioIds = h.svc.getEffectivePriorityList().map((p) => p.id);
+    assert.ok(prioIds.indexOf('plug_cucina') < prioIds.indexOf('plug_asciugatrice'), 'plug_cucina deve precedere plug_asciugatrice');
+    assert.ok(prioIds.indexOf('plug_cucina') < prioIds.indexOf('plug_lavastoviglie'), 'plug_cucina deve precedere plug_lavastoviglie');
+
+    const r5 = await h.svc.evaluate(t0 + 41_000);
     assert.equal(r5.action, 'shed');
     assert.equal(r5.event.deviceId, 'haier_cameretta');
     assert.equal(h.calls.haier.length, 1);
     assert.deepEqual(h.calls.haier[0], { unitId: 'cameretta', params: { power: false } });
 
-    const r6 = await h.svc.evaluate(t0 + 57_000);
+    const r6Wait = await h.svc.evaluate(t0 + 62_000);
+    assert.equal(r6Wait.action, 'waiting_persist');
+    const r6 = await h.svc.evaluate(t0 + 78_000);
     assert.equal(r6.action, 'shed');
     assert.equal(r6.event.deviceId, 'plug_asciugatrice');
 
-    const r7 = await h.svc.evaluate(t0 + 78_000);
+    const r7Wait = await h.svc.evaluate(t0 + 99_000);
+    assert.equal(r7Wait.action, 'waiting_persist');
+    const r7 = await h.svc.evaluate(t0 + 115_000);
     assert.equal(r7.action, 'shed');
     assert.equal(r7.event.deviceId, 'plug_lavastoviglie');
 
-    const r8 = await h.svc.evaluate(t0 + 99_000);
+    const r8Wait = await h.svc.evaluate(t0 + 136_000);
+    assert.equal(r8Wait.action, 'waiting_persist');
+    const r8 = await h.svc.evaluate(t0 + 152_000);
     assert.equal(r8.action, 'shed');
     assert.equal(r8.event.deviceId, 'plug_forno', 'Deve saltare Lavatrice (50W < 80W) e spegnere Forno');
   }
@@ -14800,5 +14817,195 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
     const catalogMod = await import(pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href);
     const catEntry = catalogMod.ADMIN_SEARCH_CATALOG.find((c) => c.id === 'load-shedding');
     assert.ok(catEntry && catEntry.moduleId === 'load_shedding' && catEntry.tab === 'energy', 'adminSearchCatalog deve contenere load-shedding');
+  }
+});
+
+test('#332 Load Shedding Anti-Cascata: Meross OFF zero watt fantasma, replay 17/12/2026, taglio minimo & Nest non bloccante', async () => {
+  const { MerossEnergyService } = require('../src/meross-energy');
+  const { LoadSheddingService } = require('../src/load-shedding');
+
+  // 1. Meross mss315 potenza fantasma post-OFF
+  {
+    const meross = new MerossEnergyService();
+    let staleWattsMw = 1476000;
+    const mockDevice = {
+      controlToggleX: (ch, state, cb) => cb(null, { ok: true }),
+      getControlElectricity: (cb) => cb(null, {
+        electricity: { power: staleWattsMw, voltage: 2300, current: Math.round(staleWattsMw / 230) }
+      })
+    };
+    meross.devicesMap.set('uuid-lavastoviglie', {
+      device: mockDevice,
+      def: { uuid: 'uuid-lavastoviglie', devName: 'Presa lavastoviglie', onlineStatus: 1 }
+    });
+    meross.metricsByName.set('presa lavastoviglie', {
+      name: 'Presa lavastoviglie',
+      uuid: 'uuid-lavastoviglie',
+      powerW: 1476,
+      voltageV: 230,
+      currentA: 6.42,
+      isOn: true,
+      updatedAt: Date.now()
+    });
+    meross.metricsByName.set('spina forno', {
+      name: 'Spina Forno',
+      uuid: 'uuid-forno',
+      powerW: 1600,
+      voltageV: 230,
+      currentA: 6.95,
+      isOn: true,
+      updatedAt: Date.now()
+    });
+
+    await meross.togglePlugByName('Presa lavastoviglie', false);
+    meross.queryDeviceElectricity('uuid-lavastoviglie', mockDevice, 'Presa lavastoviglie');
+
+    const mOff = meross.metricsByName.get('presa lavastoviglie');
+    assert.equal(mOff.powerW, 0, 'Presa OFF entro grace 25s deve restare a 0W');
+    assert.equal(mOff.isOn, false);
+    assert.equal(meross.getStatus().totalWatts, 1600);
+    assert.equal(meross._computeTotalPowerW(), 1600);
+    assert.equal(meross.checkMeterGuard(Date.now()), false, 'Guardia 3kW non deve contare presa OFF');
+
+    // Riaccensione: la lettura torna attiva
+    await meross.togglePlugByName('Presa lavastoviglie', true);
+    meross.queryDeviceElectricity('uuid-lavastoviglie', mockDevice, 'Presa lavastoviglie');
+    const mOn = meross.metricsByName.get('presa lavastoviglie');
+    assert.equal(mOn.powerW, 1476);
+    assert.equal(mOn.isOn, true);
+    assert.equal(meross.getStatus().totalWatts, 3076);
+  }
+
+  // Helper locale per i test LoadShedding #332
+  const makeLsHarness = ({ indoorLoadW = 4437, plugs = [], dysonState = { isOn: false, heatMode: false }, haierUnits = [], nestSpeak } = {}) => {
+    const calls = { meross: [], haier: [], dyson: [], nest: [] };
+    let curIndoorW = indoorLoadW;
+    const svc = new LoadSheddingService({
+      db: { get: async () => null, set: async () => {} },
+      climateOptimizer: {
+        getElectricalLoads: () => ({ indoorLoadW: curIndoorW, mainMeterTotalW: curIndoorW, wallboxWatts: 0, maxBreakerWatts: 6000 })
+      },
+      merossEnergy: {
+        getStatus: () => ({ totalWatts: curIndoorW, plugs }),
+        isAlwaysOnProtectedPlug: () => false,
+        togglePlugByName: async (name, state) => {
+          calls.meross.push({ name, state });
+          if (!svc._keepStaleTelemetry) {
+            const p = plugs.find((x) => x.name.toLowerCase() === String(name).toLowerCase());
+            if (p) { p.isOn = state; if (!state) p.powerW = 0; }
+          }
+        }
+      },
+      shellyEnergy: { config: { devices: [] }, getStatus: () => ({ devices: [] }), getDeviceState: () => null },
+      dysonPurifier: {
+        getStatus: () => dysonState,
+        sendControl: async (cmd) => { calls.dyson.push(cmd); dysonState.isOn = false; return { ok: true }; }
+      },
+      haierAc: {
+        getStatus: () => ({ units: haierUnits }),
+        controlUnit: async (unitId, params) => {
+          calls.haier.push({ unitId, params });
+          const u = haierUnits.find((x) => x.id === unitId);
+          if (u && params.power === false) {
+            u.isOn = false;
+            if (unitId === 'cameretta') {
+              const hp = plugs.find((x) => x.name === 'Presa Condizionatore Cameretta');
+              if (hp) { hp.isOn = false; hp.powerW = 0; }
+            }
+          }
+          return { success: true };
+        }
+      },
+      nestCaster: {
+        speak: nestSpeak || (async (text) => { calls.nest.push(text); return { success: true }; })
+      },
+      notifier: { send: async () => ({ success: true }) }
+    });
+    return { svc, calls, setIndoorW: (w) => { curIndoorW = w; } };
+  };
+
+  // 2. Replay fedele incidente 17/12/2026 (4437W, soglia 3000W)
+  {
+    const h = makeLsHarness({
+      indoorLoadW: 4437,
+      haierUnits: [
+        { id: 'cameretta', room: 'Cameretta', isOn: false },
+        { id: 'salone', room: 'Salone', isOn: true }
+      ],
+      plugs: [
+        { name: 'Presa cucina', isOn: true, powerW: 1965 },
+        { name: 'Presa lavastoviglie', isOn: true, powerW: 1476 }
+      ]
+    });
+    const t0 = Date.parse('2026-12-17T14:00:00+01:00');
+    assert.equal((await h.svc.evaluate(t0)).action, 'waiting_persist');
+
+    // Dopo 15s taglia #1 Condizionatore Salone (1000W) e azzera overloadSinceAt
+    const s1 = await h.svc.evaluate(t0 + 15_000);
+    assert.equal(s1.action, 'shed');
+    assert.equal(s1.event.deviceId, 'haier_salone');
+    assert.equal(h.svc.overloadSinceAt, null);
+
+    // +21s dal taglio #1 con carico ancora 3426W -> waiting_persist (NON taglia subito!)
+    h.setIndoorW(3426);
+    const w2 = await h.svc.evaluate(t0 + 36_000);
+    assert.equal(w2.action, 'waiting_persist');
+
+    // +16s ulteriori (+37s dal taglio #1) -> taglia #2 Presa Cucina (prima della Lavastoviglie!)
+    h.svc._keepStaleTelemetry = true; // simula telemetria stantia su Presa cucina dopo il comando OFF
+    const s2 = await h.svc.evaluate(t0 + 52_000);
+    assert.equal(s2.action, 'shed');
+    assert.equal(s2.event.deviceId, 'plug_cucina');
+
+    // Ciclo successivo con telemetria stantia (indoorLoadW = 3444W, Presa cucina ancora a 1965W):
+    // deve restituire settling_after_shed e NON spegnere mai la Lavastoviglie
+    h.setIndoorW(3444);
+    const settle = await h.svc.evaluate(t0 + 70_000);
+    assert.equal(settle.action, 'settling_after_shed');
+    assert.equal(h.calls.meross.some((m) => m.name === 'Presa lavastoviglie'), false, 'Lavastoviglie mai spenta');
+  }
+
+  // 3. Selezione taglio minimo (_orderEligibleForMinimumShed)
+  {
+    // Caso A: carico marginale 120W (< 300W) < excess 200W -> salta Dyson e taglia direttamente Presa cucina (1900W)
+    const hA = makeLsHarness({
+      indoorLoadW: 3200,
+      dysonState: { isOn: true, heatMode: false },
+      plugs: [
+        { name: 'Spina Dyson', isOn: true, powerW: 120 },
+        { name: 'Presa cucina', isOn: true, powerW: 1900 }
+      ]
+    });
+    const t0 = Date.parse('2026-12-17T15:00:00+01:00');
+    await hA.svc.evaluate(t0);
+    const resA = await hA.svc.evaluate(t0 + 15_000);
+    assert.equal(resA.action, 'shed');
+    assert.equal(resA.event.deviceId, 'plug_cucina');
+    assert.equal(hA.calls.dyson.length, 0);
+
+    // Caso B: 1° candidato 1000W (>= 300W) con excess 1400W -> rispetta la priorità del 1° candidato
+    const hB = makeLsHarness({
+      indoorLoadW: 4400,
+      haierUnits: [{ id: 'salone', room: 'Salone', isOn: true }],
+      plugs: [{ name: 'Presa cucina', isOn: true, powerW: 1965 }]
+    });
+    await hB.svc.evaluate(t0);
+    const resB = await hB.svc.evaluate(t0 + 15_000);
+    assert.equal(resB.action, 'shed');
+    assert.equal(resB.event.deviceId, 'haier_salone');
+  }
+
+  // 4. nestCaster.speak() non bloccante
+  {
+    const h = makeLsHarness({
+      indoorLoadW: 3500,
+      plugs: [{ name: 'Presa cucina', isOn: true, powerW: 1900 }],
+      nestSpeak: () => new Promise(() => {}) // Promise mai risolta
+    });
+    const t0 = Date.parse('2026-12-17T14:00:00+01:00');
+    await h.svc.evaluate(t0);
+    const res = await h.svc.evaluate(t0 + 15_000);
+    assert.equal(res.action, 'shed');
+    assert.equal(h.svc._evaluating, false, '_evaluating deve essere rilasciato subito anche con speak() pendente');
   }
 });

@@ -108,6 +108,12 @@
      - **Dyson HP11 MQTT (`src/dyson-purifier.js`) & Meross Cloud MQTT (`src/meross-energy.js`)**: aggiornano `lastMessageAt` ad ogni messaggio/telemetria e, se connessi ma silenti oltre `12` minuti, `checkMqttHealth()` forza la chiusura pulita (`disconnectMqtt()` / `disconnectMeross()`) e la riconnessione (con cooldown `60s` su Meross).
      - **Modularità `#244`**: `pause()` su tutti e 4 i moduli cancella ogni timer (`poll`, `reconnect`, `watchdog`) e chiude gli stream/client persistenti senza riconnessioni in background; `resume()` li riattiva in modo pulito.
 
+15. **Prese Meross `mss315` con watt residui dopo lo spegnimento o tagli a cascata del Load Shedding (`#332`)**:
+    - Alcune prese Meross `mss315` possono continuare a restituire in `getControlElectricity` l'ultima lettura di potenza in cache per ~`20–30s` dopo `controlToggleX(0, false)`, rischiando di far conteggiare watt fantasma al Load Shedding.
+    - Con il fix `#332`:
+      - `MerossEnergyService` mantiene una finestra di grazia `turnOffGraceMs` (`25s`, `recentTurnOffAt`) e forza `powerW = 0` / `currentA = 0` ogni volta che `isOn === false` o il relè risulta spento (`getSystemAllData`), escludendo le prese OFF da `getIntelligenceSummary()`, `_computeTotalPowerW()` e `checkMeterGuard()`.
+      - `LoadSheddingService` azzera `overloadSinceAt` dopo ogni stacco (richiedendo una nuova finestra completa `cooldown + persistenza`), applica un credito temporaneo `pendingShedCredits` (`45s` TTL → stato `settling_after_shed`) contro telemetria stantia, esegue `nestCaster.speak()` in modo non bloccante e seleziona il taglio minimo con `_orderEligibleForMinimumShed()`.
+
 
 
 
