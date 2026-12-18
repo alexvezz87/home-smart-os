@@ -11,16 +11,16 @@ const CAR_IMAGES = {
   parked: '/assets/volvo-ex30-plus-vapour-grey.jpg?v=351',
   charging: '/assets/volvo-ex30-charging.jpg?v=351',
   plugged: '/assets/volvo-ex30-charging.jpg?v=351',
-  driving: '/assets/volvo-ex30-driving.jpg?v=353'
+  driving: '/assets/volvo-ex30-driving.jpg?v=357'
 };
-
-// Layer multi-parallax 60fps per stato "In viaggio" (#355)
-const DRIVING_HIGHWAY_BG = '/assets/volvo-ex30-highway-bg.jpg?v=355';
-const DRIVING_CAR_CUTOUT = '/assets/volvo-ex30-driving-car.png?v=355';
 
 // Coordinate pixel-perfect su viewBox="0 0 720 405"
 const REAL_CHARGE_CABLE_PATH = 'M 0 360 C 120 356, 210 354, 265 349 C 309 345, 331 324, 344 268 C 353 232, 360 205, 379 194';
 const CHARGE_PORT = { cx: 401, cy: 182, r: 12 };
+const DRIVING_WHEELS = [
+  { id: 'rear', cx: 202, cy: 275, r: 31.5 },
+  { id: 'front', cx: 517, cy: 275, r: 31.5 }
+];
 
 const PREVIEW_OPTIONS = [
   { id: 'live', label: 'Live' },
@@ -370,69 +370,13 @@ function openMobility() {
               :class="displayState === 'driving' ? 'ex30-stage-drive' : ''"
               :style="maskStyle"
             >
-              <!-- Modalità In Viaggio (#355): compositing multi-layer a parallasse 60fps -->
-              <template v-if="displayState === 'driving'">
-                <!-- Layer 1: Sfondo autostradale notturno tileable in scorrimento continuo infinito -->
-                <div class="absolute inset-0 overflow-hidden">
-                  <div class="flex w-[200%] h-full ex30-bg-scroll">
-                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
-                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
-                  </div>
-                </div>
-
-                <!-- Layer 2: Auto Volvo EX30 scontornata in corsa con micro-sospensione -->
-                <img
-                  :src="DRIVING_CAR_CUTOUT"
-                  :alt="activeCarAlt"
-                  loading="lazy"
-                  class="relative z-10 w-full h-full object-contain block ex30-drive-bounce"
-                />
-
-                <!-- Layer 3: Fascio fari vivo & scie cinetiche anteriori -->
-                <svg
-                  viewBox="0 0 720 405"
-                  class="pointer-events-none absolute inset-0 z-20 w-full h-full"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient id="ex30HeadlightBeam" x1="0%" y1="40%" x2="100%" y2="80%">
-                      <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.46" />
-                      <stop offset="45%" stop-color="#bae6fd" stop-opacity="0.18" />
-                      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
-                    </linearGradient>
-                    <linearGradient id="ex30TaillightTrail" x1="100%" y1="50%" x2="0%" y2="50%">
-                      <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.48" />
-                      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <polygon
-                    points="578,198 720,256 720,398 548,305"
-                    fill="url(#ex30HeadlightBeam)"
-                    class="ex30-beam-breath"
-                  />
-                  <line
-                    x1="126"
-                    y1="202"
-                    x2="0"
-                    y2="210"
-                    stroke="url(#ex30TaillightTrail)"
-                    stroke-width="9"
-                    stroke-linecap="round"
-                    opacity="0.38"
-                  />
-                  <line x1="0" y1="112" x2="720" y2="112" stroke="#38bdf8" stroke-width="1.6" stroke-opacity="0.38" stroke-dasharray="90 150" class="ex30-panning-fast" />
-                  <line x1="0" y1="146" x2="720" y2="146" stroke="#fde68a" stroke-width="1.2" stroke-opacity="0.28" stroke-dasharray="52 188" class="ex30-panning-slow" />
-                  <line x1="0" y1="354" x2="720" y2="354" stroke="#e2e8f0" stroke-width="1.8" stroke-opacity="0.3" stroke-dasharray="68 92" class="ex30-road-fast" />
-                </svg>
-              </template>
-
-              <!-- Foto base (Sosta / Ricarica / Cavo collegato) -->
+              <!-- Foto base -->
               <img
-                v-else
                 :src="activeCarImageSrc"
                 :alt="activeCarAlt"
                 loading="lazy"
                 class="w-full h-full object-cover block"
+                :class="displayState === 'driving' ? 'ex30-drive-bounce' : ''"
               />
 
               <!-- Overlay 1:1 Ricarica / Cavo collegato (tracciato sul cavo nero REALE) -->
@@ -519,9 +463,96 @@ function openMobility() {
                 </template>
               </svg>
 
+              <!-- Overlay 1:1 In Viaggio 60fps: Ruote reali rotanti + strada + fari + scie -->
+              <svg
+                v-else-if="displayState === 'driving'"
+                viewBox="0 0 720 405"
+                class="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <clipPath
+                    v-for="w in DRIVING_WHEELS"
+                    :id="`ex30-clip-mob-${w.id}`"
+                    :key="`clip-${w.id}`"
+                  >
+                    <circle :cx="w.cx" :cy="w.cy" :r="w.r" />
+                  </clipPath>
+                  <linearGradient id="ex30HeadlightBeam" x1="0%" y1="50%" x2="100%" y2="50%">
+                    <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.58" />
+                    <stop offset="35%" stop-color="#bae6fd" stop-opacity="0.24" />
+                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+                  </linearGradient>
+                  <linearGradient id="ex30TaillightTrail" x1="100%" y1="50%" x2="0%" y2="50%">
+                    <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.55" />
+                    <stop offset="100%" stop-color="#f43f5e" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Fascio fari anteriore Martello di Thor -->
+                <polygon
+                  points="594,218 720,192 720,308 594,230"
+                  fill="url(#ex30HeadlightBeam)"
+                  class="ex30-beam-breath"
+                />
+
+                <!-- Scia rossa soffusa fanale posteriore -->
+                <line
+                  x1="132"
+                  y1="200"
+                  x2="0"
+                  y2="200"
+                  stroke="url(#ex30TaillightTrail)"
+                  stroke-width="12"
+                  stroke-linecap="round"
+                  opacity="0.45"
+                />
+
+                <!-- Scie aerodinamiche continue verso sinistra -->
+                <line x1="0" y1="112" x2="720" y2="112" stroke="#38bdf8" stroke-width="1.2" stroke-opacity="0.32" stroke-dasharray="48 132" class="ex30-wind-slow" />
+                <line x1="0" y1="142" x2="720" y2="142" stroke="#818cf8" stroke-width="1.4" stroke-opacity="0.38" stroke-dasharray="64 116" class="ex30-wind-fast" />
+                <line x1="0" y1="176" x2="140" y2="176" stroke="#22d3ee" stroke-width="1.3" stroke-opacity="0.42" stroke-dasharray="28 52" class="ex30-wind-fast" />
+
+                <!-- Strada in scorrimento continuo da destra a sinistra -->
+                <line x1="0" y1="316.5" x2="720" y2="316.5" stroke="#94a3b8" stroke-width="1.8" stroke-opacity="0.55" stroke-dasharray="56 64" class="ex30-road-fast" />
+                <line x1="0" y1="322" x2="720" y2="322" stroke="#38bdf8" stroke-width="1" stroke-opacity="0.28" stroke-dasharray="32 88" class="ex30-road-slow" />
+
+                <!-- Ruote fotografiche reali in rotazione oraria 60fps -->
+                <g class="ex30-drive-bounce">
+                  <g
+                    v-for="w in DRIVING_WHEELS"
+                    :key="`spin-mob-${w.id}`"
+                    :transform="`translate(${w.cx}, ${w.cy})`"
+                  >
+                    <g class="ex30-wheel-spin">
+                      <g :transform="`translate(${-w.cx}, ${-w.cy})`">
+                        <image
+                          :href="CAR_IMAGES.driving"
+                          x="0"
+                          y="0"
+                          width="720"
+                          height="405"
+                          :clip-path="`url(#ex30-clip-mob-${w.id})`"
+                        />
+                      </g>
+                    </g>
+                    <!-- Leggero highlight di rotazione sul cerchio -->
+                    <circle
+                      :cx="0"
+                      :cy="0"
+                      :r="w.r - 1"
+                      fill="none"
+                      stroke="#cbd5e1"
+                      stroke-width="1.2"
+                      stroke-opacity="0.22"
+                    />
+                  </g>
+                </g>
+              </svg>
+
               <!-- Alone clima in sosta -->
               <div
-                v-else-if="displayState !== 'driving' && evData.isClimateOn"
+                v-else-if="evData.isClimateOn"
                 class="pointer-events-none absolute inset-x-16 bottom-3 h-3 rounded-full bg-sky-400/30 blur-md"
               ></div>
             </div>
@@ -666,31 +697,12 @@ function openMobility() {
         >
           <Transition name="ex30-fade" mode="out-in">
             <div :key="displayState" class="relative w-full h-full scale-[1.04]" :style="compactMaskStyle">
-              <!-- Multi-layer parallasse 60fps in modalità Home Bento -->
-              <template v-if="displayState === 'driving'">
-                <div class="absolute inset-0 overflow-hidden">
-                  <div class="flex w-[200%] h-full ex30-bg-scroll">
-                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
-                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
-                  </div>
-                </div>
-                <img
-                  :src="DRIVING_CAR_CUTOUT"
-                  :alt="activeCarAlt"
-                  loading="lazy"
-                  class="relative z-10 w-full h-full object-contain block ex30-drive-bounce"
-                />
-                <svg viewBox="0 0 720 405" class="pointer-events-none absolute inset-0 z-20 w-full h-full" aria-hidden="true">
-                  <line x1="0" y1="112" x2="720" y2="112" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.38" stroke-dasharray="90 150" class="ex30-panning-fast" />
-                  <line x1="0" y1="354" x2="720" y2="354" stroke="#e2e8f0" stroke-width="2.2" stroke-opacity="0.3" stroke-dasharray="68 92" class="ex30-road-fast" />
-                </svg>
-              </template>
               <img
-                v-else
                 :src="activeCarImageSrc"
                 :alt="activeCarAlt"
                 loading="lazy"
                 class="w-full h-full object-cover block"
+                :class="displayState === 'driving' ? 'ex30-drive-bounce' : ''"
               />
 
               <!-- Overlay 1:1 Cavo Reale in Ricarica -->
@@ -718,6 +730,45 @@ function openMobility() {
                   stroke-dasharray="30 50"
                   class="ex30-cable-flow"
                 />
+              </svg>
+
+              <!-- Overlay 1:1 Ruote 60fps in Viaggio -->
+              <svg
+                v-else-if="displayState === 'driving'"
+                viewBox="0 0 720 405"
+                class="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <clipPath
+                    v-for="w in DRIVING_WHEELS"
+                    :id="`ex30-clip-bento-${w.id}`"
+                    :key="`clip-b-${w.id}`"
+                  >
+                    <circle :cx="w.cx" :cy="w.cy" :r="w.r" />
+                  </clipPath>
+                </defs>
+                <line x1="0" y1="316.5" x2="720" y2="316.5" stroke="#94a3b8" stroke-width="2.2" stroke-opacity="0.55" stroke-dasharray="56 64" class="ex30-road-fast" />
+                <g class="ex30-drive-bounce">
+                  <g
+                    v-for="w in DRIVING_WHEELS"
+                    :key="`spin-bento-${w.id}`"
+                    :transform="`translate(${w.cx}, ${w.cy})`"
+                  >
+                    <g class="ex30-wheel-spin">
+                      <g :transform="`translate(${-w.cx}, ${-w.cy})`">
+                        <image
+                          :href="CAR_IMAGES.driving"
+                          x="0"
+                          y="0"
+                          width="720"
+                          height="405"
+                          :clip-path="`url(#ex30-clip-bento-${w.id})`"
+                        />
+                      </g>
+                    </g>
+                  </g>
+                </g>
               </svg>
             </div>
           </Transition>
@@ -787,20 +838,21 @@ function openMobility() {
   50% { opacity: 1; }
 }
 
-/* Scie autostradali & asfalto in panning continuo (da destra verso sinistra) */
-@keyframes ex30BgScroll {
-  0% { transform: translate3d(0, 0, 0); }
-  100% { transform: translate3d(-50%, 0, 0); }
+/* Ruote fotografiche reali in rotazione oraria 60fps */
+@keyframes ex30WheelSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
-@keyframes ex30PanningScroll {
-  0% { stroke-dashoffset: 0; }
-  100% { stroke-dashoffset: 240; }
-}
-
+/* Strada & vento che scorrono verso sinistra (marcia verso destra) */
 @keyframes ex30RoadScroll {
   0% { stroke-dashoffset: 0; }
-  100% { stroke-dashoffset: 160; }
+  100% { stroke-dashoffset: 120; }
+}
+
+@keyframes ex30WindScroll {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 180; }
 }
 
 @keyframes ex30DriveBounce {
@@ -825,25 +877,26 @@ function openMobility() {
   animation: ex30PortPulse 1.9s ease-in-out infinite;
 }
 
-.ex30-bg-scroll {
-  animation: ex30BgScroll 1.6s linear infinite;
-  will-change: transform;
-}
-
-.ex30-panning-fast {
-  animation: ex30PanningScroll 0.55s linear infinite;
-}
-
-.ex30-panning-slow {
-  animation: ex30PanningScroll 1.05s linear infinite;
+.ex30-wheel-spin {
+  animation: ex30WheelSpin 0.42s linear infinite;
+  transform-box: view-box;
+  transform-origin: 0px 0px;
 }
 
 .ex30-road-fast {
-  animation: ex30RoadScroll 0.32s linear infinite;
+  animation: ex30RoadScroll 0.34s linear infinite;
 }
 
 .ex30-road-slow {
-  animation: ex30RoadScroll 0.52s linear infinite;
+  animation: ex30RoadScroll 0.56s linear infinite;
+}
+
+.ex30-wind-fast {
+  animation: ex30WindScroll 0.7s linear infinite;
+}
+
+.ex30-wind-slow {
+  animation: ex30WindScroll 1.25s linear infinite;
 }
 
 .ex30-drive-bounce {
@@ -862,11 +915,11 @@ function openMobility() {
   .ex30-cable-flow,
   .ex30-cable-flow-fast,
   .ex30-port-pulse,
-  .ex30-bg-scroll,
-  .ex30-panning-fast,
-  .ex30-panning-slow,
+  .ex30-wheel-spin,
   .ex30-road-fast,
   .ex30-road-slow,
+  .ex30-wind-fast,
+  .ex30-wind-slow,
   .ex30-drive-bounce,
   .ex30-beam-breath {
     animation: none;
