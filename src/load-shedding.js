@@ -30,9 +30,19 @@ const DEFAULT_CONFIG = {
   enabled: true,
   dryRun: false,
   indoorWarningW: 2800,
-  indoorShedW: 3000,
-  mainBreakerShedW: 5600,
+  indoorShedW: 3300,
+  indoorCriticalShedW: 4000,
+  mainBreakerShedW: 6000,
+  useThermalCurve: true,
+  moderatePersistSeconds: 45,
   persistSeconds: 15,
+  dysonShedMode: 'heat_off',
+  wallboxProactiveBalance: true,
+  wallboxMaxAmps: 26,
+  wallboxMinAmps: 6,
+  wallboxSafetyMarginW: 300,
+  wallboxRestoreHoldSeconds: 150,
+  wallboxStepCooldownSeconds: 25,
   cooldownBetweenShedsSeconds: 20,
   compressorLockMinutes: 5,
   minDevicePowerW: 80,
@@ -73,7 +83,39 @@ class LoadSheddingService {
     this.lastShedById = new Map();
     this.pendingShedCredits = new Map();
     this.compressorLockUntilByUnit = new Map();
+    this.pendingDysonVerification = null;
+    this.wallboxBalanceState = {
+      throttled: false,
+      pausedByShedding: false,
+      originalAmps: null,
+      appliedAmps: null,
+      lastAdjustAt: null,
+      headroomSinceAt: null,
+      lastAction: null
+    };
     this.lastEvaluation = null;
+  }
+
+  getEffectivePersistMs(effectiveIndoorLoadW = 0, effectiveMainMeterTotalW = 0) {
+    if (!this.config.useThermalCurve) {
+      return {
+        persistMs: (this.config.persistSeconds ?? 0) * 1000,
+        tier: 'flat'
+      };
+    }
+    const criticalW = this.config.indoorCriticalShedW ?? 4000;
+    const mainCriticalW = (this.config.mainBreakerShedW || 6000) + 600;
+    const isCritical = effectiveIndoorLoadW >= criticalW || effectiveMainMeterTotalW >= mainCriticalW;
+    if (isCritical) {
+      return {
+        persistMs: (this.config.persistSeconds ?? 15) * 1000,
+        tier: 'critical'
+      };
+    }
+    return {
+      persistMs: (this.config.moderatePersistSeconds ?? 45) * 1000,
+      tier: 'moderate'
+    };
   }
 
   _computePendingPhantomW(nowMs = Date.now()) {
@@ -169,13 +211,32 @@ class LoadSheddingService {
         }))
       : clonePriorityList(cur.priorityList || DEFAULT_PRIORITY_LIST);
 
+    const indoorShedW = clampNum(src.indoorShedW, cur.indoorShedW ?? DEFAULT_CONFIG.indoorShedW, 1000, 6000);
+    const rawCriticalW = clampNum(src.indoorCriticalShedW, cur.indoorCriticalShedW ?? DEFAULT_CONFIG.indoorCriticalShedW, 1500, 8000);
+    const indoorCriticalShedW = Math.max(indoorShedW, rawCriticalW);
+    const wallboxMaxAmps = clampNum(src.wallboxMaxAmps, cur.wallboxMaxAmps ?? DEFAULT_CONFIG.wallboxMaxAmps, 6, 32);
+    const rawWallboxMinAmps = clampNum(src.wallboxMinAmps, cur.wallboxMinAmps ?? DEFAULT_CONFIG.wallboxMinAmps, 6, 16);
+    const wallboxMinAmps = Math.min(wallboxMaxAmps, rawWallboxMinAmps);
+    const rawDysonMode = String(src.dysonShedMode ?? cur.dysonShedMode ?? DEFAULT_CONFIG.dysonShedMode).trim().toLowerCase();
+    const dysonShedMode = rawDysonMode === 'power_off' ? 'power_off' : 'heat_off';
+
     return {
       enabled: src.enabled !== undefined ? Boolean(src.enabled) : Boolean(cur.enabled),
       dryRun: src.dryRun !== undefined ? Boolean(src.dryRun) : Boolean(cur.dryRun),
       indoorWarningW: clampNum(src.indoorWarningW, cur.indoorWarningW ?? DEFAULT_CONFIG.indoorWarningW, 500, 5000),
-      indoorShedW: clampNum(src.indoorShedW, cur.indoorShedW ?? DEFAULT_CONFIG.indoorShedW, 1000, 6000),
+      indoorShedW,
+      indoorCriticalShedW,
       mainBreakerShedW: clampNum(src.mainBreakerShedW, cur.mainBreakerShedW ?? DEFAULT_CONFIG.mainBreakerShedW, 2000, 10000),
+      useThermalCurve: src.useThermalCurve !== undefined ? Boolean(src.useThermalCurve) : (cur.useThermalCurve !== false),
+      moderatePersistSeconds: clampNum(src.moderatePersistSeconds, cur.moderatePersistSeconds ?? DEFAULT_CONFIG.moderatePersistSeconds, 5, 300),
       persistSeconds: clampNum(src.persistSeconds, cur.persistSeconds ?? DEFAULT_CONFIG.persistSeconds, 0, 120),
+      dysonShedMode,
+      wallboxProactiveBalance: src.wallboxProactiveBalance !== undefined ? Boolean(src.wallboxProactiveBalance) : (cur.wallboxProactiveBalance !== false),
+      wallboxMaxAmps,
+      wallboxMinAmps,
+      wallboxSafetyMarginW: clampNum(src.wallboxSafetyMarginW, cur.wallboxSafetyMarginW ?? DEFAULT_CONFIG.wallboxSafetyMarginW, 0, 1500),
+      wallboxRestoreHoldSeconds: clampNum(src.wallboxRestoreHoldSeconds, cur.wallboxRestoreHoldSeconds ?? DEFAULT_CONFIG.wallboxRestoreHoldSeconds, 15, 900),
+      wallboxStepCooldownSeconds: clampNum(src.wallboxStepCooldownSeconds, cur.wallboxStepCooldownSeconds ?? DEFAULT_CONFIG.wallboxStepCooldownSeconds, 5, 120),
       cooldownBetweenShedsSeconds: clampNum(src.cooldownBetweenShedsSeconds, cur.cooldownBetweenShedsSeconds ?? DEFAULT_CONFIG.cooldownBetweenShedsSeconds, 5, 300),
       compressorLockMinutes: clampNum(src.compressorLockMinutes, cur.compressorLockMinutes ?? DEFAULT_CONFIG.compressorLockMinutes, 1, 30),
       minDevicePowerW: clampNum(src.minDevicePowerW, cur.minDevicePowerW ?? DEFAULT_CONFIG.minDevicePowerW, 10, 1000),
@@ -453,8 +514,19 @@ class LoadSheddingService {
       if (!dysonPurifier || typeof dysonPurifier.sendControl !== 'function') {
         throw new Error('dysonPurifier non disponibile');
       }
-      await dysonPurifier.sendControl({ heatMode: false, power: false });
-      return { command: 'dysonPurifier.sendControl({ heatMode: false, power: false })' };
+      const dysonMode = this.config.dysonShedMode === 'power_off' ? 'power_off' : 'heat_off';
+      if (dysonMode === 'power_off') {
+        await dysonPurifier.sendControl({ heatMode: false, power: false });
+      } else {
+        await dysonPurifier.sendControl({ heatMode: false });
+      }
+      this.pendingDysonVerification = { entry, mode: dysonMode, shedAt: nowMs, retried: false };
+      return {
+        command: dysonMode === 'power_off'
+          ? 'dysonPurifier.sendControl({ heatMode: false, power: false })'
+          : 'dysonPurifier.sendControl({ heatMode: false })',
+        dysonShedMode: dysonMode
+      };
     }
 
     if (entry.kind === 'haier') {
@@ -519,6 +591,195 @@ class LoadSheddingService {
     return true;
   }
 
+  async _verifyPendingDysonShed(nowMs) {
+    if (!this.pendingDysonVerification) return;
+    const { entry, mode, shedAt, retried } = this.pendingDysonVerification;
+    const plug = this._findMerossPlug(entry.plugName || 'Spina Dyson');
+    const powerW = Number(plug?.powerW) || 0;
+    if (!plug || powerW <= 100) {
+      this.pendingDysonVerification = null;
+      return;
+    }
+
+    if ((nowMs - shedAt) >= 30000 && retried && powerW > 300) {
+      this.pendingDysonVerification = null;
+      this.pendingShedCredits.delete(entry.id);
+      const notifier = this._dep('notifier');
+      if (typeof notifier?.send === 'function') {
+        await notifier.send({
+          level: 'warning',
+          category: 'energy',
+          title: `Verifica Dyson fallita: ${entry.name}`,
+          message: `Dyson non risponde al comando MQTT (${powerW} W ancora assorbiti), passo al carico successivo senza spegnere la spina a caldo.`,
+          dedupKey: `load-shedding-dyson-verify-${entry.id}`
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    if ((nowMs - shedAt) >= 15000 && !retried && powerW > 300) {
+      this.pendingDysonVerification.retried = true;
+      const dysonPurifier = this._dep('dysonPurifier');
+      try {
+        await dysonPurifier?.sendControl?.(mode === 'heat_off' ? { heatMode: false } : { heatMode: false, power: false });
+      } catch (err) {
+        console.warn(`⚠️ [LoadShedding] Retry MQTT Dyson fallito:`, err.message);
+      }
+    }
+  }
+
+  async _evaluateWallboxProactiveBalance(loads, effectiveIndoorLoadW, nowMs) {
+    const evClimateHub = this._dep('evClimateHub');
+    const unified = evClimateHub?.getUnifiedStatus?.();
+    const wb = unified?.wallbox;
+    if (!evClimateHub || typeof evClimateHub.controlWallbox !== 'function' || !wb || wb.connected === false || wb.autoLoadBalance === false) {
+      return null;
+    }
+
+    const voltageV = (Number(wb.voltageV) >= 200 && Number(wb.voltageV) <= 255) ? Number(wb.voltageV) : 230;
+    const phases = Number(wb.phases) === 3 ? 3 : 1;
+    const minAmps = this.config.wallboxMinAmps || 6;
+    const maxAllowedAmps = Math.min(this.config.wallboxMaxAmps || 26, Number(wb.ratedCurrentA) || 32);
+    const mainLimitW = this.config.mainBreakerShedW || 6000;
+    const safetyMarginW = this.config.wallboxSafetyMarginW ?? 300;
+    const targetBudgetW = Math.max(0, mainLimitW - safetyMarginW - effectiveIndoorLoadW);
+    const desiredAmps = Math.min(maxAllowedAmps, Math.floor(targetBudgetW / (voltageV * phases)));
+    const stepCooldownMs = (this.config.wallboxStepCooldownSeconds || 25) * 1000;
+    const lastAdjustAt = this.wallboxBalanceState.lastAdjustAt;
+
+    let didThrottle = false;
+    if (wb.isCharging || loads.wallboxWatts > 0) {
+      const currentAmps = Number(wb.currentLimitA) || Math.ceil((loads.wallboxWatts || 0) / (voltageV * phases)) || maxAllowedAmps;
+      const overBudget = (effectiveIndoorLoadW + (loads.wallboxWatts || 0)) > (mainLimitW - safetyMarginW);
+      const needsThrottle = overBudget && (desiredAmps < minAmps || desiredAmps <= currentAmps - 1);
+
+      if (needsThrottle) {
+        didThrottle = true;
+        this.wallboxBalanceState.headroomSinceAt = null;
+        const effectiveCooldownMs = (effectiveIndoorLoadW + (loads.wallboxWatts || 0)) >= mainLimitW
+          ? Math.min(stepCooldownMs, 10000)
+          : stepCooldownMs;
+        if (!lastAdjustAt || (nowMs - lastAdjustAt) >= effectiveCooldownMs) {
+          const originalAmps = this.wallboxBalanceState.originalAmps || Math.min(maxAllowedAmps, currentAmps);
+          if (desiredAmps >= minAmps) {
+            await evClimateHub.controlWallbox('set_current', desiredAmps);
+            this.wallboxBalanceState = {
+              throttled: true,
+              pausedByShedding: false,
+              originalAmps,
+              appliedAmps: desiredAmps,
+              lastAdjustAt: nowMs,
+              headroomSinceAt: null,
+              lastAction: 'throttled'
+            };
+            this.eventBus?.publish?.('energy:wallbox_balanced', {
+              action: 'throttled',
+              fromAmps: currentAmps,
+              toAmps: desiredAmps,
+              targetBudgetW,
+              indoorLoadW: effectiveIndoorLoadW,
+              timestamp: new Date(nowMs).toISOString()
+            }, { source: 'load-shedding' });
+            if (effectiveIndoorLoadW < this.config.indoorShedW) {
+              this.overloadSinceAt = null;
+              return { action: 'wallbox_throttled', fromAmps: currentAmps, toAmps: desiredAmps, targetBudgetW, loads };
+            }
+          } else {
+            await evClimateHub.controlWallbox('stop');
+            this.wallboxBalanceState = {
+              throttled: true,
+              pausedByShedding: true,
+              originalAmps,
+              appliedAmps: 0,
+              lastAdjustAt: nowMs,
+              headroomSinceAt: null,
+              lastAction: 'paused'
+            };
+            const notifier = this._dep('notifier');
+            if (typeof notifier?.send === 'function') {
+              await notifier.send({
+                level: 'info',
+                category: 'energy',
+                title: 'Wallbox ABB in pausa temporanea',
+                message: 'Wallbox ABB in pausa temporanea per priorità casa.',
+                dedupKey: 'load-shedding-wallbox-paused'
+              }).catch(() => {});
+            }
+            this.eventBus?.publish?.('energy:wallbox_balanced', {
+              action: 'paused',
+              fromAmps: currentAmps,
+              toAmps: 0,
+              targetBudgetW,
+              indoorLoadW: effectiveIndoorLoadW,
+              timestamp: new Date(nowMs).toISOString()
+            }, { source: 'load-shedding' });
+            if (effectiveIndoorLoadW < this.config.indoorShedW) {
+              this.overloadSinceAt = null;
+              return { action: 'wallbox_paused', fromAmps: currentAmps, toAmps: 0, targetBudgetW, loads };
+            }
+          }
+        }
+      }
+    }
+
+    if (!didThrottle && this.wallboxBalanceState.throttled === true) {
+      if (wb.isConnected === false) {
+        this.wallboxBalanceState = {
+          throttled: false,
+          pausedByShedding: false,
+          originalAmps: null,
+          appliedAmps: null,
+          lastAdjustAt: this.wallboxBalanceState.lastAdjustAt,
+          headroomSinceAt: null,
+          lastAction: 'disconnected_reset'
+        };
+        return null;
+      }
+
+      const restoreTargetAmps = Math.min(this.wallboxBalanceState.originalAmps || maxAllowedAmps, desiredAmps);
+      const canStepUp = this.wallboxBalanceState.pausedByShedding
+        ? (restoreTargetAmps >= minAmps + 2)
+        : (restoreTargetAmps >= (this.wallboxBalanceState.appliedAmps || minAmps) + 2);
+
+      if (canStepUp) {
+        if (!this.wallboxBalanceState.headroomSinceAt) {
+          this.wallboxBalanceState.headroomSinceAt = nowMs;
+        }
+        const holdMs = (this.config.wallboxRestoreHoldSeconds || 150) * 1000;
+        if ((nowMs - this.wallboxBalanceState.headroomSinceAt) >= holdMs && (!lastAdjustAt || (nowMs - lastAdjustAt) >= stepCooldownMs)) {
+          if (this.wallboxBalanceState.pausedByShedding) {
+            await evClimateHub.controlWallbox('set_current', restoreTargetAmps);
+            await evClimateHub.controlWallbox('start');
+          } else {
+            await evClimateHub.controlWallbox('set_current', restoreTargetAmps);
+          }
+          const fullyRestored = restoreTargetAmps >= (this.wallboxBalanceState.originalAmps || maxAllowedAmps);
+          this.wallboxBalanceState.pausedByShedding = false;
+          this.wallboxBalanceState.appliedAmps = restoreTargetAmps;
+          this.wallboxBalanceState.lastAdjustAt = nowMs;
+          this.wallboxBalanceState.headroomSinceAt = null;
+          this.wallboxBalanceState.lastAction = 'restored';
+          if (fullyRestored) {
+            this.wallboxBalanceState.throttled = false;
+            this.wallboxBalanceState.originalAmps = null;
+          }
+          this.eventBus?.publish?.('energy:wallbox_balanced', {
+            action: 'restored',
+            toAmps: restoreTargetAmps,
+            fullyRestored,
+            indoorLoadW: effectiveIndoorLoadW,
+            timestamp: new Date(nowMs).toISOString()
+          }, { source: 'load-shedding' });
+          return { action: 'wallbox_restored', toAmps: restoreTargetAmps, fullyRestored, loads };
+        }
+      } else {
+        this.wallboxBalanceState.headroomSinceAt = null;
+      }
+    }
+
+    return null;
+  }
+
   async evaluate(nowMs = Date.now(), { forceDryRun = false } = {}) {
     if ((this._paused || !this.config.enabled) && !forceDryRun) {
       return { action: 'paused', loads: this.getCurrentLoads() };
@@ -529,6 +790,10 @@ class LoadSheddingService {
 
     this._evaluating = true;
     try {
+      if (!forceDryRun && this.pendingDysonVerification) {
+        await this._verifyPendingDysonShed(nowMs);
+      }
+
       const loads = this.getCurrentLoads();
       const { indoorLoadW, mainMeterTotalW, wallboxWatts } = loads;
       const notifier = this._dep('notifier');
@@ -537,6 +802,18 @@ class LoadSheddingService {
       const { phantomW } = forceDryRun ? { phantomW: 0 } : this._computePendingPhantomW(nowMs);
       const effectiveIndoorLoadW = Math.max(0, indoorLoadW - phantomW);
       const effectiveMainMeterTotalW = Math.max(0, mainMeterTotalW - phantomW);
+
+      if (!forceDryRun && !this.config.dryRun && this.config.wallboxProactiveBalance !== false) {
+        try {
+          const wbRes = await this._evaluateWallboxProactiveBalance(loads, effectiveIndoorLoadW, nowMs);
+          if (wbRes) {
+            this.lastEvaluation = { ...wbRes, at: new Date(nowMs).toISOString() };
+            return wbRes;
+          }
+        } catch (err) {
+          console.warn('⚠️ [LoadShedding] Errore bilanciamento proattivo Wallbox (proseguo protezione casa):', err.message);
+        }
+      }
 
       if (
         (indoorLoadW >= this.config.indoorShedW || mainMeterTotalW >= this.config.mainBreakerShedW) &&
@@ -586,10 +863,11 @@ class LoadSheddingService {
       if (this.overloadSinceAt === null) {
         this.overloadSinceAt = nowMs;
       }
-      const persistMs = (this.config.persistSeconds || 0) * 1000;
+      const { persistMs, tier } = this.getEffectivePersistMs(effectiveIndoorLoadW, effectiveMainMeterTotalW);
       if (!forceDryRun && (nowMs - this.overloadSinceAt) < persistMs) {
         const res = {
           action: 'waiting_persist',
+          tier,
           elapsedMs: nowMs - this.overloadSinceAt,
           persistMs,
           loads
@@ -666,6 +944,7 @@ class LoadSheddingService {
           effectiveIndoorLoadW,
           mainMeterTotalW,
           excessW,
+          overloadTier: tier,
           reason
         };
         if (!forceDryRun) {
@@ -740,6 +1019,7 @@ class LoadSheddingService {
         effectiveIndoorLoadW,
         mainMeterTotalW,
         excessW,
+        overloadTier: tier,
         reason,
         command: execRes.command,
         nestAnnounced: Boolean(canSpeakNow && typeof nestCaster?.speak === 'function'),
@@ -749,12 +1029,17 @@ class LoadSheddingService {
 
       this.eventBus?.publish?.('energy:load_shed', evt, { source: 'load-shedding' });
 
+      const isDysonHeatOff = execRes?.dysonShedMode === 'heat_off';
       if (typeof notifier?.send === 'function') {
         await notifier.send({
           level: 'critical',
           category: 'energy',
-          title: `Taglio Carico Automatico: ${chosen.name}`,
-          message: `Spento ${chosen.name} (${chosenState.powerW} W) per evitare distacco contatore (${reason}).`,
+          title: isDysonHeatOff
+            ? `Declassamento Carico Automatico: ${chosen.name}`
+            : `Taglio Carico Automatico: ${chosen.name}`,
+          message: isDysonHeatOff
+            ? `Disattivato riscaldamento su ${chosen.name} (${chosenState.powerW} W → sola purificazione) per evitare distacco contatore (${reason}).`
+            : `Spento ${chosen.name} (${chosenState.powerW} W) per evitare distacco contatore (${reason}).`,
           force: true,
           dedupKey: `load-shedding-${chosen.id}`
         }).catch(() => {});
@@ -762,7 +1047,9 @@ class LoadSheddingService {
 
       if (canSpeakNow && typeof nestCaster?.speak === 'function') {
         const spokenW = indoorOver ? effectiveIndoorLoadW : effectiveMainMeterTotalW;
-        const speech = `Attenzione, carico elettrico a ${spokenW} watt, oltre la soglia di sicurezza. Ho spento ${chosen.name} per evitare il distacco della corrente.`;
+        const speech = isDysonHeatOff
+          ? `Attenzione, carico elettrico a ${spokenW} watt, oltre la soglia di sicurezza. Ho disattivato il riscaldamento su ${chosen.name} lasciando attiva la purificazione.`
+          : `Attenzione, carico elettrico a ${spokenW} watt, oltre la soglia di sicurezza. Ho spento ${chosen.name} per evitare il distacco della corrente.`;
         Promise.resolve(nestCaster.speak(speech)).catch(() => {});
       }
 
@@ -824,6 +1111,14 @@ class LoadSheddingService {
       lastShedAt: this.lastShedAt,
       pendingShedCredits,
       compressorLocks: lockEntries,
+      wallboxBalance: { ...this.wallboxBalanceState },
+      pendingDysonVerification: this.pendingDysonVerification
+        ? {
+            retried: this.pendingDysonVerification.retried,
+            mode: this.pendingDysonVerification.mode,
+            shedAt: this.pendingDysonVerification.shedAt
+          }
+        : null,
       lastEvaluation: this.lastEvaluation
     };
   }
