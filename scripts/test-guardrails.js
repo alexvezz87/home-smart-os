@@ -16664,5 +16664,26 @@ test('#351 Volvo EX30 Cockpit Unificato, Cavo Reale 1:1, Ruote 60fps & Top-Down 
   assert.ok(viewSrc.includes('ex30HoodGrad') && viewSrc.includes('#cbd5e1'), 'Top-Down EX30 deve usare finitura Vapour Grey ad alto contrasto');
 
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=353-volvo-driving-2a'), 'index.html deve avere ?v=353-volvo-driving-2a');
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere cache-buster per home-vue.js');
+});
+
+test('#355 Volvo EX30 sfondo autostradale scorrevole 60fps in parallasse', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const bgPath = path.join(root, 'public/assets/volvo-ex30-highway-bg.jpg');
+  const carPath = path.join(root, 'public/assets/volvo-ex30-driving-car.png');
+  assert.ok(fs.existsSync(bgPath), 'volvo-ex30-highway-bg.jpg deve esistere');
+  assert.ok(fs.existsSync(carPath), 'volvo-ex30-driving-car.png deve esistere');
+  assert.ok(fs.statSync(bgPath).size > 0 && fs.statSync(bgPath).size < 150 * 1024, 'highway-bg.jpg deve essere < 150 KB');
+  assert.ok(fs.statSync(carPath).size > 0 && fs.statSync(carPath).size < 300 * 1024, 'driving-car.png deve essere < 300 KB');
+
+  const heroSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue'), 'utf8');
+  for (const tok of ['DRIVING_HIGHWAY_BG', 'DRIVING_CAR_CUTOUT', 'ex30-bg-scroll', 'translate3d(-50%, 0, 0)']) {
+    assert.ok(heroSrc.includes(tok), `EvShowroomHeroCard.vue deve contenere ${tok}`);
+  }
+
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=355-volvo-bg-scroll'), 'index.html deve avere ?v=355-volvo-bg-scroll');
 });

@@ -14,6 +14,10 @@ const CAR_IMAGES = {
   driving: '/assets/volvo-ex30-driving.jpg?v=353'
 };
 
+// Layer multi-parallax 60fps per stato "In viaggio" (#355)
+const DRIVING_HIGHWAY_BG = '/assets/volvo-ex30-highway-bg.jpg?v=355';
+const DRIVING_CAR_CUTOUT = '/assets/volvo-ex30-driving-car.png?v=355';
+
 // Coordinate pixel-perfect su viewBox="0 0 720 405"
 const REAL_CHARGE_CABLE_PATH = 'M 0 360 C 120 356, 210 354, 265 349 C 309 345, 331 324, 344 268 C 353 232, 360 205, 379 194';
 const CHARGE_PORT = { cx: 401, cy: 182, r: 12 };
@@ -366,13 +370,69 @@ function openMobility() {
               :class="displayState === 'driving' ? 'ex30-stage-drive' : ''"
               :style="maskStyle"
             >
-              <!-- Foto base -->
+              <!-- Modalità In Viaggio (#355): compositing multi-layer a parallasse 60fps -->
+              <template v-if="displayState === 'driving'">
+                <!-- Layer 1: Sfondo autostradale notturno tileable in scorrimento continuo infinito -->
+                <div class="absolute inset-0 overflow-hidden">
+                  <div class="flex w-[200%] h-full ex30-bg-scroll">
+                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
+                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
+                  </div>
+                </div>
+
+                <!-- Layer 2: Auto Volvo EX30 scontornata in corsa con micro-sospensione -->
+                <img
+                  :src="DRIVING_CAR_CUTOUT"
+                  :alt="activeCarAlt"
+                  loading="lazy"
+                  class="relative z-10 w-full h-full object-contain block ex30-drive-bounce"
+                />
+
+                <!-- Layer 3: Fascio fari vivo & scie cinetiche anteriori -->
+                <svg
+                  viewBox="0 0 720 405"
+                  class="pointer-events-none absolute inset-0 z-20 w-full h-full"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <linearGradient id="ex30HeadlightBeam" x1="0%" y1="40%" x2="100%" y2="80%">
+                      <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.46" />
+                      <stop offset="45%" stop-color="#bae6fd" stop-opacity="0.18" />
+                      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+                    </linearGradient>
+                    <linearGradient id="ex30TaillightTrail" x1="100%" y1="50%" x2="0%" y2="50%">
+                      <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.48" />
+                      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <polygon
+                    points="578,198 720,256 720,398 548,305"
+                    fill="url(#ex30HeadlightBeam)"
+                    class="ex30-beam-breath"
+                  />
+                  <line
+                    x1="126"
+                    y1="202"
+                    x2="0"
+                    y2="210"
+                    stroke="url(#ex30TaillightTrail)"
+                    stroke-width="9"
+                    stroke-linecap="round"
+                    opacity="0.38"
+                  />
+                  <line x1="0" y1="112" x2="720" y2="112" stroke="#38bdf8" stroke-width="1.6" stroke-opacity="0.38" stroke-dasharray="90 150" class="ex30-panning-fast" />
+                  <line x1="0" y1="146" x2="720" y2="146" stroke="#fde68a" stroke-width="1.2" stroke-opacity="0.28" stroke-dasharray="52 188" class="ex30-panning-slow" />
+                  <line x1="0" y1="354" x2="720" y2="354" stroke="#e2e8f0" stroke-width="1.8" stroke-opacity="0.3" stroke-dasharray="68 92" class="ex30-road-fast" />
+                </svg>
+              </template>
+
+              <!-- Foto base (Sosta / Ricarica / Cavo collegato) -->
               <img
+                v-else
                 :src="activeCarImageSrc"
                 :alt="activeCarAlt"
                 loading="lazy"
                 class="w-full h-full object-cover block"
-                :class="displayState === 'driving' ? 'ex30-drive-bounce' : ''"
               />
 
               <!-- Overlay 1:1 Ricarica / Cavo collegato (tracciato sul cavo nero REALE) -->
@@ -459,58 +519,9 @@ function openMobility() {
                 </template>
               </svg>
 
-              <!-- Overlay 1:1 In Viaggio (Opzione 2A — Panning autostradale notturno) -->
-              <svg
-                v-else-if="displayState === 'driving'"
-                viewBox="0 0 720 405"
-                class="pointer-events-none absolute inset-0 w-full h-full"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="ex30HeadlightBeam" x1="0%" y1="40%" x2="100%" y2="80%">
-                    <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.48" />
-                    <stop offset="45%" stop-color="#bae6fd" stop-opacity="0.20" />
-                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
-                  </linearGradient>
-                  <linearGradient id="ex30TaillightTrail" x1="100%" y1="50%" x2="0%" y2="50%">
-                    <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.52" />
-                    <stop offset="100%" stop-color="#f43f5e" stop-opacity="0" />
-                  </linearGradient>
-                </defs>
-
-                <!-- Fascio fari anteriore Martello di Thor vivo sull'asfalto -->
-                <polygon
-                  points="578,188 720,248 720,398 548,295"
-                  fill="url(#ex30HeadlightBeam)"
-                  class="ex30-beam-breath"
-                />
-
-                <!-- Scia rossa discreta dal fanale posteriore -->
-                <line
-                  x1="126"
-                  y1="196"
-                  x2="0"
-                  y2="206"
-                  stroke="url(#ex30TaillightTrail)"
-                  stroke-width="10"
-                  stroke-linecap="round"
-                  opacity="0.42"
-                />
-
-                <!-- Scie luminose cinetiche a parallasse (da destra verso sinistra) -->
-                <line x1="0" y1="88" x2="720" y2="88" stroke="#bae6fd" stroke-width="1.6" stroke-opacity="0.42" stroke-dasharray="78 162" class="ex30-panning-slow" />
-                <line x1="0" y1="118" x2="720" y2="118" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.48" stroke-dasharray="96 144" class="ex30-panning-fast" />
-                <line x1="0" y1="146" x2="720" y2="146" stroke="#fde68a" stroke-width="1.4" stroke-opacity="0.34" stroke-dasharray="52 188" class="ex30-panning-slow" />
-                <line x1="0" y1="172" x2="260" y2="172" stroke="#818cf8" stroke-width="1.6" stroke-opacity="0.4" stroke-dasharray="56 124" class="ex30-panning-fast" />
-
-                <!-- Strisce asfalto autostradale scorrevoli verso sinistra -->
-                <line x1="0" y1="306" x2="720" y2="386" stroke="#e2e8f0" stroke-width="2" stroke-opacity="0.34" stroke-dasharray="68 92" class="ex30-road-fast" />
-                <line x1="0" y1="348" x2="720" y2="404" stroke="#94a3b8" stroke-width="1.6" stroke-opacity="0.28" stroke-dasharray="52 108" class="ex30-road-slow" />
-              </svg>
-
               <!-- Alone clima in sosta -->
               <div
-                v-else-if="evData.isClimateOn"
+                v-else-if="displayState !== 'driving' && evData.isClimateOn"
                 class="pointer-events-none absolute inset-x-16 bottom-3 h-3 rounded-full bg-sky-400/30 blur-md"
               ></div>
             </div>
@@ -655,12 +666,31 @@ function openMobility() {
         >
           <Transition name="ex30-fade" mode="out-in">
             <div :key="displayState" class="relative w-full h-full scale-[1.04]" :style="compactMaskStyle">
+              <!-- Multi-layer parallasse 60fps in modalità Home Bento -->
+              <template v-if="displayState === 'driving'">
+                <div class="absolute inset-0 overflow-hidden">
+                  <div class="flex w-[200%] h-full ex30-bg-scroll">
+                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
+                    <img :src="DRIVING_HIGHWAY_BG" alt="" class="w-1/2 h-full object-cover shrink-0 block" />
+                  </div>
+                </div>
+                <img
+                  :src="DRIVING_CAR_CUTOUT"
+                  :alt="activeCarAlt"
+                  loading="lazy"
+                  class="relative z-10 w-full h-full object-contain block ex30-drive-bounce"
+                />
+                <svg viewBox="0 0 720 405" class="pointer-events-none absolute inset-0 z-20 w-full h-full" aria-hidden="true">
+                  <line x1="0" y1="112" x2="720" y2="112" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.38" stroke-dasharray="90 150" class="ex30-panning-fast" />
+                  <line x1="0" y1="354" x2="720" y2="354" stroke="#e2e8f0" stroke-width="2.2" stroke-opacity="0.3" stroke-dasharray="68 92" class="ex30-road-fast" />
+                </svg>
+              </template>
               <img
+                v-else
                 :src="activeCarImageSrc"
                 :alt="activeCarAlt"
                 loading="lazy"
                 class="w-full h-full object-cover block"
-                :class="displayState === 'driving' ? 'ex30-drive-bounce' : ''"
               />
 
               <!-- Overlay 1:1 Cavo Reale in Ricarica -->
@@ -688,17 +718,6 @@ function openMobility() {
                   stroke-dasharray="30 50"
                   class="ex30-cable-flow"
                 />
-              </svg>
-
-              <!-- Overlay 1:1 Panning Autostradale (Opzione 2A) -->
-              <svg
-                v-else-if="displayState === 'driving'"
-                viewBox="0 0 720 405"
-                class="pointer-events-none absolute inset-0 w-full h-full"
-                aria-hidden="true"
-              >
-                <line x1="0" y1="118" x2="720" y2="118" stroke="#38bdf8" stroke-width="2.4" stroke-opacity="0.45" stroke-dasharray="96 144" class="ex30-panning-fast" />
-                <line x1="0" y1="306" x2="720" y2="386" stroke="#e2e8f0" stroke-width="2.6" stroke-opacity="0.34" stroke-dasharray="68 92" class="ex30-road-fast" />
               </svg>
             </div>
           </Transition>
@@ -769,6 +788,11 @@ function openMobility() {
 }
 
 /* Scie autostradali & asfalto in panning continuo (da destra verso sinistra) */
+@keyframes ex30BgScroll {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
 @keyframes ex30PanningScroll {
   0% { stroke-dashoffset: 0; }
   100% { stroke-dashoffset: 240; }
@@ -799,6 +823,11 @@ function openMobility() {
 
 .ex30-port-pulse {
   animation: ex30PortPulse 1.9s ease-in-out infinite;
+}
+
+.ex30-bg-scroll {
+  animation: ex30BgScroll 1.6s linear infinite;
+  will-change: transform;
 }
 
 .ex30-panning-fast {
@@ -833,6 +862,7 @@ function openMobility() {
   .ex30-cable-flow,
   .ex30-cable-flow-fast,
   .ex30-port-pulse,
+  .ex30-bg-scroll,
   .ex30-panning-fast,
   .ex30-panning-slow,
   .ex30-road-fast,
