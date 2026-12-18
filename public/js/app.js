@@ -91,7 +91,6 @@ function loadHomeAvatarsOnce() {
 // Inizializzazione al caricamento della pagina
 document.addEventListener('DOMContentLoaded', async () => {
   setupNavigation();
-  setupAssistantForm();
   initKioskWakeLock();
   hydrateDashboardFromCache();
   await Promise.all([checkAuth(), loadDashboard()]);
@@ -319,20 +318,8 @@ function closeAllSidebars() {
   updateSidebarBackdrop();
 }
 
-function toggleAiPopover(forceState) {
-  const pop = document.getElementById('ai-popover');
-  if (!pop) return;
-  const isHidden = pop.classList.contains('hidden');
-  const open = typeof forceState === 'boolean' ? forceState : isHidden;
-  pop.classList.toggle('hidden', !open);
-  if (open) {
-    setTimeout(() => document.getElementById('assistant-input')?.focus(), 50);
-  }
-}
-
 window.toggleLeftSidebar = toggleLeftSidebar;
 window.closeAllSidebars = closeAllSidebars;
-window.toggleAiPopover = toggleAiPopover;
 window.updateSidebarBackdrop = updateSidebarBackdrop;
 
 /**
@@ -521,170 +508,7 @@ async function cycleSecurityMode() {
   }
 }
 
-/**
- * Assistente Vocale / Barra AI
- */
-function setupAssistantForm() {
-  const form = document.getElementById('assistant-form');
-  if (!form) return;
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const input = document.getElementById('assistant-input');
-    if (!input || !input.value.trim()) return;
-    const cmd = input.value.trim();
-    input.value = '';
-    await sendAssistantCommand(cmd);
-  };
-}
-
-function sendQuickCommand(cmd) {
-  sendAssistantCommand(cmd);
-}
-
-let assistantTtsEnabled = false;
-let activeSpeechRecognition = null;
-let activeMediaRecorder = null;
 let kioskWakeLock = null;
-
-function toggleAssistantTts() {
-  assistantTtsEnabled = !assistantTtsEnabled;
-  const btn = document.getElementById('btn-assistant-tts');
-  if (btn) {
-    btn.classList.toggle('bg-indigo-600', assistantTtsEnabled);
-    btn.classList.toggle('text-white', assistantTtsEnabled);
-    btn.innerHTML = assistantTtsEnabled
-      ? '<i class="fa-solid fa-volume-high text-[11px]"></i>'
-      : '<i class="fa-solid fa-volume-xmark text-[11px]"></i>';
-  }
-  showToast(assistantTtsEnabled ? 'Risposte vocali TTS attive' : 'Risposte vocali TTS disattive', 'info');
-}
-
-function speakAssistantReply(text, forceSpeak = false) {
-  if ((!assistantTtsEnabled && !forceSpeak) || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'it-IT';
-    utter.rate = 1.05;
-    window.speechSynthesis.speak(utter);
-  } catch (_) {}
-}
-
-function setMicButtonListening(listening) {
-  const btn = document.getElementById('btn-assistant-mic');
-  if (!btn) return;
-  btn.classList.toggle('bg-rose-600', listening);
-  btn.classList.toggle('animate-pulse', listening);
-  btn.classList.toggle('text-white', listening);
-  btn.innerHTML = listening
-    ? '<i class="fa-solid fa-stop text-[11px]"></i>'
-    : '<i class="fa-solid fa-microphone text-[11px]"></i>';
-}
-
-async function toggleVoiceAssistant() {
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (activeSpeechRecognition) {
-    try { activeSpeechRecognition.stop(); } catch (_) {}
-    activeSpeechRecognition = null;
-    setMicButtonListening(false);
-    return;
-  }
-  if (activeMediaRecorder && activeMediaRecorder.state === 'recording') {
-    activeMediaRecorder.stop();
-    setMicButtonListening(false);
-    return;
-  }
-
-  if (SpeechRec) {
-    const rec = new SpeechRec();
-    rec.lang = 'it-IT';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    activeSpeechRecognition = rec;
-    setMicButtonListening(true);
-
-    rec.onresult = async (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript || '';
-      const input = document.getElementById('assistant-input');
-      if (input) input.value = transcript;
-      setMicButtonListening(false);
-      activeSpeechRecognition = null;
-      if (transcript.trim()) await sendAssistantCommand(transcript.trim(), { speakReply: true });
-    };
-    rec.onerror = () => {
-      setMicButtonListening(false);
-      activeSpeechRecognition = null;
-    };
-    rec.onend = () => {
-      setMicButtonListening(false);
-      activeSpeechRecognition = null;
-    };
-    rec.start();
-    return;
-  }
-
-  // Fallback MediaRecorder -> /api/assistant/audio
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showToast('Microfono non supportato su questo browser.', 'warning');
-    return;
-  }
-
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const chunks = [];
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
-    const recorder = new MediaRecorder(stream, { mimeType });
-    activeMediaRecorder = recorder;
-    setMicButtonListening(true);
-
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) chunks.push(e.data);
-    };
-    recorder.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
-      setMicButtonListening(false);
-      activeMediaRecorder = null;
-      const blob = new Blob(chunks, { type: mimeType });
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64 = String(reader.result || '').split(',')[1];
-        if (!base64) return;
-        const box = document.getElementById('assistant-response-box');
-        const textEl = document.getElementById('assistant-response-text');
-        if (box && textEl) {
-          box.classList.remove('hidden');
-          textEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Analisi audio Gemini in corso...';
-        }
-        try {
-          const history = getAssistantHistory();
-          const res = await fetch('/api/assistant/audio', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64: base64, mimeType, history })
-          });
-          const json = await res.json();
-          const reply = json.reply || json.error || 'Audio elaborato.';
-          if (json.transcript) appendAssistantMessage('user', json.transcript);
-          appendAssistantMessage('assistant', reply, { githubResult: json.githubResult || null });
-          if (box) box.classList.add('hidden');
-          speakAssistantReply(reply, true);
-          await loadDashboard();
-        } catch (err) {
-          if (textEl) textEl.innerText = 'Errore audio AI: ' + err.message;
-        }
-      };
-      reader.readAsDataURL(blob);
-    };
-
-    recorder.start();
-    setTimeout(() => {
-      if (recorder.state === 'recording') recorder.stop();
-    }, 6000);
-  } catch (err) {
-    setMicButtonListening(false);
-    showToast('Permesso microfono negato: ' + err.message, 'error');
-  }
-}
 
 async function initKioskWakeLock() {
   if (!('wakeLock' in navigator)) return;
@@ -700,131 +524,6 @@ async function initKioskWakeLock() {
     if (document.visibilityState === 'visible') acquire();
   });
 }
-
-const ASSISTANT_HISTORY_KEY = 'homeSmartOs_assistantHistory';
-
-function getAssistantHistory() {
-  try {
-    const raw = sessionStorage.getItem(ASSISTANT_HISTORY_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.slice(-8) : [];
-  } catch (_) {
-    return [];
-  }
-}
-
-function saveAssistantHistory(list) {
-  try {
-    sessionStorage.setItem(ASSISTANT_HISTORY_KEY, JSON.stringify((list || []).slice(-8)));
-  } catch (_) {}
-}
-
-function formatAssistantMessageHtml(text) {
-  const safe = escapeMailHtml(String(text || ''));
-  return safe.replace(
-    /https:\/\/github\.com\/alexvezz87\/home-smart-os\/issues\/(\d+)/g,
-    (url, num) => `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:underline font-mono text-[10px]">#${num} ↗</a>`
-  );
-}
-
-function renderAssistantChatHistory() {
-  const container = document.getElementById('assistant-chat-history');
-  if (!container) return;
-  const history = getAssistantHistory();
-  if (history.length === 0) {
-    container.classList.add('hidden');
-    container.innerHTML = '';
-    return;
-  }
-  container.classList.remove('hidden');
-  container.innerHTML = history.map((msg) => {
-    const isUser = msg.role === 'user';
-    const gh = msg.meta?.githubResult;
-    const ghBadge = gh?.url
-      ? `<div class="mt-1"><a href="${escapeMailHtml(gh.url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:underline font-mono text-[10px]">Issue #${escapeMailHtml(String(gh.number || gh.issueNumber || ''))} su GitHub ↗</a></div>`
-      : '';
-    return isUser
-      ? `<div class="flex justify-end"><div class="max-w-[85%] px-2.5 py-1.5 rounded-xl bg-cyan-600/30 border border-cyan-400/30 text-slate-100 text-xs">${formatAssistantMessageHtml(msg.text)}</div></div>`
-      : `<div class="flex justify-start"><div class="max-w-[92%] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-200 text-xs leading-relaxed">${formatAssistantMessageHtml(msg.text)}${ghBadge}</div></div>`;
-  }).join('');
-  container.scrollTop = container.scrollHeight;
-}
-
-function appendAssistantMessage(role, text, meta = null) {
-  const history = getAssistantHistory();
-  history.push({ role: role === 'assistant' ? 'assistant' : 'user', text: String(text || ''), meta: meta || undefined });
-  saveAssistantHistory(history.slice(-8));
-  renderAssistantChatHistory();
-}
-
-function clearAssistantChat() {
-  try {
-    sessionStorage.removeItem(ASSISTANT_HISTORY_KEY);
-  } catch (_) {}
-  const box = document.getElementById('assistant-response-box');
-  if (box) box.classList.add('hidden');
-  renderAssistantChatHistory();
-}
-
-function sendAssistantQuickChip(text) {
-  const input = document.getElementById('assistant-input');
-  if (!input) return;
-  if (text.endsWith(': ')) {
-    input.value = text;
-    input.focus();
-    return;
-  }
-  input.value = '';
-  sendAssistantCommand(text);
-}
-
-async function sendAssistantCommand(cmd, options = {}) {
-  const box = document.getElementById('assistant-response-box');
-  const text = document.getElementById('assistant-response-text');
-
-  const prevHistory = getAssistantHistory();
-  if (!options.humanConfirmed) {
-    appendAssistantMessage('user', cmd);
-  }
-
-  if (box && text) {
-    box.classList.remove('hidden');
-    text.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>Elaborazione: "${escapeMailHtml(cmd)}"...`;
-  }
-
-  try {
-    const res = await fetch('/api/assistant', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        command: cmd,
-        message: cmd,
-        humanConfirmed: Boolean(options.humanConfirmed),
-        history: prevHistory
-      })
-    });
-    const json = await res.json();
-
-    if (json.requiresConfirmation && !options.humanConfirmed) {
-      if (window.confirm(`${json.reply || 'Azione sensibile.'}\nVuoi confermare l'esecuzione?`)) {
-        return sendAssistantCommand(cmd, { ...options, humanConfirmed: true });
-      }
-    }
-
-    const replyText = json.reply || json.response || 'Comando eseguito.';
-    appendAssistantMessage('assistant', replyText, { githubResult: json.githubResult || null });
-    if (box) box.classList.add('hidden');
-    speakAssistantReply(replyText, Boolean(options.speakReply));
-    showToast('Comando recepito', 'info');
-    await loadDashboard();
-  } catch (err) {
-    if (text) text.innerText = 'Errore assistente: ' + err.message;
-  }
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  renderAssistantChatHistory();
-});
 
 /**
  * Sistema Toast
@@ -1013,5 +712,4 @@ window.submitKioskPin = submitKioskPin;
 window.logoutNow = logoutNow;
 window.triggerMasterOff = triggerMasterOff;
 window.cycleSecurityMode = cycleSecurityMode;
-window.sendQuickCommand = sendQuickCommand;
 
