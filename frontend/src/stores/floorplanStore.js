@@ -77,6 +77,10 @@ export const useFloorplanStore = defineStore('floorplan', {
     wallMode3d: (typeof localStorage !== 'undefined' && ['smart', 'tall', 'low'].includes(localStorage.getItem('fp_3d_wall_mode')))
       ? localStorage.getItem('fp_3d_wall_mode')
       : 'smart',
+    weather: null,
+    weatherOverride3d: (typeof localStorage !== 'undefined' && ['live', 'clear', 'cloudy', 'rain'].includes(localStorage.getItem('fp_3d_weather_override')))
+      ? localStorage.getItem('fp_3d_weather_override')
+      : 'live',
     pins: [],
     furnitureItems: [],
     hueScenes: { all: [], byRoom: {} }
@@ -290,6 +294,7 @@ export const useFloorplanStore = defineStore('floorplan', {
           byRoom: window.hueScenesData.byRoom || {}
         };
       }
+      this.weather = window.homeData?.weather ? { ...window.homeData.weather } : null;
       this.homeReactiveTick += 1;
     },
 
@@ -323,6 +328,25 @@ export const useFloorplanStore = defineStore('floorplan', {
       this.wallMode3d = next;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('fp_3d_wall_mode', next);
+      }
+    },
+
+    setDayPhaseOverride(mode) {
+      const next = ['auto', 'morning', 'afternoon', 'evening', 'night'].includes(mode) ? mode : 'auto';
+      this.dayPhaseOverride = next;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('fp_day_phase_override', next);
+      }
+      if (legacyFloorplanRef && typeof legacyFloorplanRef.setDayPhaseOverride === 'function') {
+        legacyFloorplanRef.setDayPhaseOverride(next);
+      }
+    },
+
+    setWeatherOverride3d(mode) {
+      const next = ['live', 'clear', 'cloudy', 'rain'].includes(mode) ? mode : 'live';
+      this.weatherOverride3d = next;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('fp_3d_weather_override', next);
       }
     },
 

@@ -1122,6 +1122,26 @@ class FloorplanEngine {
   }
 
   getAutoDayPhase(date = new Date()) {
+    const parseIsoMin = (str) => {
+      if (typeof str !== 'string') return null;
+      const m = str.match(/T(\d{2}):(\d{2})/);
+      if (!m) return null;
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+      return hh * 60 + mm;
+    };
+    const w = (typeof window !== 'undefined' && window.homeData?.weather) ? window.homeData.weather : null;
+    const srMin = parseIsoMin(w?.sunrise);
+    const ssMin = parseIsoMin(w?.sunset);
+    if (srMin !== null && ssMin !== null && ssMin > srMin) {
+      const nowMin = date.getHours() * 60 + date.getMinutes();
+      const solarNoon = (srMin + ssMin) / 2;
+      if (nowMin < srMin - 35 || nowMin > ssMin + 50) return 'night';
+      if (nowMin < solarNoon) return 'morning';
+      if (nowMin < ssMin - 45) return 'afternoon';
+      return 'evening';
+    }
     const h = date.getHours();
     if (h >= 6 && h < 12) return 'morning';
     if (h >= 12 && h < 18) return 'afternoon';

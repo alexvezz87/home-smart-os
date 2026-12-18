@@ -569,11 +569,14 @@ export function buildKitchen3DScene(pins = [], opts = {}) {
 
   // 5. PARETE SUD (y=1010)
   // 5a. Porta-finestra Doppia Bianca (x=648..734, h=122) + tende + cassonetto (in upperGroup Sud)
+  const atm = opts?.atmosphere || null;
   const windowGlassMat = new THREE.MeshStandardMaterial({
-    color: 0xbae6fd,
+    color: atm?.windowGlassColor ?? 0xbae6fd,
+    emissive: atm?.windowGlassEmissive ?? 0x38bdf8,
+    emissiveIntensity: atm?.windowGlassEmissiveIntensity ?? 0.18,
     roughness: 0.15,
     transparent: true,
-    opacity: 0.42
+    opacity: atm?.windowGlassOpacity ?? 0.42
   });
   const curtainMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,

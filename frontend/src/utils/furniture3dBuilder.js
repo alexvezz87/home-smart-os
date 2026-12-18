@@ -6,6 +6,7 @@ import {
 } from '../constants/spatialGeometry';
 import { createKitchenDiagonalTileTexture } from './kitchen3dBuilder';
 import { createBedroomDiagonalTileTexture } from './bedroom3dBuilder';
+import { getRoomDaylightFactor } from './atmosphere3dEngine';
 
 const _textureCache = new Map();
 
@@ -102,7 +103,7 @@ function createRadialGlowTexture() {
   return tex;
 }
 
-export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = false, isDimmed = false) {
+export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = false, isDimmed = false, atmosphere = null) {
   const shape = new THREE.Shape();
   roomDef.vertices.forEach(([vx, vy], idx) => {
     const p = svgToWorld3D(vx, vy);
@@ -121,13 +122,18 @@ export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = f
     : isBedroom
       ? createBedroomDiagonalTileTexture(dayPhase)
       : createFloorTexture(roomDef.floorType, dayPhase);
+  const baseFloorColor = (isKitchen || isBedroom)
+    ? (isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#ffffff'))
+    : (isSelected ? new THREE.Color('#dbeafe') : isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#cbd5e1'));
+  if (atmosphere && !isDimmed) {
+    const factor = getRoomDaylightFactor(roomDef.id, atmosphere);
+    baseFloorColor.multiplyScalar(factor);
+  }
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness: roomDef.floorType === 'tile' ? 0.55 : 0.78,
     metalness: 0.08,
-    color: (isKitchen || isBedroom)
-      ? (isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#ffffff'))
-      : (isSelected ? new THREE.Color('#dbeafe') : isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#cbd5e1')),
+    color: baseFloorColor,
     transparent: isDimmed,
     opacity: isDimmed ? 0.48 : 1.0,
     side: THREE.DoubleSide
@@ -194,12 +200,13 @@ export function buildWalls3DGroup(showBoxAuto = true, opts = {}) {
   }
 
   // Finestre, porta d'ingresso, porta cucina, porta-finestra balcone e serranda Box Auto
+  const atm = opts?.atmosphere || null;
   const winMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0284c7,
-    emissiveIntensity: 0.35,
+    color: atm?.windowGlassColor ?? 0x38bdf8,
+    emissive: atm?.windowGlassEmissive ?? 0x0284c7,
+    emissiveIntensity: atm?.windowGlassEmissiveIntensity ?? 0.35,
     transparent: true,
-    opacity: 0.65
+    opacity: atm?.windowGlassOpacity ?? 0.65
   });
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.45 });
   const kitchenDoorMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.58 });

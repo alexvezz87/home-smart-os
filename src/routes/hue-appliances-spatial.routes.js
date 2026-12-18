@@ -756,7 +756,7 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
       const ws = climateOptimizer?.metrics?.weatherSummary || {};
       if (climateOptimizer && typeof climateOptimizer.fetchWeatherForecast === 'function') {
         const ageMs = ws.updatedAt ? (Date.now() - Number(ws.updatedAt)) : Infinity;
-        if (ws.weatherCode === undefined || ws.weatherCode === null || ageMs > 15 * 60 * 1000) {
+        if (ws.weatherCode === undefined || ws.weatherCode === null || !ws.sunrise || ageMs > 15 * 60 * 1000) {
           climateOptimizer.fetchWeatherForecast().catch(() => {});
         }
       }
@@ -767,6 +767,8 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         weatherCode: ws.weatherCode ?? null,
         cloudCover: ws.cloudCover ?? null,
         sunny: ws.sunny ?? null,
+        sunrise: ws.sunrise ?? null,
+        sunset: ws.sunset ?? null,
         updatedAt: ws.updatedAt ?? null
       };
       snapshot.logSummary = services.logger

@@ -18,6 +18,7 @@ import {
 } from '../utils/furniture3dBuilder';
 import { buildKitchen3DScene } from '../utils/kitchen3dBuilder';
 import { buildBedroom3DScene } from '../utils/bedroom3dBuilder';
+import { buildSunShaftsGroup, computeSolarAtmosphere } from '../utils/atmosphere3dEngine';
 
 const KITCHEN_DEFAULT_FURNITURE_IDS = new Set([
   'kitchen_l_cucina',
@@ -77,13 +78,19 @@ function isBoxAutoVisible() {
   return isModOn('volvo_ev') || isModOn('abb_wallbox') || store.pins.some((p) => p.room === 'Box Auto');
 }
 
+const activeAtmosphere = computed(() => {
+  // Touch homeReactiveTick so solar progression stays fresh when data refreshes
+  void store.homeReactiveTick;
+  return computeSolarAtmosphere({
+    now: new Date(),
+    dayPhaseOverride: store.dayPhaseOverride,
+    weather: store.weather,
+    weatherOverride: store.weatherOverride3d
+  });
+});
+
 function resolveDayPhase() {
-  if (store.dayPhaseOverride && store.dayPhaseOverride !== 'auto') return store.dayPhaseOverride;
-  const h = new Date().getHours();
-  if (h >= 6 && h < 12) return 'morning';
-  if (h >= 12 && h < 18) return 'afternoon';
-  if (h >= 18 && h < 22) return 'evening';
-  return 'night';
+  return activeAtmosphere.value.phase;
 }
 
 function applyCameraFromState() {
@@ -237,23 +244,18 @@ function rebuildSceneContents() {
   disposeObject3D(worldRoot);
   worldRoot.clear();
 
-  const phase = resolveDayPhase();
+  const atm = activeAtmosphere.value;
+  const phase = atm.phase;
   const showBox = isBoxAutoVisible();
 
   if (hemiLight && dirLight) {
-    if (phase === 'morning') {
-      hemiLight.intensity = 1.05;
-      dirLight.intensity = 1.05;
-    } else if (phase === 'afternoon') {
-      hemiLight.intensity = 1.1;
-      dirLight.intensity = 1.15;
-    } else if (phase === 'evening') {
-      hemiLight.intensity = 0.78;
-      dirLight.intensity = 0.75;
-    } else {
-      hemiLight.intensity = 0.55;
-      dirLight.intensity = 0.45;
-    }
+    hemiLight.color.setHex(atm.hemiSkyColor);
+    hemiLight.groundColor.setHex(atm.hemiGroundColor);
+    hemiLight.intensity = atm.hemiIntensity;
+
+    dirLight.position.set(atm.dirLightPos[0], atm.dirLightPos[1], atm.dirLightPos[2]);
+    dirLight.color.setHex(atm.dirLightColor);
+    dirLight.intensity = atm.dirLightIntensity;
   }
 
   // 1. Pavimenti stanze
@@ -261,11 +263,11 @@ function rebuildSceneContents() {
     if (roomDef.id === 'Box Auto' && !showBox) continue;
     const isSel = store.selectedRoom === roomDef.id;
     const isDim = Boolean(store.selectedRoom) && !isSel;
-    worldRoot.add(buildRoomFloorMesh(roomDef, phase, isSel, isDim));
+    worldRoot.add(buildRoomFloorMesh(roomDef, phase, isSel, isDim, atm));
   }
 
   // 2. Muri & aperture (con Smart Cutaway)
-  wallsGroupRef = buildWalls3DGroup(showBox, { wallMode: store.wallMode3d });
+  wallsGroupRef = buildWalls3DGroup(showBox, { wallMode: store.wallMode3d, atmosphere: atm });
   worldRoot.add(wallsGroupRef);
 
   // 3. Arredi 3D sincronizzati con Furniture Studio (esclusi i 4 box default Cucina)
@@ -285,12 +287,15 @@ function rebuildSceneContents() {
   }
 
   // 3b. Cucina 3D Fotorealistica + Lampadario Verde Salvia Philips Hue (#323)
-  kitchenSceneRef = buildKitchen3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase });
+  kitchenSceneRef = buildKitchen3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase, atmosphere: atm });
   worldRoot.add(kitchenSceneRef.group);
 
   // 3c. Camera da letto 3D Fotorealistica + Lampadario Nuvoletta Hue (#325)
-  bedroomSceneRef = buildBedroom3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase });
+  bedroomSceneRef = buildBedroom3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase, atmosphere: atm });
   worldRoot.add(bedroomSceneRef.group);
+
+  // 3d. Lame di luce solare / luce diffusa proiettate a pavimento dalle finestre (#346)
+  worldRoot.add(buildSunShaftsGroup(atm));
 
   // 4. Showroom Box Auto (Wallbox + Volvo EX30)
   if (showBox) {
@@ -435,6 +440,16 @@ function onVisibilityChange() {
   }
 }
 
+function onDayPhaseChanged(e) {
+  const nextMode = e?.detail?.mode;
+  if (nextMode && ['auto', 'morning', 'afternoon', 'evening', 'night'].includes(nextMode)) {
+    if (store.dayPhaseOverride !== nextMode) {
+      store.dayPhaseOverride = nextMode;
+    }
+  }
+  rebuildSceneContents();
+}
+
 onMounted(() => {
   const host = canvasHostRef.value;
   if (!host) return;
@@ -458,6 +473,12 @@ onMounted(() => {
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 1024;
     dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.left = -750;
+    dirLight.shadow.camera.right = 750;
+    dirLight.shadow.camera.top = 750;
+    dirLight.shadow.camera.bottom = -750;
+    dirLight.shadow.camera.near = 50;
+    dirLight.shadow.camera.far = 2600;
     scene.add(dirLight);
 
     worldRoot = new THREE.Group();
@@ -481,11 +502,12 @@ onMounted(() => {
   }
 
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('home:dayphase-changed', onDayPhaseChanged);
   document.addEventListener('visibilitychange', onVisibilityChange);
 });
 
 watch(
-  () => [store.pins, store.furnitureItems, store.dayPhaseOverride, store.activeLayer],
+  () => [store.pins, store.furnitureItems, store.dayPhaseOverride, store.weatherOverride3d, store.weather, store.activeLayer],
   () => rebuildSceneContents(),
   { deep: true }
 );
@@ -524,6 +546,7 @@ onBeforeUnmount(() => {
   if (rafId) cancelAnimationFrame(rafId);
   if (resizeObserver) resizeObserver.disconnect();
   window.removeEventListener('keydown', onKeyDown);
+  window.removeEventListener('home:dayphase-changed', onDayPhaseChanged);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   disposeObject3D(worldRoot);
   if (renderer) {
@@ -540,7 +563,8 @@ const showPinsBar = computed(() => !store.selectedRoom && !props.embedMode);
 
 <template>
   <div
-    class="relative w-full overflow-hidden bg-slate-950 select-none"
+    class="relative w-full overflow-hidden select-none"
+    :style="{ background: activeAtmosphere.viewportBg }"
     :class="embedMode
       ? 'h-full min-h-[280px] sm:min-h-[360px] rounded-2xl'
       : 'h-[calc(100vh-140px)] sm:h-[calc(100vh-76px)] min-h-[480px] sm:min-h-[540px] rounded-2xl sm:rounded-3xl border border-slate-800/90 shadow-2xl'"
@@ -628,6 +652,55 @@ const showPinsBar = computed(() => !store.selectedRoom && !props.embedMode);
         >
           ✏️ Modifica 2D
         </button>
+      </div>
+
+      <!-- Controllo Compatto Atmosfera & Meteo 3D (#346) -->
+      <div class="flex flex-wrap items-center gap-1.5 bg-slate-900/80 backdrop-blur-md p-1 rounded-2xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <div
+          class="flex items-center gap-0.5 bg-slate-950/75 p-0.5 rounded-xl border border-slate-700/60"
+          :title="`${activeAtmosphere.phaseLabel} · Alba ${activeAtmosphere.sunriseStr} · Tramonto ${activeAtmosphere.sunsetStr}`"
+        >
+          <button
+            v-for="opt in [
+              { id: 'auto', label: 'Auto' },
+              { id: 'morning', label: '🌅' },
+              { id: 'afternoon', label: '☀️' },
+              { id: 'evening', label: '🌆' },
+              { id: 'night', label: '🌙' }
+            ]"
+            :key="opt.id"
+            type="button"
+            @click="store.setDayPhaseOverride(opt.id)"
+            class="px-1.5 py-1 rounded-lg text-[10px] font-semibold transition-all"
+            :class="store.dayPhaseOverride === opt.id ? 'bg-amber-500/80 text-slate-950 shadow' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
+            :title="`${opt.id === 'auto' ? 'Automatico' : opt.id} · Alba ${activeAtmosphere.sunriseStr} · Tramonto ${activeAtmosphere.sunsetStr}`"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+
+        <div class="flex items-center gap-0.5 bg-slate-950/75 p-0.5 rounded-xl border border-slate-700/60" title="Anteprima meteo 3D">
+          <button
+            v-for="w in [
+              { id: 'live', label: 'Live' },
+              { id: 'clear', label: '☀️' },
+              { id: 'cloudy', label: '☁️' },
+              { id: 'rain', label: '🌧️' }
+            ]"
+            :key="w.id"
+            type="button"
+            @click="store.setWeatherOverride3d(w.id)"
+            class="px-1.5 py-1 rounded-lg text-[10px] font-semibold transition-all"
+            :class="store.weatherOverride3d === w.id ? 'bg-sky-500/80 text-slate-950 shadow' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
+            :title="`Meteo: ${w.id}`"
+          >
+            {{ w.label }}
+          </button>
+        </div>
+
+        <div class="px-2 py-0.5 rounded-lg bg-slate-950/60 border border-slate-700/50 text-[10px] text-slate-200 font-medium whitespace-nowrap">
+          🌅 {{ activeAtmosphere.sunriseStr }} · 🌇 {{ activeAtmosphere.sunsetStr }} · {{ activeAtmosphere.weatherLabel }} {{ activeAtmosphere.cloudCover }}%
+        </div>
       </div>
     </div>
 

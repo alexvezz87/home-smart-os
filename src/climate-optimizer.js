@@ -978,17 +978,21 @@ class ClimateOptimizer {
     try {
       const lat = Number(process.env.HOME_LAT || 45.4642);
       const lon = Number(process.env.HOME_LON || 9.1900);
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,cloud_cover,weather_code&hourly=temperature_2m,cloud_cover&forecast_days=1&timezone=Europe%2FRome`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,cloud_cover,weather_code&hourly=temperature_2m,cloud_cover&daily=sunrise,sunset&forecast_days=1&timezone=Europe%2FRome`;
       const res = await axios.get(url, { timeout: 5000 });
       const cur = res.data?.current || {};
       const cloudCover = Number(cur.cloud_cover ?? 50);
       const weatherCode = Number(cur.weather_code ?? 3);
       const sunny = weatherCode <= 2 || cloudCover < 40;
+      const sunrise = Array.isArray(res.data?.daily?.sunrise) ? (res.data.daily.sunrise[0] || null) : null;
+      const sunset = Array.isArray(res.data?.daily?.sunset) ? (res.data.daily.sunset[0] || null) : null;
       const summary = {
         outdoorTemp: cur.temperature_2m ?? null,
         cloudCover,
         weatherCode,
         sunny,
+        sunrise,
+        sunset,
         hourly: res.data?.hourly || null
       };
       this.metrics.weatherSummary = {
@@ -996,11 +1000,13 @@ class ClimateOptimizer {
         cloudCover,
         weatherCode,
         sunny,
+        sunrise,
+        sunset,
         updatedAt: Date.now()
       };
       return summary;
     } catch (_) {
-      return { outdoorTemp: null, cloudCover: 50, weatherCode: 3, sunny: false, hourly: null };
+      return { outdoorTemp: null, cloudCover: 50, weatherCode: 3, sunny: false, sunrise: null, sunset: null, hourly: null };
     }
   }
 

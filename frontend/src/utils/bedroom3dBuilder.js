@@ -523,13 +523,14 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   const honeyTrimMat = new THREE.MeshStandardMaterial({ color: 0xb8864b, roughness: 0.55 });
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.3, metalness: 0.82 });
   const ironDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.7 });
+  const atm = opts?.atmosphere || null;
   const glassWinMat = new THREE.MeshStandardMaterial({
-    color: 0xbae6fd,
-    emissive: 0x38bdf8,
-    emissiveIntensity: 0.22,
+    color: atm?.windowGlassColor ?? 0xbae6fd,
+    emissive: atm?.windowGlassEmissive ?? 0x38bdf8,
+    emissiveIntensity: atm?.windowGlassEmissiveIntensity ?? 0.22,
     roughness: 0.15,
     transparent: true,
-    opacity: 0.58
+    opacity: atm?.windowGlassOpacity ?? 0.58
   });
   const curtainBeigeMat = new THREE.MeshStandardMaterial({
     color: 0xc9b99b,

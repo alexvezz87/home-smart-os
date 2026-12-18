@@ -14582,8 +14582,8 @@ test('#325 Camera da letto 3D Fotorealistica (Verde Ottanio/Bianco, Nuvoletta Hu
 
   // 5. Cache-busting e bundle Vite rigenerato
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/js/floorplan.js?v=325-camera-3d'), 'index.html deve avere ?v=325-camera-3d per floorplan.js');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=325-camera-3d'), 'index.html deve avere ?v=325-camera-3d per home-vue.js');
+  assert.match(indexHtml, /\/js\/floorplan\.js\?v=\d+-[a-z0-9-]+/, 'index.html deve avere query versionata per floorplan.js');
+  assert.match(indexHtml, /\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/, 'index.html deve avere query versionata per home-vue.js');
 
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('Bedroom3DScene'), 'Bundle home-vue.js deve contenere Bedroom3DScene');
@@ -16211,7 +16211,7 @@ test('#343 Ripristino Sezione & Pulsante Sync Bollette Dolomiti Energia (Admin +
   assert.ok(storeSrc.includes('loadDolomitiBills(') && storeSrc.includes('syncDolomitiBills('));
   assert.ok(viewSrc.includes('Bollette Dolomiti Energia (Google Drive)') && viewSrc.includes('store.syncDolomitiBills('));
   assert.ok(htmlSrc.includes('/js/admin/admin-devices-ev.js?v=343-dolomiti-sync'));
-  assert.ok(htmlSrc.includes('/vue/home-vue.js?v=343-dolomiti-sync'));
+  assert.match(htmlSrc, /\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/);
 });
 
 test('#345 Sequenza Benvenuto Wi-Fi + Porta Shelly (open/close) + Telecamera Salone (AND)', async () => {
@@ -16289,4 +16289,105 @@ test('#345 Sequenza Benvenuto Wi-Fi + Porta Shelly (open/close) + Telecamera Sal
   assert.ok(adminNestSrc.includes('admin-nest-welcome-require-door-and-camera'));
   assert.ok(adminNestSrc.includes('welcomeDoorCameraWindowMs'));
   assert.ok(htmlSrc.includes('/js/admin/admin-security-nest.js?v=345-welcome-door-and-camera'));
+});
+
+test('#346 Motore Atmosferico & Solare 3D/2D (Alba/Tramonto Open-Meteo, Est->Sud->Ovest, Meteo & Lame di Luce)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Backend: daily=sunrise,sunset in climate-optimizer e esposizione in snapshot.weather
+  const climSrc = fs.readFileSync(path.join(root, 'src/climate-optimizer.js'), 'utf8');
+  assert.ok(climSrc.includes('daily=sunrise,sunset'), 'climate-optimizer.js deve richiedere daily=sunrise,sunset a Open-Meteo');
+  assert.ok(climSrc.includes('sunrise') && climSrc.includes('sunset'), 'climate-optimizer.js deve salvare sunrise/sunset in weatherSummary');
+
+  const routeSrc = fs.readFileSync(path.join(root, 'src/routes/hue-appliances-spatial.routes.js'), 'utf8');
+  assert.ok(routeSrc.includes('!ws.sunrise'), 'route /api/home deve ricaricare meteo se manca sunrise');
+  assert.ok(routeSrc.includes('sunrise: ws.sunrise ?? null'), 'snapshot.weather deve esporre sunrise');
+  assert.ok(routeSrc.includes('sunset: ws.sunset ?? null'), 'snapshot.weather deve esporre sunset');
+
+  // 2. Isolamento Docker ed export di atmosphere3dEngine.js
+  const atmPath = path.join(root, 'frontend/src/utils/atmosphere3dEngine.js');
+  assert.ok(fs.existsSync(atmPath), 'atmosphere3dEngine.js deve esistere');
+  const atmSrc = fs.readFileSync(atmPath, 'utf8');
+  assert.ok(
+    !/from\s+['"](?:\.\.\/)+src\//.test(atmSrc) && !/from\s+['"](?:\.\.\/)+public\//.test(atmSrc),
+    'atmosphere3dEngine.js non deve importare da ../../src o ../../public'
+  );
+  assert.ok(atmSrc.includes('export function computeSolarAtmosphere'), 'deve esportare computeSolarAtmosphere');
+  assert.ok(atmSrc.includes('export function getRoomDaylightFactor'), 'deve esportare getRoomDaylightFactor');
+  assert.ok(atmSrc.includes('export function buildSunShaftsGroup'), 'deve esportare buildSunShaftsGroup');
+
+  // 3. Esecuzione isolata delle funzioni pure di atmosphere3dEngine.js
+  const geomMod = await import(pathToFileURL(path.join(root, 'frontend/src/constants/spatialGeometry.js')).href);
+  const cjsCode = atmSrc
+    .replace(/import\s+\*\s+as\s+THREE\s+from\s+['"]three['"];?/, 'const THREE = __THREE__;')
+    .replace(/import\s+\{\s*svgToWorld3D\s*\}\s+from\s+['"]\.\.\/constants\/spatialGeometry(?:\.js)?['"];?/, 'const { svgToWorld3D } = __GEOM__;')
+    .replace(/export\s+function\s+/g, 'function ')
+    + '\nmodule.exports = { computeSolarAtmosphere, getRoomDaylightFactor, buildSunShaftsGroup };';
+
+  const stubTHREE = {
+    AdditiveBlending: 2,
+    DoubleSide: 2,
+    Group: class { constructor() { this.children = []; } add(c) { this.children.push(c); } },
+    BufferGeometry: class { setAttribute() {} computeVertexNormals() {} },
+    BufferAttribute: class {},
+    MeshBasicMaterial: class { constructor(o) { Object.assign(this, o); } },
+    Mesh: class { constructor(g, m) { this.geometry = g; this.material = m; this.position = { y: 0 }; this.userData = {}; } },
+    CanvasTexture: class {}
+  };
+  const sandbox = { module: { exports: {} }, __THREE__: stubTHREE, __GEOM__: geomMod, Math, Date, Number, String, Array, Set, Object, Float32Array };
+  vm.runInNewContext(cjsCode, sandbox, { filename: atmPath });
+  const { computeSolarAtmosphere, getRoomDaylightFactor, buildSunShaftsGroup } = sandbox.module.exports;
+
+  // 4. Traiettoria solare fisica Est (+X) -> Sud (+Z) -> Ovest (-X)
+  const morning = computeSolarAtmosphere({ now: new Date('2026-12-18T10:00:00'), dayPhaseOverride: 'morning', weatherOverride: 'clear' });
+  const afternoon = computeSolarAtmosphere({ now: new Date('2026-12-18T14:00:00'), dayPhaseOverride: 'afternoon', weatherOverride: 'clear' });
+  const night = computeSolarAtmosphere({ now: new Date('2026-12-18T22:00:00'), dayPhaseOverride: 'night', weatherOverride: 'clear' });
+
+  assert.ok(morning.sunDir3D.x > 0, `Mattino deve avere sole a Est (x > 0), ricevuto ${morning.sunDir3D.x}`);
+  assert.ok(afternoon.sunDir3D.z > 0, `Pomeriggio deve avere sole a Sud (z > 0), ricevuto ${afternoon.sunDir3D.z}`);
+  assert.equal(night.directSunFactor, 0, 'Notte deve avere directSunFactor === 0');
+  assert.ok(night.hemiIntensity < afternoon.hemiIntensity, 'Notte deve avere hemiIntensity inferiore al pomeriggio');
+
+  // 5. Alba/tramonto invernali reali: alle 17:30 non deve essere 'afternoon'
+  const winterAuto = computeSolarAtmosphere({
+    now: new Date('2026-12-18T17:30:00'),
+    dayPhaseOverride: 'auto',
+    weather: { sunrise: '2026-12-18T08:01', sunset: '2026-12-18T16:45', cloudCover: 20, weatherCode: 1 },
+    weatherOverride: 'live'
+  });
+  assert.ok(
+    winterAuto.phase === 'evening' || winterAuto.phase === 'night',
+    `Alle 17:30 con tramonto 16:45 la fase deve essere evening/night, ricevuto ${winterAuto.phase}`
+  );
+
+  // 6. Modulazione meteo: clear > cloudy > rain
+  const wClear = computeSolarAtmosphere({ now: new Date('2026-06-21T14:00:00'), dayPhaseOverride: 'afternoon', weatherOverride: 'clear' });
+  const wCloudy = computeSolarAtmosphere({ now: new Date('2026-06-21T14:00:00'), dayPhaseOverride: 'afternoon', weatherOverride: 'cloudy' });
+  const wRain = computeSolarAtmosphere({ now: new Date('2026-06-21T14:00:00'), dayPhaseOverride: 'afternoon', weatherOverride: 'rain' });
+  assert.ok(wClear.directSunFactor > wCloudy.directSunFactor && wCloudy.directSunFactor > wRain.directSunFactor,
+    'directSunFactor deve rispettare clear > cloudy > rain');
+
+  // 7. Esposizione stanze: Salone (Sud) > Camera da letto (Nord) > Corridoio (interno cieco)
+  const saloneF = getRoomDaylightFactor('Salone', wClear);
+  const cameraF = getRoomDaylightFactor('Camera da letto', wClear);
+  const corridoioF = getRoomDaylightFactor('Corridoio', wClear);
+  assert.ok(saloneF > cameraF && cameraF > corridoioF,
+    `Fattori luce attesi Salone > Camera da letto > Corridoio, ricevuti ${saloneF} / ${cameraF} / ${corridoioF}`);
+
+  // 8. Lame di luce: presenti di giorno, assenti di notte
+  assert.ok(buildSunShaftsGroup(wClear).children.length > 0, 'Di giorno devono essere generate lame di luce dalle finestre');
+  assert.equal(buildSunShaftsGroup(night).children.length, 0, 'Di notte non devono esserci lame di sole');
+
+  // 9. Cache-busting e bundle Vite
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/vue/home-vue.css?v=346-atmosfera-3d'), 'index.html deve avere ?v=346-atmosfera-3d per home-vue.css');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=346-atmosfera-3d'), 'index.html deve avere ?v=346-atmosfera-3d per home-vue.js');
+  assert.ok(indexHtml.includes('/js/floorplan.js?v=346-atmosfera-3d'), 'index.html deve avere ?v=346-atmosfera-3d per floorplan.js');
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('weatherOverride3d'), 'Bundle home-vue.js deve contenere weatherOverride3d');
 });
