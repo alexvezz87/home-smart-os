@@ -1850,11 +1850,18 @@ class SpatialEngine {
           volvo.isCharging ||
             String(rawCharging).toUpperCase().includes('CHARGING')
         );
-        clone.isAtHome = volvo.isAtHome !== undefined ? Boolean(volvo.isAtHome) : true;
+        clone.engineStatus = volvo.engineStatus || null;
+        clone.isDriving = Boolean(volvo.isDriving);
+        clone.vehicleState = volvo.vehicleState || (clone.isCharging ? 'charging' : (clone.isDriving ? 'driving' : (clone.cableConnected ? 'plugged' : 'parked')));
+        clone.isAtHome = typeof volvo.isAtHome === 'boolean' ? volvo.isAtHome : true;
         clone.isOn = Boolean(clone.isCharging || clone.isClimateOn);
         clone.statusLabel = clone.isCharging
           ? 'In carica'
-          : (clone.isClimateOn ? 'Clima attivo' : (clone.isAtHome ? 'In Box' : 'Fuori casa'));
+          : (clone.isDriving
+              ? 'In viaggio'
+              : (clone.cableConnected
+                  ? 'Cavo collegato'
+                  : (clone.isClimateOn ? 'Clima attivo' : (clone.isAtHome ? 'In Box' : 'Fuori casa'))));
       } else if (p.category === 'wallbox') {
         const wb = homeSnapshot.evClimate?.wallbox || {};
         clone.online = Boolean(wb.connected);

@@ -16438,7 +16438,184 @@ test('#348 Illuminazione 3D omnidirezionale a 360° (PointLight decay 0.5, Sprit
 
   // 4. Cache-busting e bundle Vite
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=348-luci-3d-360'), 'index.html deve avere ?v=348-luci-3d-360 per home-vue.js');
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere cache-buster per home-vue.js');
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('__bedroom_light_halo__'), 'Bundle home-vue.js deve contenere __bedroom_light_halo__');
+});
+
+test('#228 Grafica Volvo EX30 a 3 stati, Top-Down EX30 e telemetria marcia/casa', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Asset fotografici dark-showroom (< 150 KB ciascuno)
+  for (const name of [
+    'volvo-ex30-plus-vapour-grey.jpg',
+    'volvo-ex30-charging.jpg',
+    'volvo-ex30-driving.jpg'
+  ]) {
+    const p = path.join(root, 'public/assets', name);
+    assert.ok(fs.existsSync(p), `${name} deve esistere in public/assets/`);
+    const stat = fs.statSync(p);
+    assert.ok(stat.size > 0 && stat.size < 150 * 1024, `${name} deve essere < 150 KB (attuale: ${stat.size})`);
+  }
+
+  // 2. Logica multi-segnale backend (offline, sole coordinate fittizie)
+  const evHub = require('../src/ev-climate-hub');
+  assert.strictEqual(typeof evHub._computeVolvoDerivedState, 'function', 'EvClimateHub deve esporre _computeVolvoDerivedState');
+
+  const fakeHomeLat = 45.0;
+  const fakeHomeLon = 9.0;
+
+  // 2a. Charging da Wallbox
+  const sWbCharge = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'IDLE', chargerConnectionStatus: 'CONNECTED', odometerKm: 1000, location: { latitude: fakeHomeLat, longitude: fakeHomeLon } },
+    { isCharging: true, isConnected: true },
+    { odometerKm: 1000 },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sWbCharge.vehicleState, 'charging');
+  assert.strictEqual(sWbCharge.isCharging, true);
+  assert.strictEqual(sWbCharge.isDriving, false);
+  assert.strictEqual(sWbCharge.isAtHome, true);
+
+  // 2b. Charging da Volvo (es. colonnina pubblica fuori casa)
+  const sExtCharge = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'CHARGING', chargingPowerW: 7400, chargerConnectionStatus: 'CONNECTED', odometerKm: 1050, location: { latitude: 45.1, longitude: 9.1 } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1050 },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sExtCharge.vehicleState, 'charging');
+  assert.strictEqual(sExtCharge.isCharging, true);
+  assert.strictEqual(sExtCharge.isAtHome, false);
+
+  // 2c. Plugged senza carica
+  const sPlugged = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'IDLE', chargerConnectionStatus: 'CONNECTED', odometerKm: 1000, location: { latitude: fakeHomeLat, longitude: fakeHomeLon } },
+    { isCharging: false, isConnected: true },
+    { odometerKm: 1000 },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sPlugged.vehicleState, 'plugged');
+  assert.strictEqual(sPlugged.cableConnected, true);
+  assert.strictEqual(sPlugged.isCharging, false);
+  assert.strictEqual(sPlugged.isAtHome, true);
+
+  // 2d. Driving da engineStatus === 'RUNNING'
+  const sEngine = evHub._computeVolvoDerivedState(
+    { engineStatus: 'RUNNING', chargingStatus: 'IDLE', chargerConnectionStatus: 'DISCONNECTED', odometerKm: 1000, location: { latitude: 45.05, longitude: 9.05 } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1000, location: { latitude: 45.05, longitude: 9.05 } },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sEngine.vehicleState, 'driving');
+  assert.strictEqual(sEngine.isDriving, true);
+  assert.strictEqual(sEngine.isAtHome, false);
+
+  // 2e. Driving da delta odometro
+  const sOdo = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'IDLE', chargerConnectionStatus: 'DISCONNECTED', odometerKm: 1002, location: { latitude: fakeHomeLat, longitude: fakeHomeLon } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1000, location: { latitude: fakeHomeLat, longitude: fakeHomeLon } },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sOdo.vehicleState, 'driving');
+  assert.strictEqual(sOdo.isDriving, true);
+
+  // 2f. Driving da spostamento GPS >= 100 m
+  const sGps = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'IDLE', chargerConnectionStatus: 'DISCONNECTED', odometerKm: 1000, location: { latitude: 45.002, longitude: 9.0 } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1000, location: { latitude: 45.0, longitude: 9.0 } },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sGps.vehicleState, 'driving');
+  assert.strictEqual(sGps.isDriving, true);
+  assert.strictEqual(sGps.isAtHome, false);
+
+  // 2g. Parked in Box vs non determinato (senza HOME_LAT/HOME_LON)
+  const sParkedHome = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'IDLE', chargerConnectionStatus: 'DISCONNECTED', odometerKm: 1000, location: { latitude: 45.0005, longitude: 9.0 } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1000, location: { latitude: 45.0005, longitude: 9.0 } },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sParkedHome.vehicleState, 'parked');
+  assert.strictEqual(sParkedHome.isAtHome, true);
+
+  const sParkedUnknown = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'IDLE', chargerConnectionStatus: 'DISCONNECTED', odometerKm: 1000, location: { latitude: 45.0005, longitude: 9.0 } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1000, location: { latitude: 45.0005, longitude: 9.0 } },
+    { homeLat: '', homeLon: '', now: 1000000 }
+  );
+  assert.strictEqual(sParkedUnknown.vehicleState, 'parked');
+  assert.strictEqual(sParkedUnknown.isAtHome, null);
+
+  // 2h. Provider Volvo include /engine-status e polling adattivo su isDriving
+  const providerSrc = fs.readFileSync(path.join(root, 'src/providers/volvo-ex30.provider.js'), 'utf8');
+  assert.ok(providerSrc.includes('/engine-status'), 'volvo-ex30.provider.js deve chiamare /engine-status');
+  assert.ok(providerSrc.includes('haversineMeters'), 'volvo-ex30.provider.js deve importare haversineMeters');
+  assert.ok(providerSrc.includes('isDriving'), 'volvo-ex30.provider.js deve usare isDriving');
+
+  const spatialSrc = fs.readFileSync(path.join(root, 'src/spatial-engine.js'), 'utf8');
+  assert.ok(spatialSrc.includes('clone.engineStatus'), 'spatial-engine.js deve esporre clone.engineStatus');
+  assert.ok(spatialSrc.includes('clone.isDriving'), 'spatial-engine.js deve esporre clone.isDriving');
+  assert.ok(spatialSrc.includes('clone.vehicleState'), 'spatial-engine.js deve esporre clone.vehicleState');
+
+  // 3. Store mobilityStore.js: previewVehicleState, setPreviewVehicleState, liveVehicleState, effectiveVehicleState
+  const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/mobilityStore.js'), 'utf8');
+  for (const tok of ['previewVehicleState', 'setPreviewVehicleState', 'liveVehicleState', 'effectiveVehicleState']) {
+    assert.ok(storeSrc.includes(tok), `mobilityStore.js deve contenere ${tok}`);
+  }
+  const storeStub = {};
+  const setPreviewMatch = storeSrc.match(/setPreviewVehicleState\(mode\)\s*\{[\s\S]*?\n    \},/);
+  assert.ok(setPreviewMatch, 'setPreviewVehicleState deve essere presente in mobilityStore.js');
+  const fnCode = `module.exports = { ${setPreviewMatch[0]} };`;
+  const sb = { module: { exports: {} } };
+  vm.runInNewContext(fnCode, sb);
+  sb.module.exports.setPreviewVehicleState.call(storeStub, 'charging');
+  assert.strictEqual(storeStub.previewVehicleState, 'charging');
+  sb.module.exports.setPreviewVehicleState.call(storeStub, 'driving');
+  assert.strictEqual(storeStub.previewVehicleState, 'driving');
+  sb.module.exports.setPreviewVehicleState.call(storeStub, 'live');
+  assert.strictEqual(storeStub.previewVehicleState, null);
+  sb.module.exports.setPreviewVehicleState.call(storeStub, 'invalid');
+  assert.strictEqual(storeStub.previewVehicleState, null);
+
+  // 4. EvShowroomHeroCard.vue: 3 asset, switcher anteprima, guardrail #289/#291
+  const heroSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue'), 'utf8');
+  for (const tok of [
+    '/assets/volvo-ex30-plus-vapour-grey.jpg',
+    '/assets/volvo-ex30-charging.jpg',
+    '/assets/volvo-ex30-driving.jpg',
+    'Live',
+    'Sosta',
+    'Ricarica',
+    'Viaggio',
+    'ANTEPRIMA',
+    'isMobility',
+    'lg:grid-cols-12',
+    'largeGaugeCircumference',
+    "variant === 'bento'"
+  ]) {
+    assert.ok(heroSrc.includes(tok), `EvShowroomHeroCard.vue deve contenere ${tok}`);
+  }
+
+  // 5. MobilityView.vue: nuovo Top-Down EX30 e bundle compilato
+  const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/MobilityView.vue'), 'utf8');
+  assert.ok(viewSrc.includes('viewBox="0 0 200 360"'), 'MobilityView.vue deve avere nuovo Top-Down EX30 viewBox 200x360');
+  assert.ok(viewSrc.includes('effectiveVehicleState'), 'MobilityView.vue deve sincronizzarsi con effectiveVehicleState');
+  assert.ok(viewSrc.includes('ex30-top-cable-flow'), 'MobilityView.vue deve includere animazione cavo posteriore SX');
+
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=228-volvo-ex30-states'), 'index.html deve avere ?v=228-volvo-ex30-states per home-vue.js');
+  assert.ok(indexHtml.includes('/vue/home-vue.css?v=228-volvo-ex30-states'), 'index.html deve avere ?v=228-volvo-ex30-states per home-vue.css');
+
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('volvo-ex30-charging.jpg'), 'Bundle home-vue.js deve contenere volvo-ex30-charging.jpg');
+  assert.ok(bundleJs.includes('volvo-ex30-driving.jpg'), 'Bundle home-vue.js deve contenere volvo-ex30-driving.jpg');
+  assert.ok(bundleJs.includes('effectiveVehicleState'), 'Bundle home-vue.js deve contenere effectiveVehicleState');
 });

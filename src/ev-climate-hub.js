@@ -137,6 +137,10 @@ class EvClimateHub {
       warnings: null,
       statistics: null,
       apiScopeStatus: {},
+      engineStatus: null,
+      isDriving: false,
+      isAtHome: null,
+      vehicleState: 'parked',
       location: null, // { latitude, longitude, altitude, heading, timestamp, googleMapsUrl }
       locationError: null,
       lastUpdated: null,
@@ -439,7 +443,10 @@ class EvClimateHub {
             !String(v.chargerConnectionStatus).toUpperCase().includes('DISCONNECT')
         ),
         chargingStatus: v.chargingStatus || null,
-        isAtHome: v.isAtHome !== undefined ? Boolean(v.isAtHome) : true
+        engineStatus: v.engineStatus || null,
+        isDriving: Boolean(v.isDriving),
+        vehicleState: v.vehicleState || 'parked',
+        isAtHome: typeof v.isAtHome === 'boolean' ? v.isAtHome : true
       };
       const sig = JSON.stringify(payload);
       if (!force && this._lastEmittedVolvoSig === sig) return;
