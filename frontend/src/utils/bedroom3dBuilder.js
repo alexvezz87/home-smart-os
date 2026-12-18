@@ -661,7 +661,13 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   }
   // Vaso vetro con pampas beige/rosa + candele
   const pampasPos = svgToWorld3D(364, 74);
-  const pampasVase = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4, 12, 12), glassWinMat);
+  const vaseGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    roughness: 0.15,
+    transparent: true,
+    opacity: 0.45
+  });
+  const pampasVase = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4, 12, 12), vaseGlassMat);
   pampasVase.position.set(pampasPos.x, 70, pampasPos.z);
   group.add(pampasVase);
   const pampasPlume = new THREE.Mesh(

@@ -24,12 +24,12 @@ const INTERIOR_BLIND_ROOMS = new Set([
 ]);
 
 const WINDOW_SHAFT_DEFS = [
-  { id: 'salone_south', x1: 335, x2: 485, y: 1222, outX: 0, outZ: 1, maxDepth: 140 },
-  { id: 'cucina_south', x1: 648, x2: 734, y: 1010, outX: 0, outZ: 1, maxDepth: 120 },
-  { id: 'bedroom_north_w', x1: 274, x2: 338, y: 55, outX: 0, outZ: -1, maxDepth: 90 },
-  { id: 'bedroom_north_e', x1: 418, x2: 482, y: 55, outX: 0, outZ: -1, maxDepth: 90 },
-  { id: 'cameretta_north', x1: 605, x2: 685, y: 252, outX: 0, outZ: -1, maxDepth: 85 },
-  { id: 'bagno_cinzia_north', x1: 750, x2: 800, y: 455, outX: 0, outZ: -1, maxDepth: 65 }
+  { id: 'salone_south', x1: 335, x2: 485, y: 1222, outX: 0, outZ: 1, maxDepth: 140, minX: 240, maxX: 534 },
+  { id: 'cucina_south', x1: 648, x2: 734, y: 1010, outX: 0, outZ: 1, maxDepth: 120, minX: 542, maxX: 744 },
+  { id: 'bedroom_north_w', x1: 274, x2: 338, y: 55, outX: 0, outZ: -1, maxDepth: 90, minX: 246, maxX: 522 },
+  { id: 'bedroom_north_e', x1: 418, x2: 482, y: 55, outX: 0, outZ: -1, maxDepth: 90, minX: 246, maxX: 522 },
+  { id: 'cameretta_north', x1: 605, x2: 685, y: 252, outX: 0, outZ: -1, maxDepth: 85, minX: 496, maxX: 730 },
+  { id: 'bagno_cinzia_north', x1: 750, x2: 800, y: 455, outX: 0, outZ: -1, maxDepth: 65, minX: 604, maxX: 810 }
 ];
 
 let _shaftTextureCache = null;
@@ -253,42 +253,42 @@ export function computeSolarAtmosphere({
   let windowGlassOpacity = 0.52;
 
   if (isNight) {
-    dirLightColor = 0x93c5fd;
-    dirLightIntensity = wInfo.condition === 'rain' ? 0.30 : 0.42;
-    hemiSkyColor = 0x334155;
-    hemiGroundColor = 0x090d16;
-    hemiIntensity = 0.50;
+    dirLightColor = 0x60a5fa;
+    dirLightIntensity = wInfo.condition === 'rain' ? 0.12 : 0.16;
+    hemiSkyColor = 0x1e293b;
+    hemiGroundColor = 0x020617;
+    hemiIntensity = 0.24;
     windowGlassColor = 0x1e3a8a;
     windowGlassEmissive = 0x172554;
     windowGlassEmissiveIntensity = 0.24;
     windowGlassOpacity = 0.68;
   } else if (phase === 'morning') {
     dirLightColor = lerpHex(0xffe4b5, 0xcbd5e1, overcastBlend);
-    dirLightIntensity = 0.62 + directSunFactor * 0.52;
+    dirLightIntensity = 0.16 + directSunFactor * 1.12;
     hemiSkyColor = lerpHex(0xdbeafe, 0x94a3b8, overcastBlend);
     hemiGroundColor = 0x1e293b;
-    hemiIntensity = 0.96 - overcastBlend * 0.16;
+    hemiIntensity = 0.92 - overcastBlend * 0.36;
     windowGlassColor = lerpHex(0xe0f2fe, 0x94a3b8, overcastBlend);
     windowGlassEmissive = lerpHex(0xfde68a, 0x64748b, overcastBlend);
     windowGlassEmissiveIntensity = 0.42 - overcastBlend * 0.18;
     windowGlassOpacity = 0.48 + overcastBlend * 0.14;
   } else if (phase === 'afternoon') {
     dirLightColor = lerpHex(0xfffbeb, 0xcbd5e1, overcastBlend);
-    dirLightIntensity = 0.65 + directSunFactor * 0.60;
+    dirLightIntensity = 0.18 + directSunFactor * 1.22;
     hemiSkyColor = lerpHex(0xe0f2fe, 0x94a3b8, overcastBlend);
     hemiGroundColor = 0x263142;
-    hemiIntensity = 1.08 - overcastBlend * 0.20;
+    hemiIntensity = 0.98 - overcastBlend * 0.42;
     windowGlassColor = lerpHex(0xf0f9ff, 0x94a3b8, overcastBlend);
     windowGlassEmissive = lerpHex(0x7dd3fc, 0x64748b, overcastBlend);
     windowGlassEmissiveIntensity = 0.48 - overcastBlend * 0.20;
     windowGlassOpacity = 0.44 + overcastBlend * 0.16;
   } else {
     // evening
-    dirLightColor = lerpHex(0xfdba74, 0x94a3b8, overcastBlend);
-    dirLightIntensity = 0.48 + directSunFactor * 0.46;
-    hemiSkyColor = lerpHex(0xc4b5fd, 0x64748b, overcastBlend);
+    dirLightColor = lerpHex(0xfb923c, 0x64748b, overcastBlend);
+    dirLightIntensity = 0.18 + directSunFactor * 0.56;
+    hemiSkyColor = lerpHex(0xa78bfa, 0x475569, overcastBlend);
     hemiGroundColor = 0x171923;
-    hemiIntensity = 0.72 - overcastBlend * 0.12;
+    hemiIntensity = 0.52 - overcastBlend * 0.16;
     windowGlassColor = lerpHex(0xfed7aa, 0x64748b, overcastBlend);
     windowGlassEmissive = lerpHex(0xf59e0b, 0x475569, overcastBlend);
     windowGlassEmissiveIntensity = 0.45 - overcastBlend * 0.20;
@@ -385,6 +385,7 @@ function getShaftTexture() {
   ctx.fillRect(0, 0, 128, 128);
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
   tex.needsUpdate = true;
   _shaftTextureCache = tex;
   return tex;
@@ -441,9 +442,11 @@ export function buildSunShaftsGroup(atmosphere) {
       const dx = (inX / normIn) * depth;
       const dz = (inZ / normIn) * depth;
       const spread = 10;
+      const minWorldX = svgToWorld3D(w.minX, w.y).x;
+      const maxWorldX = svgToWorld3D(w.maxX, w.y).x;
 
-      const p2 = { x: pEnd.x + dx + spread, z: pEnd.z + dz };
-      const p3 = { x: pStart.x + dx - spread, z: pStart.z + dz };
+      const p2 = { x: clamp(pEnd.x + dx + spread, minWorldX, maxWorldX), z: pEnd.z + dz };
+      const p3 = { x: clamp(pStart.x + dx - spread, minWorldX, maxWorldX), z: pStart.z + dz };
       const geom = createQuadGeometry(pStart, pEnd, p2, p3);
       const opacity = Math.min(0.42, 0.36 * alignment * directSunFactor);
       const mat = new THREE.MeshBasicMaterial({
