@@ -609,7 +609,7 @@ module.exports = {
   },
 
   isDegreeSpace(cam) {
-    return Boolean(cam.model && cam.model.includes('v1')) || (cam.name && cam.name.toLowerCase().includes('salone'));
+    return Boolean(cam?.model && String(cam.model).toLowerCase().includes('v1'));
   },
 
   async ptzMove(cameraId, direction) {
