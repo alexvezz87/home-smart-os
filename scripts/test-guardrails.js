@@ -16384,10 +16384,61 @@ test('#346 Motore Atmosferico & Solare 3D/2D (Alba/Tramonto Open-Meteo, Est->Sud
 
   // 9. Cache-busting e bundle Vite
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/vue/home-vue.css?v=346-atmosfera-3d'), 'index.html deve avere ?v=346-atmosfera-3d per home-vue.css');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=346-atmosfera-3d'), 'index.html deve avere ?v=346-atmosfera-3d per home-vue.js');
-  assert.ok(indexHtml.includes('/js/floorplan.js?v=346-atmosfera-3d'), 'index.html deve avere ?v=346-atmosfera-3d per floorplan.js');
+  assert.ok(/\/vue\/home-vue\.css\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere ?v=<num>-... per home-vue.css');
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere ?v=<num>-... per home-vue.js');
+  assert.ok(/\/js\/floorplan\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere ?v=<num>-... per floorplan.js');
 
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('weatherOverride3d'), 'Bundle home-vue.js deve contenere weatherOverride3d');
+});
+
+test('#348 Illuminazione 3D omnidirezionale a 360° (PointLight decay 0.5, Sprite halo, ACESFilmicToneMapping & visibilità notturna)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const root = path.resolve(__dirname, '..');
+
+  const bedroomSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/bedroom3dBuilder.js'), 'utf8');
+  const kitchenSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/kitchen3dBuilder.js'), 'utf8');
+  const furnSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/furniture3dBuilder.js'), 'utf8');
+  const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/Floorplan3DView.vue'), 'utf8');
+  const atmSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/atmosphere3dEngine.js'), 'utf8');
+
+  // 1. PointLight calibrati per Three.js r170 (decay 0.5, distance >= 250) + alone Sprite 3D
+  assert.ok(bedroomSrc.includes('new THREE.PointLight(') && bedroomSrc.includes('260, 0.5)'), 'bedroom3dBuilder lampade comodino devono usare distance 260, decay 0.5');
+  assert.ok(bedroomSrc.includes('340, 0.5)'), 'bedroom3dBuilder Nuvoletta deve usare distance 340, decay 0.5');
+  assert.ok(bedroomSrc.includes('new THREE.Sprite('), 'bedroom3dBuilder deve includere halo THREE.Sprite');
+
+  assert.ok(kitchenSrc.includes('new THREE.PointLight(') && kitchenSrc.includes('340, 0.5)'), 'kitchen3dBuilder lampadario deve usare distance 340, decay 0.5');
+  assert.ok(kitchenSrc.includes('new THREE.Sprite('), 'kitchen3dBuilder deve includere halo THREE.Sprite');
+
+  assert.ok(/isChand\s*\?\s*330\s*:\s*270,\s*0\.5/.test(furnSrc), 'furniture3dBuilder PointLight deve usare distance 330/270, decay 0.5');
+  assert.ok(furnSrc.includes('new THREE.Sprite('), 'furniture3dBuilder deve includere halo THREE.Sprite');
+
+  // 2. ACESFilmicToneMapping su Floorplan3DView.vue
+  assert.ok(viewSrc.includes('THREE.ACESFilmicToneMapping'), 'Floorplan3DView deve abilitare ACESFilmicToneMapping');
+  assert.ok(viewSrc.includes('toneMappingExposure'), 'Floorplan3DView deve impostare toneMappingExposure');
+
+  // 3. Visibilità notturna ribilanciata
+  const cjsCode = atmSrc
+    .replace(/import[\s\S]*?from\s+['"][^'"]+['"];?/g, '')
+    .replace(/export\s+function\s+/g, 'function ')
+    + '\nmodule.exports = { computeSolarAtmosphere, getRoomDaylightFactor };';
+  const sandbox = {
+    module: { exports: {} },
+    THREE: { CanvasTexture: class {}, AdditiveBlending: 2, DoubleSide: 2 },
+    svgToWorld3D: (x, y) => ({ x: x - 435, z: y - 640 }),
+    document: undefined
+  };
+  vm.runInNewContext(cjsCode, sandbox);
+  const nightAtm = sandbox.module.exports.computeSolarAtmosphere({ dayPhaseOverride: 'night' });
+  const aftAtm = sandbox.module.exports.computeSolarAtmosphere({ dayPhaseOverride: 'afternoon', weatherOverride: 'clear' });
+  assert.ok(nightAtm.hemiIntensity >= 0.35 && nightAtm.hemiIntensity < aftAtm.hemiIntensity,
+    `night.hemiIntensity (${nightAtm.hemiIntensity}) deve essere >= 0.35 e < afternoon (${aftAtm.hemiIntensity})`);
+
+  // 4. Cache-busting e bundle Vite
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=348-luci-3d-360'), 'index.html deve avere ?v=348-luci-3d-360 per home-vue.js');
+  const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
+  assert.ok(bundleJs.includes('__bedroom_light_halo__'), 'Bundle home-vue.js deve contenere __bedroom_light_halo__');
 });
