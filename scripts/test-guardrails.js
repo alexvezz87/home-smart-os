@@ -16193,3 +16193,21 @@ test('#339 Dyson HP11: Stabilità MQTT Auto-Reconnect, Protocollo 527E, Google S
     assert.ok(htmlSrc.includes('/js/device-sheet.js?v=339-dyson-pro'));
   }
 });
+
+test('#343 Ripristino Sezione & Pulsante Sync Bollette Dolomiti Energia (Admin + EnergyView)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const adminEvSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+  const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+  const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+
+  assert.ok(adminEvSrc.includes('syncDolomitiBillsNow(') && adminEvSrc.includes('loadDolomitiBillsStatus('));
+  assert.ok(adminEvSrc.includes('/api/ev-climate/dolomiti/bills/sync'));
+  assert.ok(!adminEvSrc.includes('if(window.energyManager){ switchArea(\'energy\'); }'));
+  assert.ok(storeSrc.includes('loadDolomitiBills(') && storeSrc.includes('syncDolomitiBills('));
+  assert.ok(viewSrc.includes('Bollette Dolomiti Energia (Google Drive)') && viewSrc.includes('store.syncDolomitiBills('));
+  assert.ok(htmlSrc.includes('/js/admin/admin-devices-ev.js?v=343-dolomiti-sync'));
+  assert.ok(htmlSrc.includes('/vue/home-vue.js?v=343-dolomiti-sync'));
+});

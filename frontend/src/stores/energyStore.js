@@ -27,6 +27,9 @@ export const useEnergyStore = defineStore('energy', {
     thermalZoneHasHaierAc: false,
     extraBillsFilter: 'all',
     extraBills: [],
+    dolomitiBills: null,
+    dolomitiLoading: false,
+    dolomitiSyncing: false,
     electricityHistory: null,
     electricityTimeframe: 'day',
     electricityDate: null,
@@ -458,7 +461,10 @@ export const useEnergyStore = defineStore('energy', {
       } else if (this.activeTab === 'thermal') {
         await this.loadThermalAnalytics({ silent: true });
       } else if (this.activeTab === 'bills') {
-        await this.loadExtraBills(this.extraBillsFilter, { silent: true });
+        await Promise.all([
+          this.loadExtraBills(this.extraBillsFilter, { silent: true }),
+          this.loadDolomitiBills({ silent: true })
+        ]);
       }
     },
 
@@ -477,10 +483,60 @@ export const useEnergyStore = defineStore('energy', {
         } else if (this.activeTab === 'thermal') {
           await this.loadThermalAnalytics({ silent: true });
         } else if (this.activeTab === 'bills') {
-          await this.loadExtraBills(this.extraBillsFilter, { silent: true });
+          await Promise.all([
+            this.loadExtraBills(this.extraBillsFilter, { silent: true }),
+            this.loadDolomitiBills({ silent: true })
+          ]);
         }
       } finally {
         this.busyActionKey = null;
+      }
+    },
+
+    async loadDolomitiBills({ silent = false } = {}) {
+      if (this.dolomitiLoading) return;
+      this.dolomitiLoading = true;
+      try {
+        const res = await fetch('/api/ev-climate/dolomiti/bills');
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.dolomitiBills = json.data || null;
+        } else if (!silent) {
+          this.setFeedback('error', json?.error || 'Errore caricamento bollette Dolomiti Energia.');
+        }
+      } catch (err) {
+        if (!silent) {
+          this.setFeedback('error', err?.message || 'Errore di rete.');
+        }
+      } finally {
+        this.dolomitiLoading = false;
+      }
+    },
+
+    async syncDolomitiBills(force = false) {
+      if (this.dolomitiSyncing) return;
+      this.dolomitiSyncing = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/ev-climate/dolomiti/bills/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: Boolean(force) })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore sincronizzazione bollette Dolomiti.');
+          return;
+        }
+        if (json.data) this.dolomitiBills = json.data;
+        const st = json.summary || json.data?.status || {};
+        const msg = `Bollette Dolomiti sincronizzate (${st.electricityBillsCount ?? 0} Luce, ${st.gasBillsCount ?? 0} Gas)`;
+        this.setFeedback('success', msg);
+        window.showToast?.(msg, 'success');
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete.');
+      } finally {
+        this.dolomitiSyncing = false;
       }
     },
 
@@ -748,6 +804,53 @@ export const useEnergyStore = defineStore('energy', {
       }
     },
 
+    async loadDolomitiBills({ silent = false } = {}) {
+      if (this.dolomitiLoading) return;
+      this.dolomitiLoading = true;
+      try {
+        const res = await fetch('/api/ev-climate/dolomiti/bills');
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.dolomitiBills = json.data || null;
+        } else if (!silent) {
+          this.setFeedback('error', json?.error || 'Errore caricamento bollette Dolomiti Energia.');
+        }
+      } catch (err) {
+        if (!silent) {
+          this.setFeedback('error', err?.message || 'Errore di rete.');
+        }
+      } finally {
+        this.dolomitiLoading = false;
+      }
+    },
+
+    async syncDolomitiBills(force = false) {
+      if (this.dolomitiSyncing) return;
+      this.dolomitiSyncing = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/ev-climate/dolomiti/bills/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: Boolean(force) })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore sincronizzazione bollette Dolomiti.');
+          return;
+        }
+        if (json.data) this.dolomitiBills = json.data;
+        const st = json.summary || json.data?.status || {};
+        const msg = `Bollette Dolomiti sincronizzate (${st.electricityBillsCount ?? 0} Luce, ${st.gasBillsCount ?? 0} Gas)`;
+        this.setFeedback('success', msg);
+        window.showToast?.(msg, 'success');
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete.');
+      } finally {
+        this.dolomitiSyncing = false;
+      }
+    },
+
     async loadExtraBills(statusFilter = this.extraBillsFilter, { silent = false } = {}) {
       this.extraBillsFilter = statusFilter || 'all';
       try {
@@ -790,6 +893,53 @@ export const useEnergyStore = defineStore('energy', {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
         this.busyActionKey = null;
+      }
+    },
+
+    async loadDolomitiBills({ silent = false } = {}) {
+      if (this.dolomitiLoading) return;
+      this.dolomitiLoading = true;
+      try {
+        const res = await fetch('/api/ev-climate/dolomiti/bills');
+        const json = await res.json();
+        if (res.ok && json?.success) {
+          this.dolomitiBills = json.data || null;
+        } else if (!silent) {
+          this.setFeedback('error', json?.error || 'Errore caricamento bollette Dolomiti Energia.');
+        }
+      } catch (err) {
+        if (!silent) {
+          this.setFeedback('error', err?.message || 'Errore di rete.');
+        }
+      } finally {
+        this.dolomitiLoading = false;
+      }
+    },
+
+    async syncDolomitiBills(force = false) {
+      if (this.dolomitiSyncing) return;
+      this.dolomitiSyncing = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/ev-climate/dolomiti/bills/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: Boolean(force) })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore sincronizzazione bollette Dolomiti.');
+          return;
+        }
+        if (json.data) this.dolomitiBills = json.data;
+        const st = json.summary || json.data?.status || {};
+        const msg = `Bollette Dolomiti sincronizzate (${st.electricityBillsCount ?? 0} Luce, ${st.gasBillsCount ?? 0} Gas)`;
+        this.setFeedback('success', msg);
+        window.showToast?.(msg, 'success');
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete.');
+      } finally {
+        this.dolomitiSyncing = false;
       }
     },
 
