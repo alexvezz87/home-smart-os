@@ -16650,9 +16650,9 @@ test('#351 Volvo EX30 Cockpit Unificato, Cavo Reale 1:1, Ruote 60fps & Top-Down 
   const heroSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue'), 'utf8');
   assert.ok(!heroSrc.includes('M2 58'), 'EvShowroomHeroCard.vue non deve contenere il vecchio mini-cavo errato davanti (M2 58)');
   assert.ok(heroSrc.includes('REAL_CHARGE_CABLE_PATH'), 'EvShowroomHeroCard.vue deve animare il cavo reale (REAL_CHARGE_CABLE_PATH)');
-  assert.ok(heroSrc.includes('ex30-wheel-spin'), 'EvShowroomHeroCard.vue deve includere rotazione ruote 60fps (ex30-wheel-spin)');
-  assert.ok(heroSrc.includes('transform-origin: 0px 0px'), 'ex30-wheel-spin deve avere transform-origin: 0px 0px');
-  assert.ok(heroSrc.includes('<clipPath'), 'EvShowroomHeroCard.vue deve definire clipPath circolari per le ruote');
+  assert.ok(heroSrc.includes('ex30-panning-fast'), 'EvShowroomHeroCard.vue deve includere animazione panning 2A (ex30-panning-fast)');
+  assert.ok(heroSrc.includes('ex30-road-fast'), 'EvShowroomHeroCard.vue deve includere scorrimento asfalto (ex30-road-fast)');
+  assert.ok(heroSrc.includes('ex30-beam-breath'), 'EvShowroomHeroCard.vue deve includere fascio fari vivo (ex30-beam-breath)');
   assert.ok(heroSrc.includes('name="footer"'), 'EvShowroomHeroCard.vue deve esporre slot footer per Cockpit Unificato');
   assert.ok(heroSrc.includes('name="header-meta"'), 'EvShowroomHeroCard.vue deve esporre slot header-meta per Cockpit Unificato');
 
@@ -16664,5 +16664,5 @@ test('#351 Volvo EX30 Cockpit Unificato, Cavo Reale 1:1, Ruote 60fps & Top-Down 
   assert.ok(viewSrc.includes('ex30HoodGrad') && viewSrc.includes('#cbd5e1'), 'Top-Down EX30 deve usare finitura Vapour Grey ad alto contrasto');
 
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=351-volvo-cockpit-60fps'), 'index.html deve avere ?v=351-volvo-cockpit-60fps');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=353-volvo-driving-2a'), 'index.html deve avere ?v=353-volvo-driving-2a');
 });
