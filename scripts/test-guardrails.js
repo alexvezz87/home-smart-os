@@ -15694,3 +15694,245 @@ test('#336 Salone 4k (Tapo C250 4K) usa spazio PTZ normalizzato (±0.08) e non �
   assert.deepEqual(relativeMoves[0], { x: 0.08, y: 0 });
   assert.deepEqual(relativeMoves[1], { x: 0, y: 0.08 });
 });
+
+test('#339 Dyson HP11: Stabilità MQTT Auto-Reconnect, Protocollo 527E, Google Smart Home Traits & UI', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { DysonPurifierClient } = require('../src/dyson-purifier');
+  const { GoogleSmartHomeManager } = require('../src/google-smarthome');
+  const spatialEngine = require('../src/spatial-engine');
+
+  // 1. DysonPurifierClient: auto-reconnect on-demand, retry su publish fail, accensione implicita & 527E
+  {
+    const client = new DysonPurifierClient();
+    client.config.serial = 'TEST-SERIAL';
+    client.config.productType = '527E';
+    client.config.mqttPassword = 'pass';
+    client.config.ip = '192.0.2.50';
+
+    const published = [];
+    let connectCount = 0;
+    let failNextPublish = false;
+
+    client.connectMqtt = async () => {
+      connectCount += 1;
+      client.state.mqttConnected = true;
+      client.state.online = true;
+      client.mqttClient = {
+        publish: (topic, msgStr, cb) => {
+          const parsed = JSON.parse(msgStr);
+          if (failNextPublish) {
+            failNextPublish = false;
+            return cb(new Error('ECONNRESET'));
+          }
+          published.push({ topic, parsed });
+          return cb(null);
+        },
+        end: () => {}
+      };
+      return true;
+    };
+
+    // 1a. sendControl da disconnesso -> ensureConnected + fpwr ON implicito su heatMode: true
+    const r1 = await client.sendControl({ heatMode: true, targetTempC: 23 });
+    assert.equal(r1.ok, true);
+    assert.equal(connectCount, 1);
+    assert.equal(published[0].parsed.data.fpwr, 'ON');
+    assert.equal(published[0].parsed.data.hmod, 'HEAT');
+    assert.equal(published[0].parsed.data.hmax, '2962');
+    assert.equal(client.state.isOn, true);
+    assert.equal(client.state.heatMode, true);
+    assert.equal(client.state.targetTempC, 23);
+
+    // 1b. Fallimento prima publish -> 1 retry con riconnessione -> ok: true
+    failNextPublish = true;
+    const r2 = await client.sendControl({ airflowDirection: 'diffused', oscillationAngle: 180, sleepTimerMin: 30 });
+    assert.equal(r2.ok, true);
+    assert.equal(connectCount, 2, 'Deve aver eseguito reconnect sul retry');
+    assert.equal(published[1].parsed.data.fdir, 'OFF');
+    assert.equal(published[1].parsed.data.oson, 'ON');
+    assert.equal(published[1].parsed.data.osal, '0090');
+    assert.equal(published[1].parsed.data.osau, '0270');
+    assert.equal(published[1].parsed.data.sltm, '0030');
+    assert.equal(client.state.airflowDirection, 'diffused');
+    assert.equal(client.state.oscillationAngle, 180);
+    assert.equal(client.state.sleepTimerMin, 30);
+
+    // 1c. sleepTimerMin: 0 -> sltm: 'OFF' e decoding handleMqttMessage per 45/90/350 + fdir + sltm
+    await client.sendControl({ sleepTimerMin: 0, oscillationAngle: 45 });
+    assert.equal(published[2].parsed.data.sltm, 'OFF');
+    assert.equal(published[2].parsed.data.osal, '0158');
+    assert.equal(published[2].parsed.data.osau, '0203');
+
+    client.handleMqttMessage({
+      msg: 'CURRENT-STATE',
+      'product-state': {
+        fpwr: 'ON',
+        hmod: 'HEAT',
+        hmax: '2952',
+        fdir: 'ON',
+        osal: '0005',
+        osau: '0355',
+        sltm: '0045'
+      }
+    });
+    assert.equal(client.state.airflowDirection, 'front');
+    assert.equal(client.state.oscillationAngle, 350);
+    assert.equal(client.state.sleepTimerMin, 45);
+
+    client.handleMqttMessage({
+      msg: 'STATE-CHANGE',
+      'product-state': {
+        osal: ['0135', '0135'],
+        osau: ['0225', '0225'],
+        sltm: ['0045', 'OFF']
+      }
+    });
+    assert.equal(client.state.oscillationAngle, 90);
+    assert.equal(client.state.sleepTimerMin, 0);
+  }
+
+  // 2. GoogleSmartHomeManager (dyson-hp11): SYNC, QUERY & EXECUTE
+  {
+    let dysonSt = {
+      configured: true,
+      mqttConnected: true,
+      online: true,
+      isOn: false,
+      heatMode: false,
+      autoMode: false,
+      nightMode: false,
+      oscillation: false,
+      speed: 5,
+      targetTempC: 22,
+      temperatureC: 20.5
+    };
+    let plugOff = false;
+    let shouldFail = false;
+    const dysonCalls = [];
+
+    const gm = new GoogleSmartHomeManager({
+      evClimateHub: { getUnifiedStatus: () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} }) },
+      powerDependencies: {
+        isParentPlugOff: (name) => (name === 'Spina Dyson' ? plugOff : false),
+        ensurePoweredAndRun: async ({ actionFn }) => ({ result: await actionFn() })
+      },
+      dysonPurifier: {
+        getStatus: () => dysonSt,
+        sendControl: async (patch) => {
+          if (shouldFail) throw new Error('MQTT unreachable');
+          dysonCalls.push(patch);
+          if (typeof patch.power === 'boolean') dysonSt.isOn = patch.power;
+          if (typeof patch.heatMode === 'boolean') dysonSt.heatMode = patch.heatMode;
+          if (typeof patch.auto === 'boolean') dysonSt.autoMode = patch.auto;
+          if (typeof patch.nightMode === 'boolean') dysonSt.nightMode = patch.nightMode;
+          if (typeof patch.oscillation === 'boolean') dysonSt.oscillation = patch.oscillation;
+          if (patch.speed !== undefined) dysonSt.speed = patch.speed;
+          if (patch.targetTempC !== undefined) dysonSt.targetTempC = patch.targetTempC;
+          return { ok: true, status: dysonSt };
+        }
+      }
+    });
+
+    const syncRes = await gm.handleFulfillment({ requestId: 'd-sync', inputs: [{ intent: 'action.devices.SYNC' }] });
+    const dysonSync = syncRes.payload.devices.find((d) => d.id === 'dyson-hp11');
+    assert.ok(dysonSync);
+    assert.ok(dysonSync.traits.includes('action.devices.traits.OnOff'));
+    assert.ok(dysonSync.traits.includes('action.devices.traits.TemperatureSetting'));
+    assert.ok(dysonSync.traits.includes('action.devices.traits.FanSpeed'));
+    assert.ok(dysonSync.traits.includes('action.devices.traits.Modes'));
+
+    // QUERY normale e con Spina Dyson spenta
+    dysonSt.isOn = true;
+    dysonSt.heatMode = true;
+    const q1 = await gm.handleFulfillment({ requestId: 'd-q1', inputs: [{ intent: 'action.devices.QUERY', payload: { devices: [{ id: 'dyson-hp11' }] } }] });
+    assert.equal(q1.payload.devices['dyson-hp11'].on, true);
+    assert.equal(q1.payload.devices['dyson-hp11'].thermostatMode, 'heat');
+    assert.equal(q1.payload.devices['dyson-hp11'].thermostatTemperatureAmbient, 20.5);
+
+    plugOff = true;
+    const q2 = await gm.handleFulfillment({ requestId: 'd-q2', inputs: [{ intent: 'action.devices.QUERY', payload: { devices: [{ id: 'dyson-hp11' }] } }] });
+    assert.equal(q2.payload.devices['dyson-hp11'].online, true);
+    assert.equal(q2.payload.devices['dyson-hp11'].on, false);
+    plugOff = false;
+
+    // EXECUTE: ThermostatSetMode, ThermostatTemperatureSetpoint, SetFanSpeed, SetModes + errore offline
+    const ex = await gm.handleFulfillment({
+      requestId: 'd-ex',
+      inputs: [{
+        intent: 'action.devices.EXECUTE',
+        payload: {
+          commands: [
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.ThermostatSetMode', params: { thermostatMode: 'heat' } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.ThermostatTemperatureSetpoint', params: { thermostatTemperatureSetpoint: 23 } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.SetFanSpeed', params: { fanSpeed: 'high' } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.SetFanSpeed', params: { fanSpeedPercent: 70 } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.SetModes', params: { updateModeSettings: { night: 'on', oscillation: 'on' } } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.ThermostatSetMode', params: { thermostatMode: 'auto' } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.ThermostatSetMode', params: { thermostatMode: 'fan-only' } }] },
+            { devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.ThermostatSetMode', params: { thermostatMode: 'off' } }] }
+          ]
+        }
+      }]
+    });
+    assert.equal(ex.payload.commands.length, 8);
+    assert.ok(ex.payload.commands.every((c) => c.status === 'SUCCESS'));
+    assert.deepEqual(dysonCalls[1], { power: true, heatMode: true, targetTempC: 23 });
+    assert.deepEqual(dysonCalls[2], { power: true, speed: 8 });
+    assert.deepEqual(dysonCalls[3], { power: true, speed: 7 });
+    assert.deepEqual(dysonCalls[4], { nightMode: true, oscillation: true });
+    assert.deepEqual(dysonCalls[5], { power: true, auto: true, heatMode: false });
+    assert.deepEqual(dysonCalls[6], { power: true, heatMode: false });
+    assert.deepEqual(dysonCalls[7], { power: false });
+
+    shouldFail = true;
+    const exErr = await gm.handleFulfillment({
+      requestId: 'd-err',
+      inputs: [{
+        intent: 'action.devices.EXECUTE',
+        payload: {
+          commands: [{ devices: [{ id: 'dyson-hp11' }], execution: [{ command: 'action.devices.commands.OnOff', params: { on: true } }] }]
+        }
+      }]
+    });
+    assert.equal(exErr.payload.commands[0].status, 'ERROR');
+    assert.equal(exErr.payload.commands[0].errorCode, 'offline');
+  }
+
+  // 3. SpatialEngine Pin #13: mapping campi 527E & statusLabel
+  {
+    const mapState = spatialEngine.getEnrichedMapState({
+      devices: [],
+      dyson: {
+        configured: true,
+        mqttConnected: true,
+        isOn: true,
+        heatMode: true,
+        targetTempC: 24,
+        airflowDirection: 'diffused',
+        oscillationAngle: 180,
+        sleepTimerMin: 60
+      },
+      energySummary: { plugs: [] }
+    });
+    const pin13 = (mapState.pins || []).find((p) => p.pin === 13);
+    assert.ok(pin13);
+    assert.equal(pin13.heatMode, true);
+    assert.equal(pin13.targetTempC, 24);
+    assert.equal(pin13.airflowDirection, 'diffused');
+    assert.equal(pin13.oscillationAngle, 180);
+    assert.equal(pin13.sleepTimerMin, 60);
+    assert.equal(pin13.statusLabel, 'Caldo 24°C');
+  }
+
+  // 4. UI device-sheet.js & cache-buster index.html
+  {
+    const root = path.resolve(__dirname, '..');
+    const sheetSrc = fs.readFileSync(path.join(root, 'public/js/device-sheet.js'), 'utf8');
+    const htmlSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+    assert.ok(sheetSrc.includes('Modalità Termica') && sheetSrc.includes('heatMode: true'));
+    assert.ok(sheetSrc.includes('targetTempC:') && sheetSrc.includes('airflowDirection:'));
+    assert.ok(sheetSrc.includes('oscillationAngle:') && sheetSrc.includes('sleepTimerMin:'));
+    assert.ok(htmlSrc.includes('/js/device-sheet.js?v=339-dyson-pro'));
+  }
+});

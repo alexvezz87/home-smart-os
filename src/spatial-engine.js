@@ -1768,6 +1768,9 @@ class SpatialEngine {
         clone.heatMode = Boolean(dyson.heatMode);
         clone.speed = dyson.speed ?? null;
         clone.targetTempC = dyson.targetTempC ?? null;
+        clone.airflowDirection = dyson.airflowDirection || 'front';
+        clone.oscillationAngle = dyson.oscillationAngle ?? null;
+        clone.sleepTimerMin = dyson.sleepTimerMin ?? 0;
         clone.temperatureC = dyson.temperatureC ?? null;
         clone.humidityPercent = dyson.humidityPercent ?? null;
         clone.pm25 = dyson.pm25 ?? null;
@@ -1777,9 +1780,17 @@ class SpatialEngine {
         clone.filterLifePercent = dyson.filterLifePercent ?? null;
         clone.airQualityLabel = dyson.airQualityLabel || 'N/D';
         clone.deviceId = dMatch?.id || null;
-        clone.statusLabel = dyson.mqttConnected
-          ? (clone.isOn ? (clone.autoMode ? 'Auto' : (clone.nightMode ? 'Notte' : `Vel. ${clone.speed || 'ON'}`)) : 'Standby')
-          : (clone.isOn ? 'Attivo (Cloud)' : 'Standby');
+        clone.statusLabel = (dyson.mqttConnected || clone.isOn)
+          ? (clone.isOn
+            ? (clone.heatMode
+              ? `Caldo ${clone.targetTempC || 22}°C`
+              : (clone.autoMode
+                ? 'Auto'
+                : (clone.nightMode
+                  ? 'Notte'
+                  : `Purificazione · Vel. ${clone.speed || 'ON'}`)))
+            : 'Standby')
+          : 'Standby';
         applyLinkedPlugState(clone, dysonPlug, 53, 'Spina Dyson');
       } else if (p.category === 'sensor' && p.shellyDoorId) {
         let bthomeSvc = null;

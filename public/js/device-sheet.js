@@ -686,9 +686,15 @@ class DeviceSheetManager {
    */
   renderDysonControls(p) {
     const connected = Boolean(p.mqttConnected);
+    const canControl = connected || Boolean(p.configured);
     const hasGoogleHome = Boolean(p.deviceId);
     const isOn = Boolean(p.isOn);
-    const canPower = connected || hasGoogleHome || Boolean(p.poweredOffByPlug && !isOn);
+    const heatMode = Boolean(p.heatMode);
+    const targetTemp = Math.min(30, Math.max(16, Number(p.targetTempC || 22)));
+    const airflow = p.airflowDirection === 'diffused' ? 'diffused' : 'front';
+    const oscAngle = Number(p.oscillationAngle || 0);
+    const sleepMin = Number(p.sleepTimerMin || 0);
+    const canPower = canControl || hasGoogleHome || Boolean(p.poweredOffByPlug && !isOn);
 
     return `
       ${this.renderLinkedPlugBadge(p)}
@@ -701,7 +707,7 @@ class DeviceSheetManager {
             </div>
           </div>
           <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${connected ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : (hasGoogleHome ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'bg-amber-500/15 text-amber-400 border border-amber-500/30')}">
-            ${connected ? 'MQTT LAN' : (hasGoogleHome ? 'GOOGLE HOME' : (p.configured ? 'OFFLINE' : 'DA AUTENTICARE'))}
+            ${connected ? 'MQTT LAN' : (hasGoogleHome ? 'GOOGLE HOME' : (p.configured ? 'AUTO-RECONNECT' : 'DA AUTENTICARE'))}
           </span>
         </div>
 
@@ -734,21 +740,45 @@ class DeviceSheetManager {
       </div>
 
       <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2.5">
+        <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Modalità Termica</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="window.controlDysonUi(${p.pin}, { power: true, heatMode: false })" ${!canControl ? 'disabled' : ''}
+                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${canControl ? (!heatMode && isOn ? 'bg-cyan-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+            💨 Ventilazione
+          </button>
+          <button onclick="window.controlDysonUi(${p.pin}, { power: true, heatMode: true })" ${!canControl ? 'disabled' : ''}
+                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${canControl ? (heatMode && isOn ? 'bg-orange-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+            🔥 Riscaldamento
+          </button>
+        </div>
+        <div class="flex items-center justify-between px-2 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800">
+          <span class="text-[11px] text-slate-400">Temperatura Target</span>
+          <div class="flex items-center gap-2">
+            <button onclick="window.controlDysonUi(${p.pin}, { power: true, heatMode: true, targetTempC: ${Math.max(16, targetTemp - 1)} })" ${!canControl ? 'disabled' : ''}
+                    class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm">−</button>
+            <span class="font-mono text-sm font-bold text-orange-300 w-12 text-center">${targetTemp}°C</span>
+            <button onclick="window.controlDysonUi(${p.pin}, { power: true, heatMode: true, targetTempC: ${Math.min(30, targetTemp + 1)} })" ${!canControl ? 'disabled' : ''}
+                    class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2.5">
         <div class="grid grid-cols-2 gap-2">
           <button onclick="window.controlDysonUi(${p.pin}, { power: ${!isOn} })" ${!canPower ? 'disabled' : ''}
                   class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${canPower ? (isOn ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
             <i class="fa-solid fa-power-off mr-1"></i> ${isOn ? 'Spegni' : 'Accendi'}
           </button>
-          <button onclick="window.controlDysonUi(${p.pin}, { auto: ${!p.autoMode} })" ${!connected ? 'disabled' : ''}
-                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${connected ? (p.autoMode ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+          <button onclick="window.controlDysonUi(${p.pin}, { auto: ${!p.autoMode} })" ${!canControl ? 'disabled' : ''}
+                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${canControl ? (p.autoMode ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
             <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Auto ${p.autoMode ? 'ON' : 'OFF'}
           </button>
-          <button onclick="window.controlDysonUi(${p.pin}, { nightMode: ${!p.nightMode} })" ${!connected ? 'disabled' : ''}
-                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${connected ? (p.nightMode ? 'bg-purple-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+          <button onclick="window.controlDysonUi(${p.pin}, { nightMode: ${!p.nightMode} })" ${!canControl ? 'disabled' : ''}
+                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${canControl ? (p.nightMode ? 'bg-purple-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
             <i class="fa-solid fa-moon mr-1"></i> Notte ${p.nightMode ? 'ON' : 'OFF'}
           </button>
-          <button onclick="window.controlDysonUi(${p.pin}, { oscillation: ${!p.oscillation} })" ${!connected ? 'disabled' : ''}
-                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${connected ? (p.oscillation ? 'bg-cyan-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+          <button onclick="window.controlDysonUi(${p.pin}, { oscillation: ${!p.oscillation} })" ${!canControl ? 'disabled' : ''}
+                  class="py-2 px-3 rounded-xl text-xs font-bold transition-all ${canControl ? (p.oscillation ? 'bg-cyan-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
             <i class="fa-solid fa-arrows-left-right mr-1"></i> Oscilla ${p.oscillation ? 'ON' : 'OFF'}
           </button>
         </div>
@@ -758,9 +788,40 @@ class DeviceSheetManager {
             <span>Velocità Ventola</span>
             <span class="font-mono text-white">${p.speed || 'AUTO'}</span>
           </div>
-          <input type="range" min="1" max="10" value="${typeof p.speed === 'number' ? p.speed : 4}" ${!connected ? 'disabled' : ''}
+          <input type="range" min="1" max="10" value="${typeof p.speed === 'number' ? p.speed : 4}" ${!canControl ? 'disabled' : ''}
                  onchange="window.controlDysonUi(${p.pin}, { speed: Number(this.value) })"
                  class="w-full accent-emerald-500 cursor-pointer" />
+        </div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2.5 text-xs">
+        <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Controlli Avanzati</div>
+        <div>
+          <span class="text-[11px] text-slate-400 block mb-1">Flusso aria</span>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button onclick="window.controlDysonUi(${p.pin}, { airflowDirection: 'front' })" ${!canControl ? 'disabled' : ''}
+                    class="py-1.5 rounded-lg font-semibold ${airflow === 'front' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700'}">Frontale</button>
+            <button onclick="window.controlDysonUi(${p.pin}, { airflowDirection: 'diffused' })" ${!canControl ? 'disabled' : ''}
+                    class="py-1.5 rounded-lg font-semibold ${airflow === 'diffused' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700'}">Diffuso</button>
+          </div>
+        </div>
+        <div>
+          <span class="text-[11px] text-slate-400 block mb-1">Angolo oscillazione</span>
+          <div class="grid grid-cols-4 gap-1.5">
+            ${[45, 90, 180, 350].map((deg) => `
+              <button onclick="window.controlDysonUi(${p.pin}, { oscillation: true, oscillationAngle: ${deg} })" ${!canControl ? 'disabled' : ''}
+                      class="py-1.5 rounded-lg font-mono font-semibold ${oscAngle === deg ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700'}">${deg}°</button>
+            `).join('')}
+          </div>
+        </div>
+        <div>
+          <span class="text-[11px] text-slate-400 block mb-1">Timer spegnimento</span>
+          <div class="grid grid-cols-5 gap-1">
+            ${[0, 15, 30, 60, 120].map((min) => `
+              <button onclick="window.controlDysonUi(${p.pin}, { sleepTimerMin: ${min} })" ${!canControl ? 'disabled' : ''}
+                      class="py-1.5 rounded-lg font-mono font-semibold ${sleepMin === min ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700'}">${min === 0 ? 'OFF' : `${min}m`}</button>
+            `).join('')}
+          </div>
         </div>
       </div>
 
