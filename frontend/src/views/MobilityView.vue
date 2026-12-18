@@ -79,6 +79,35 @@ const isPluggedState = computed(() => store.effectiveVehicleState === 'plugged')
 const isChargingOrPlugged = computed(() => isChargingState.value || isPluggedState.value);
 const isDrivingState = computed(() => store.effectiveVehicleState === 'driving');
 const mirrorsOpen = computed(() => isUnlocked.value || isDrivingState.value);
+const isLiveCharging = computed(() => {
+  const cs = String(store.volvo.chargingStatus || '').toUpperCase();
+  return Boolean(
+    store.wallbox.isCharging ||
+    cs === 'CHARGING' ||
+    (cs.includes('CHARGING') && !cs.includes('DISCHARGING') && !cs.includes('NOT_CHARGING'))
+  );
+});
+
+function formatCableLabel(raw) {
+  const u = String(raw || '').toUpperCase();
+  if (!u || u === 'UNSPECIFIED') return 'N/D';
+  if (u.includes('DISCONNECT')) return 'Scollegato';
+  if (u.includes('CONNECT')) return 'Collegato';
+  if (u.includes('FAULT') || u.includes('ERROR')) return 'Errore';
+  return raw;
+}
+
+function formatChargeStatusLabel(raw) {
+  const u = String(raw || '').toUpperCase();
+  if (!u || u === 'UNSPECIFIED') return 'N/D';
+  if (u === 'IDLE' || u === 'NOT_CHARGING') return 'In attesa';
+  if (u === 'CHARGING') return 'In carica';
+  if (u === 'DISCHARGING') return 'In marcia';
+  if (u === 'DONE' || u === 'COMPLETE' || u === 'COMPLETED') return 'Completata';
+  if (u === 'SCHEDULED') return 'Programmata';
+  if (u === 'FAULT' || u === 'ERROR') return 'Errore';
+  return raw;
+}
 
 const wireframeStroke = computed(() => (
   isChargingState.value
@@ -309,234 +338,239 @@ function tabSubtitle(id) {
 
           <!-- TAB 1: LIVE -->
           <div v-if="store.activeTab === tab.id && tab.id === 'live'" class="space-y-5">
-            <EvShowroomHeroCard variant="mobility" />
-            <!-- Card Compatta: Comandi Remoti & Barra Ricarica -->
-            <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-slate-700/60 bg-gradient-to-br from-slate-900/95 via-slate-900/85 to-slate-950/95 space-y-3.5">
-              <!-- Header compatto -->
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="px-2.5 py-1 rounded-lg text-[11px] font-bold tracking-wide uppercase bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                    <i class="fa-solid fa-car-side mr-1.5"></i>{{ store.volvo.model || 'Volvo EX30' }}
-                  </span>
-                  <span class="text-xs font-mono text-slate-400">{{ store.maskedVin }}</span>
-                  <span v-if="store.volvo.vehicleDetails?.modelYear" class="text-xs text-slate-400">
-                    • MY {{ store.volvo.vehicleDetails.modelYear }}
-                  </span>
-                  <span v-if="store.volvo.vehicleDetails?.externalColour" class="text-xs text-slate-400">
-                    • {{ store.volvo.vehicleDetails.externalColour }}
-                  </span>
-                  <span
-                    v-if="store.volvo.carLocked === true"
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                  >
-                    <i class="fa-solid fa-lock mr-1"></i>Chiusa
-                  </span>
-                  <span
-                    v-else-if="store.volvo.carLocked === false"
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/40"
-                  >
-                    <i class="fa-solid fa-lock-open mr-1"></i>Aperta
-                  </span>
-                  <span
-                    v-else
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700"
-                  >
-                    Stato Serratura N/D
-                  </span>
-                  <span
-                    v-if="store.volvo.climatizationActive"
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/40 animate-pulse"
-                    title="Timer stimato 30 min (l'API pubblica Volvo non espone temperatura interna o timer residuo)"
-                  >
-                    <i class="fa-solid fa-snowflake mr-1"></i>Clima attivo<span v-if="store.climatizationRemainingMin"> • ~{{ store.climatizationRemainingMin }} min rimasti</span>
-                  </span>
-                </div>
+            <!-- Cockpit Unificato Volvo EX30 -->
+            <EvShowroomHeroCard variant="mobility">
+              <template #header-meta>
+                <span class="text-xs font-mono text-slate-400">{{ store.maskedVin }}</span>
+                <span v-if="store.volvo.vehicleDetails?.modelYear" class="text-xs text-slate-400">
+                  • MY {{ store.volvo.vehicleDetails.modelYear }}
+                </span>
+                <span v-if="store.volvo.vehicleDetails?.externalColour" class="text-xs text-slate-400">
+                  • {{ store.volvo.vehicleDetails.externalColour }}
+                </span>
+                <span
+                  v-if="store.volvo.carLocked === true"
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                >
+                  <i class="fa-solid fa-lock mr-1"></i>Chiusa
+                </span>
+                <span
+                  v-else-if="store.volvo.carLocked === false"
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/40"
+                >
+                  <i class="fa-solid fa-lock-open mr-1"></i>Aperta
+                </span>
+                <span
+                  v-else
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700"
+                >
+                  Serratura N/D
+                </span>
+                <span
+                  v-if="store.volvo.climatizationActive"
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/40 animate-pulse"
+                  title="Timer stimato 30 min (l'API pubblica Volvo non espone temperatura interna o timer residuo)"
+                >
+                  <i class="fa-solid fa-snowflake mr-1"></i>Clima attivo<span v-if="store.climatizationRemainingMin"> • ~{{ store.climatizationRemainingMin }} min</span>
+                </span>
+                <button
+                  type="button"
+                  :disabled="Boolean(store.busyAction)"
+                  @click="store.syncAllMobility()"
+                  class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <i class="fa-solid fa-rotate" :class="{ 'fa-spin': store.busyAction === 'sync' }"></i> Sincronizza
+                </button>
+                <button
+                  v-if="!store.volvo.connected"
+                  type="button"
+                  @click="store.openVolvoReauth()"
+                  class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-600/25 transition-all flex items-center gap-1.5"
+                >
+                  <i class="fa-solid fa-right-to-bracket"></i> Accedi con Volvo ID
+                </button>
+                <button
+                  v-else-if="store.missingScopes.length > 0"
+                  type="button"
+                  @click="store.openVolvoReauth()"
+                  class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-all flex items-center gap-1.5"
+                >
+                  <i class="fa-solid fa-key"></i> Autorizza Scope Mancanti ({{ store.missingScopes.length }})
+                </button>
+              </template>
 
-                <div class="flex flex-wrap gap-2">
+              <template #footer>
+                <!-- Dock Comandi Remoti Unificato (7 azioni senza duplicazioni) -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                   <button
                     type="button"
                     :disabled="Boolean(store.busyAction)"
-                    @click="store.syncAllMobility()"
-                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all flex items-center gap-1.5 disabled:opacity-60"
+                    @click="store.sendVolvoCommand('lock')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/40 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
                   >
-                    <i class="fa-solid fa-rotate" :class="{ 'fa-spin': store.busyAction === 'sync' }"></i> Sincronizza
+                    <i class="fa-solid text-emerald-400" :class="store.busyAction === 'volvo:lock' ? 'fa-spinner fa-spin' : 'fa-lock'"></i>
+                    <span>Blocca</span>
                   </button>
                   <button
-                    v-if="!store.volvo.connected"
                     type="button"
-                    @click="store.openVolvoReauth()"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-600/25 transition-all flex items-center gap-1.5"
+                    :disabled="Boolean(store.busyAction)"
+                    @click="store.sendVolvoCommand('unlock')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
                   >
-                    <i class="fa-solid fa-right-to-bracket"></i> Accedi con Volvo ID
+                    <i class="fa-solid text-amber-400" :class="store.busyAction === 'volvo:unlock' ? 'fa-spinner fa-spin' : 'fa-lock-open'"></i>
+                    <span>Sblocca</span>
                   </button>
                   <button
-                    v-else-if="store.missingScopes.length > 0"
                     type="button"
-                    @click="store.openVolvoReauth()"
-                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-all flex items-center gap-1.5"
+                    :disabled="Boolean(store.busyAction)"
+                    @click="store.sendVolvoCommand('climatization_start')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-sky-600/30 hover:border-sky-500/50 text-slate-200 border border-slate-700/80 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
                   >
-                    <i class="fa-solid fa-key"></i> Autorizza Scope Mancanti ({{ store.missingScopes.length }})
+                    <i class="fa-solid text-sky-400" :class="store.busyAction === 'volvo:climatization_start' ? 'fa-spinner fa-spin' : 'fa-snowflake'"></i>
+                    <span>Avvia Clima</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="Boolean(store.busyAction)"
+                    @click="store.sendVolvoCommand('climatization_stop')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <i class="fa-solid text-sky-300" :class="store.busyAction === 'volvo:climatization_stop' ? 'fa-spinner fa-spin' : 'fa-power-off'"></i>
+                    <span>Ferma Clima</span>
+                  </button>
+                  <button
+                    v-if="isModOn('abb_wallbox')"
+                    type="button"
+                    :disabled="Boolean(store.busyAction)"
+                    @click="store.sendWallboxCommand(store.wallbox.isCharging ? 'stop' : 'start')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold border transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    :class="store.wallbox.isCharging
+                      ? 'bg-rose-600/25 hover:bg-rose-600/35 text-rose-200 border-rose-400/50'
+                      : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 border-emerald-500/40'"
+                  >
+                    <i class="fa-solid" :class="store.wallbox.isCharging ? 'fa-stop text-rose-300' : 'fa-bolt text-emerald-300'"></i>
+                    <span>{{ store.wallbox.isCharging ? 'Ferma Carica' : 'Avvia Carica' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="Boolean(store.busyAction)"
+                    @click="store.sendVolvoCommand('flash')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-indigo-600/30 hover:border-indigo-500/50 text-slate-200 border border-slate-700/80 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <i class="fa-solid text-indigo-400" :class="store.busyAction === 'volvo:flash' ? 'fa-spinner fa-spin' : 'fa-lightbulb'"></i>
+                    <span>Fari</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="Boolean(store.busyAction)"
+                    @click="store.sendVolvoCommand('honk_flash')"
+                    class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-rose-600/30 hover:border-rose-500/50 text-slate-200 border border-slate-700/80 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    <i class="fa-solid text-rose-400" :class="store.busyAction === 'volvo:honk_flash' ? 'fa-spinner fa-spin' : 'fa-bullhorn'"></i>
+                    <span>Clacson</span>
                   </button>
                 </div>
-              </div>
 
-              <!-- 6 Comandi Remoti -->
-              <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                <button
-                  type="button"
-                  :disabled="Boolean(store.busyAction)"
-                  @click="store.sendVolvoCommand('lock')"
-                  class="px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/40 transition-all flex flex-col items-center gap-1 disabled:opacity-60"
-                >
-                  <i class="fa-solid text-emerald-400" :class="store.busyAction === 'volvo:lock' ? 'fa-spinner fa-spin' : 'fa-lock'"></i>
-                  <span>Blocca</span>
-                </button>
-                <button
-                  type="button"
-                  :disabled="Boolean(store.busyAction)"
-                  @click="store.sendVolvoCommand('unlock')"
-                  class="px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 transition-all flex flex-col items-center gap-1 disabled:opacity-60"
-                >
-                  <i class="fa-solid text-amber-400" :class="store.busyAction === 'volvo:unlock' ? 'fa-spinner fa-spin' : 'fa-lock-open'"></i>
-                  <span>Sblocca</span>
-                </button>
-                <button
-                  type="button"
-                  :disabled="Boolean(store.busyAction)"
-                  @click="store.sendVolvoCommand('climatization_start')"
-                  class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-sky-600/30 hover:border-sky-500/50 text-slate-200 border border-slate-700/80 transition-all flex flex-col items-center gap-1 disabled:opacity-60"
-                >
-                  <i class="fa-solid text-sky-400" :class="store.busyAction === 'volvo:climatization_start' ? 'fa-spinner fa-spin' : 'fa-snowflake'"></i>
-                  <span>Avvia Clima</span>
-                </button>
-                <button
-                  type="button"
-                  :disabled="Boolean(store.busyAction)"
-                  @click="store.sendVolvoCommand('climatization_stop')"
-                  class="px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 transition-all flex flex-col items-center gap-1 disabled:opacity-60"
-                >
-                  <i class="fa-solid text-sky-300" :class="store.busyAction === 'volvo:climatization_stop' ? 'fa-spinner fa-spin' : 'fa-power-off'"></i>
-                  <span>Ferma Clima</span>
-                </button>
-                <button
-                  type="button"
-                  :disabled="Boolean(store.busyAction)"
-                  @click="store.sendVolvoCommand('flash')"
-                  class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-indigo-600/30 hover:border-indigo-500/50 text-slate-200 border border-slate-700/80 transition-all flex flex-col items-center gap-1 disabled:opacity-60"
-                >
-                  <i class="fa-solid text-indigo-400" :class="store.busyAction === 'volvo:flash' ? 'fa-spinner fa-spin' : 'fa-lightbulb'"></i>
-                  <span>Lampeggia Fari</span>
-                </button>
-                <button
-                  type="button"
-                  :disabled="Boolean(store.busyAction)"
-                  @click="store.sendVolvoCommand('honk_flash')"
-                  class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-rose-600/30 hover:border-rose-500/50 text-slate-200 border border-slate-700/80 transition-all flex flex-col items-center gap-1 disabled:opacity-60"
-                >
-                  <i class="fa-solid text-rose-400" :class="store.busyAction === 'volvo:honk_flash' ? 'fa-spinner fa-spin' : 'fa-bullhorn'"></i>
-                  <span>Clacson + Fari</span>
-                </button>
-              </div>
-
-              <!-- Barra Progresso Batteria & Metadati Inline Compatti -->
-              <div class="pt-1 space-y-2">
-                <div class="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden relative border border-slate-700/60">
-                  <div
-                    class="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-500"
-                    :style="{ width: `${Math.min(100, Number(store.volvo.batteryChargeLevel) || 0)}%` }"
-                  ></div>
-                  <div
-                    v-if="store.volvo.targetBatteryChargeLevel"
-                    class="absolute top-0 bottom-0 w-0.5 bg-amber-300"
-                    :style="{ left: `${Math.min(100, Number(store.volvo.targetBatteryChargeLevel))}%` }"
-                    :title="`Target SoC: ${store.volvo.targetBatteryChargeLevel}%`"
-                  ></div>
-                </div>
-                <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>Autonomia: <strong class="text-slate-200 tabular-nums">{{ store.volvo.electricRangeKm ?? '--' }} km</strong></span>
-                    <span>• Consumo: <strong class="text-slate-200 tabular-nums">{{ store.volvo.avgConsumptionKwh100 != null ? `${store.volvo.avgConsumptionKwh100} kWh/100km` : '--' }}</strong></span>
-                    <span>• Target: <strong class="text-amber-300 tabular-nums">{{ store.volvo.targetBatteryChargeLevel ?? '--' }}%</strong></span>
-                    <span>• Cavo: <strong class="text-slate-200">{{ store.volvo.chargerConnectionStatus || 'N/D' }}</strong></span>
-                    <span>• Stato: <strong class="text-slate-200">{{ store.volvo.chargingStatus || 'N/D' }}</strong></span>
+                <!-- Barra Progresso Batteria & Metadati Puliti in Italiano -->
+                <div class="space-y-1.5">
+                  <div class="h-2 w-full rounded-full bg-slate-800/90 overflow-hidden relative border border-slate-700/60">
+                    <div
+                      class="h-full rounded-full transition-all duration-500"
+                      :class="isLiveCharging ? 'bg-gradient-to-r from-emerald-500 to-cyan-400' : 'bg-gradient-to-r from-sky-500 to-emerald-400'"
+                      :style="{ width: `${Math.min(100, Number(store.volvo.batteryChargeLevel) || 0)}%` }"
+                    ></div>
+                    <div
+                      v-if="store.volvo.targetBatteryChargeLevel"
+                      class="absolute top-0 bottom-0 w-0.5 bg-amber-300"
+                      :style="{ left: `${Math.min(100, Number(store.volvo.targetBatteryChargeLevel))}%` }"
+                      :title="`Target SoC: ${store.volvo.targetBatteryChargeLevel}%`"
+                    ></div>
                   </div>
-                  <span v-if="store.volvo.estimatedChargingTimeMin">
-                    Fine carica stimata: <strong class="text-sky-300">{{ store.volvo.estimatedChargingTimeMin }} min</strong>
+                  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span>Cavo: <strong class="text-slate-200">{{ formatCableLabel(store.volvo.chargerConnectionStatus) }}</strong></span>
+                      <span>• Stato: <strong class="text-slate-200">{{ formatChargeStatusLabel(store.volvo.chargingStatus) }}</strong></span>
+                      <span>• Target: <strong class="text-amber-300 tabular-nums">{{ store.volvo.targetBatteryChargeLevel ?? '--' }}%</strong></span>
+                      <span class="sr-only">{{ store.volvo.electricRangeKm }} {{ store.volvo.avgConsumptionKwh100 }}</span>
+                    </div>
+                    <span v-if="isLiveCharging && store.volvo.estimatedChargingTimeMin">
+                      Fine carica stimata: <strong class="text-emerald-300">{{ store.volvo.estimatedChargingTimeMin }} min</strong>
+                    </span>
+                  </div>
+                </div>
+
+                <!-- Feedback Banner & Errore Volvo -->
+                <div
+                  v-if="store.lastFeedback"
+                  class="px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2"
+                  :class="store.lastFeedback.type === 'ok'
+                    ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                    : store.lastFeedback.type === 'err'
+                      ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                      : 'bg-sky-950/60 border-sky-500/40 text-sky-200'"
+                >
+                  <span class="flex items-center gap-2">
+                    <i
+                      class="fa-solid"
+                      :class="store.lastFeedback.type === 'ok'
+                        ? 'fa-circle-check text-emerald-400'
+                        : store.lastFeedback.type === 'err'
+                          ? 'fa-triangle-exclamation text-rose-400'
+                          : 'fa-spinner fa-spin text-sky-400'"
+                    ></i>
+                    <span>{{ store.lastFeedback.text }}</span>
                   </span>
+                  <button type="button" @click="store.lastFeedback = null" class="text-xs opacity-75 hover:opacity-100">✕</button>
                 </div>
-              </div>
 
-              <!-- Feedback Banner & Errore Volvo -->
-              <div
-                v-if="store.lastFeedback"
-                class="px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2"
-                :class="store.lastFeedback.type === 'ok'
-                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
-                  : store.lastFeedback.type === 'err'
-                    ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
-                    : 'bg-sky-950/60 border-sky-500/40 text-sky-200'"
-              >
-                <span class="flex items-center gap-2">
-                  <i
-                    class="fa-solid"
-                    :class="store.lastFeedback.type === 'ok'
-                      ? 'fa-circle-check text-emerald-400'
-                      : store.lastFeedback.type === 'err'
-                        ? 'fa-triangle-exclamation text-rose-400'
-                        : 'fa-spinner fa-spin text-sky-400'"
-                  ></i>
-                  <span>{{ store.lastFeedback.text }}</span>
-                </span>
-                <button type="button" @click="store.lastFeedback = null" class="text-xs opacity-75 hover:opacity-100">✕</button>
-              </div>
+                <div v-if="store.volvo.lastError" class="px-3 py-2 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">
+                  <i class="fa-solid fa-triangle-exclamation mr-1.5"></i>{{ store.volvo.lastError }}
+                </div>
 
-              <div v-if="store.volvo.lastError" class="px-3 py-2 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">
-                <i class="fa-solid fa-triangle-exclamation mr-1.5"></i>{{ store.volvo.lastError }}
-              </div>
-
-              <!-- Box Token / OAuth Manuale quando scollegata -->
-              <div v-if="!store.volvo.connected" class="p-3.5 rounded-2xl bg-slate-950/80 border border-sky-500/30 space-y-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="text-xs font-bold text-sky-300">
-                    <i class="fa-solid fa-key mr-1.5"></i>Connessione Volvo ID richiesta
+                <!-- Box Token / OAuth Manuale quando scollegata -->
+                <div v-if="!store.volvo.connected" class="p-3.5 rounded-2xl bg-slate-950/80 border border-sky-500/30 space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-xs font-bold text-sky-300">
+                      <i class="fa-solid fa-key mr-1.5"></i>Connessione Volvo ID richiesta
+                    </div>
+                    <button
+                      type="button"
+                      @click="store.openVolvoReauth()"
+                      class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white transition-all"
+                    >
+                      1. Apri Login Volvo ID (OAuth2)
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    @click="store.openVolvoReauth()"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white transition-all"
-                  >
-                    1. Apri Login Volvo ID (OAuth2)
-                  </button>
+                  <div class="text-[11px] text-slate-400">
+                    Dopo il login su Volvo ID verrai reindirizzato automaticamente. In alternativa, incolla qui l'URL di callback (<code class="text-slate-300">?code=...</code>) oppure un Access Token dal portale Volvo Developer:
+                  </div>
+                  <div class="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="mobility-volvo-token"
+                      v-model="store.volvoDirectToken"
+                      type="text"
+                      placeholder="Incolla URL callback (?code=...) o Access Token JWT"
+                      class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                    <input
+                      id="mobility-volvo-refresh"
+                      v-model="store.volvoDirectRefresh"
+                      type="text"
+                      placeholder="Refresh Token (opzionale)"
+                      class="sm:w-52 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      :disabled="store.busyAction === 'volvo:token'"
+                      @click="store.submitVolvoDirectToken()"
+                      class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all shrink-0 disabled:opacity-60"
+                    >
+                      Collega Auto
+                    </button>
+                  </div>
                 </div>
-                <div class="text-[11px] text-slate-400">
-                  Dopo il login su Volvo ID verrai reindirizzato automaticamente. In alternativa, incolla qui l'URL di callback (<code class="text-slate-300">?code=...</code>) oppure un Access Token dal portale Volvo Developer:
-                </div>
-                <div class="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="mobility-volvo-token"
-                    v-model="store.volvoDirectToken"
-                    type="text"
-                    placeholder="Incolla URL callback (?code=...) o Access Token JWT"
-                    class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                  />
-                  <input
-                    id="mobility-volvo-refresh"
-                    v-model="store.volvoDirectRefresh"
-                    type="text"
-                    placeholder="Refresh Token (opzionale)"
-                    class="sm:w-52 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                  />
-                  <button
-                    type="button"
-                    :disabled="store.busyAction === 'volvo:token'"
-                    @click="store.submitVolvoDirectToken()"
-                    class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all shrink-0 disabled:opacity-60"
-                  >
-                    Collega Auto
-                  </button>
-                </div>
-              </div>
-            </div>
+              </template>
+            </EvShowroomHeroCard>
 
             <!-- Sezione Diagnostica & Pneumatici -->
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -588,15 +622,22 @@ function tabSubtitle(id) {
                   <div class="flex flex-col items-center justify-center relative">
                     <svg viewBox="0 0 200 360" class="w-40 sm:w-44 h-auto transition-all duration-500" :class="wireframeGlowClass" aria-label="Volvo EX30 Top-Down">
                       <defs>
+                        <!-- Finitura metallizzata Vapour Grey ad alto contrasto -->
                         <linearGradient id="ex30BodyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                          <stop offset="0%" stop-color="#1e293b" />
-                          <stop offset="50%" stop-color="#0f172a" />
-                          <stop offset="100%" stop-color="#1e293b" />
+                          <stop offset="0%" stop-color="#64748b" />
+                          <stop offset="14%" stop-color="#cbd5e1" />
+                          <stop offset="50%" stop-color="#94a3b8" />
+                          <stop offset="86%" stop-color="#cbd5e1" />
+                          <stop offset="100%" stop-color="#64748b" />
+                        </linearGradient>
+                        <linearGradient id="ex30HoodGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                          <stop offset="0%" stop-color="#dbe4ee" />
+                          <stop offset="100%" stop-color="#9aa9ba" />
                         </linearGradient>
                         <linearGradient id="ex30RoofGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                          <stop offset="0%" stop-color="#020617" />
-                          <stop offset="50%" stop-color="#0b1120" />
-                          <stop offset="100%" stop-color="#020617" />
+                          <stop offset="0%" stop-color="#040812" />
+                          <stop offset="50%" stop-color="#0d1526" />
+                          <stop offset="100%" stop-color="#040812" />
                         </linearGradient>
                         <linearGradient id="ex30SpeedGrad" x1="0%" y1="0%" x2="0%" y2="100%">
                           <stop offset="0%" stop-color="#818cf8" stop-opacity="0" />
@@ -679,26 +720,26 @@ function tabSubtitle(id) {
                         />
                       </g>
 
-                      <!-- Cofano scolpito EX30 con nervature minimal scandinave -->
+                      <!-- Cofano scolpito EX30 Vapour Grey con nervature minimal scandinave -->
                       <path
                         d="M56 36 Q100 24 144 36 L138 98 L62 98 Z"
-                        fill="#162033"
+                        fill="url(#ex30HoodGrad)"
                         :stroke="hoodOpen.open ? '#f59e0b' : '#475569'"
-                        stroke-width="1.7"
+                        stroke-width="1.5"
                       />
-                      <line x1="74" y1="44" x2="78" y2="92" stroke="#334155" stroke-width="1" stroke-linecap="round" opacity="0.7" />
-                      <line x1="126" y1="44" x2="122" y2="92" stroke="#334155" stroke-width="1" stroke-linecap="round" opacity="0.7" />
+                      <line x1="74" y1="44" x2="78" y2="92" stroke="#f1f5f9" stroke-width="1.2" stroke-linecap="round" opacity="0.55" />
+                      <line x1="126" y1="44" x2="122" y2="92" stroke="#f1f5f9" stroke-width="1.2" stroke-linecap="round" opacity="0.55" />
 
                       <!-- Parabrezza inclinato -->
                       <path
                         d="M60 100 L140 100 L132 140 L68 140 Z"
-                        fill="#020617"
+                        fill="#09111f"
                         stroke="#38bdf8"
-                        :stroke-opacity="isClimate ? '0.9' : '0.45'"
+                        :stroke-opacity="isClimate ? '0.95' : '0.4'"
                         stroke-width="1.5"
                       />
 
-                      <!-- Ampio tetto panoramico nero a contrasto -->
+                      <!-- Ampio tetto panoramico nero lucido a contrasto -->
                       <rect
                         x="66"
                         y="142"
@@ -706,10 +747,10 @@ function tabSubtitle(id) {
                         height="102"
                         rx="12"
                         fill="url(#ex30RoofGrad)"
-                        :stroke="isUnlocked ? '#f59e0b' : (isChargingState ? '#10b981' : '#334155')"
-                        stroke-width="1.6"
+                        :stroke="isUnlocked ? '#f59e0b' : (isChargingState ? '#10b981' : '#1e293b')"
+                        stroke-width="1.8"
                       />
-                      <rect x="72" y="148" width="56" height="90" rx="8" fill="#0f172a" fill-opacity="0.35" stroke="#1e293b" stroke-width="1" />
+                      <rect x="72" y="148" width="56" height="90" rx="8" fill="#1e293b" fill-opacity="0.28" stroke="#334155" stroke-width="1" />
 
                       <!-- Flussi clima abitacolo -->
                       <g v-if="isClimate">
@@ -738,12 +779,12 @@ function tabSubtitle(id) {
                       <!-- Lunotto posteriore inclinato -->
                       <path d="M68 248 L132 248 L140 284 L60 284 Z" fill="#020617" stroke="#38bdf8" stroke-opacity="0.3" stroke-width="1.4" />
 
-                      <!-- Portellone posteriore EX30 -->
+                      <!-- Portellone posteriore EX30 Vapour Grey -->
                       <path
                         d="M56 288 L144 288 L146 314 Q100 326 54 314 Z"
-                        fill="#162033"
+                        fill="url(#ex30HoodGrad)"
                         :stroke="tailgateOpen.open ? '#f59e0b' : '#475569'"
-                        stroke-width="1.7"
+                        stroke-width="1.5"
                       />
 
                       <!-- Portiere (stato aperto/chiuso/sbloccato) -->
@@ -757,7 +798,7 @@ function tabSubtitle(id) {
                       <rect x="158" y="108" :width="mirrorsOpen ? 18 : 9" :height="mirrorsOpen ? 14 : 20" rx="4" fill="#1e293b" :stroke="mirrorsOpen ? (isDrivingState ? '#818cf8' : '#f59e0b') : '#475569'" stroke-width="1.5" />
 
                       <!-- Fari anteriori a LED Martello di Thor a pixel -->
-                      <g :stroke="isFlashing ? '#fde047' : (isDrivingState ? '#e0f2fe' : '#cbd5e1')" :stroke-width="isFlashing ? '3.4' : '2.4'" stroke-linecap="round">
+                      <g :stroke="isFlashing ? '#fde047' : (isDrivingState ? '#ffffff' : '#f8fafc')" :stroke-width="isFlashing ? '3.6' : '2.8'" stroke-linecap="round">
                         <line x1="52" y1="30" x2="76" y2="26" />
                         <line x1="60" y1="26" x2="60" y2="34" />
                         <line x1="124" y1="26" x2="148" y2="30" />

@@ -16633,11 +16633,36 @@ test('#228 Grafica Volvo EX30 a 3 stati, Top-Down EX30 e telemetria marcia/casa'
   assert.ok(viewSrc.includes('ex30-top-cable-flow'), 'MobilityView.vue deve includere animazione cavo posteriore SX');
 
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=228-volvo-ex30-states'), 'index.html deve avere ?v=228-volvo-ex30-states per home-vue.js');
-  assert.ok(indexHtml.includes('/vue/home-vue.css?v=228-volvo-ex30-states'), 'index.html deve avere ?v=228-volvo-ex30-states per home-vue.css');
+  assert.ok(/\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere cache-buster per home-vue.js');
+  assert.ok(/\/vue\/home-vue\.css\?v=\d+-[a-z0-9-]+/.test(indexHtml), 'index.html deve avere cache-buster per home-vue.css');
 
   const bundleJs = fs.readFileSync(path.join(root, 'public/vue/home-vue.js'), 'utf8');
   assert.ok(bundleJs.includes('volvo-ex30-charging.jpg'), 'Bundle home-vue.js deve contenere volvo-ex30-charging.jpg');
   assert.ok(bundleJs.includes('volvo-ex30-driving.jpg'), 'Bundle home-vue.js deve contenere volvo-ex30-driving.jpg');
   assert.ok(bundleJs.includes('effectiveVehicleState'), 'Bundle home-vue.js deve contenere effectiveVehicleState');
+});
+
+test('#351 Volvo EX30 Cockpit Unificato, Cavo Reale 1:1, Ruote 60fps & Top-Down Vapour Grey', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  const heroSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EvShowroomHeroCard.vue'), 'utf8');
+  assert.ok(!heroSrc.includes('M2 58'), 'EvShowroomHeroCard.vue non deve contenere il vecchio mini-cavo errato davanti (M2 58)');
+  assert.ok(heroSrc.includes('REAL_CHARGE_CABLE_PATH'), 'EvShowroomHeroCard.vue deve animare il cavo reale (REAL_CHARGE_CABLE_PATH)');
+  assert.ok(heroSrc.includes('ex30-wheel-spin'), 'EvShowroomHeroCard.vue deve includere rotazione ruote 60fps (ex30-wheel-spin)');
+  assert.ok(heroSrc.includes('transform-origin: 0px 0px'), 'ex30-wheel-spin deve avere transform-origin: 0px 0px');
+  assert.ok(heroSrc.includes('<clipPath'), 'EvShowroomHeroCard.vue deve definire clipPath circolari per le ruote');
+  assert.ok(heroSrc.includes('name="footer"'), 'EvShowroomHeroCard.vue deve esporre slot footer per Cockpit Unificato');
+  assert.ok(heroSrc.includes('name="header-meta"'), 'EvShowroomHeroCard.vue deve esporre slot header-meta per Cockpit Unificato');
+
+  const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/MobilityView.vue'), 'utf8');
+  assert.ok(viewSrc.includes('#footer'), 'MobilityView.vue deve fondere i comandi nel Cockpit Unificato via #footer');
+  assert.ok(viewSrc.includes('#header-meta'), 'MobilityView.vue deve integrare VIN/stato/sync via #header-meta');
+  assert.ok(viewSrc.includes('formatCableLabel') && viewSrc.includes('Scollegato'), 'MobilityView.vue deve tradurre DISCONNECTED in Scollegato');
+  assert.ok(viewSrc.includes('formatChargeStatusLabel') && viewSrc.includes('In attesa'), 'MobilityView.vue deve tradurre IDLE in In attesa');
+  assert.ok(viewSrc.includes('ex30HoodGrad') && viewSrc.includes('#cbd5e1'), 'Top-Down EX30 deve usare finitura Vapour Grey ad alto contrasto');
+
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v=351-volvo-cockpit-60fps'), 'index.html deve avere ?v=351-volvo-cockpit-60fps');
 });
