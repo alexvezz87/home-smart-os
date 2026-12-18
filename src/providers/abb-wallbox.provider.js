@@ -225,7 +225,7 @@ module.exports = {
         connectorStatusLabel: connectorLabels[connectorCode] || `Codice ${connectorCode ?? 'N/D'}`,
         isConnected,
         isCharging,
-        currentLimitA: this.wallboxState.currentLimitA || Number(p0.adjustCurrent) || ratedCurrent,
+        currentLimitA: Number(p0.adjustCurrent) > 0 ? Number(p0.adjustCurrent) : (this.wallboxState.currentLimitA || ratedCurrent),
         powerW: livePowerW,
         voltageV: liveVoltageV,
         currentA: liveCurrentA,

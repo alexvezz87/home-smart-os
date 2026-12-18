@@ -503,6 +503,12 @@ class DysonPurifierClient {
       data
     }));
 
+    if (typeof cmd.power === 'boolean') this.state.isOn = cmd.power;
+    if (typeof cmd.heatMode === 'boolean') this.state.heatMode = cmd.heatMode;
+    if (typeof cmd.auto === 'boolean') this.state.autoMode = cmd.auto;
+    if (typeof cmd.nightMode === 'boolean') this.state.nightMode = cmd.nightMode;
+    if (typeof cmd.oscillation === 'boolean') this.state.oscillation = cmd.oscillation;
+
     return { ok: true, sent: data, status: this.getStatus() };
   }
 
