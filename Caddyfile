@@ -1,7 +1,7 @@
 {$PUBLIC_DOMAIN:home.alexsoluzioniweb.it} {
   encode zstd gzip
 
-  @sse path /api/events*
+  @sse path /api/events* /api/assistant/stream
   reverse_proxy @sse home-smart-os:3000 {
     flush_interval -1
   }

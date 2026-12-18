@@ -487,12 +487,10 @@ class AIGateway {
           };
         } catch (err) {
           const httpStatus = err?.response?.status;
-          const errMsg = String(err?.response?.data?.error?.message || err?.message || '');
           const isThinkingUnsupported =
             httpStatus === 400 &&
             attempt === 0 &&
-            Boolean(attemptPayload?.generationConfig?.thinkingConfig) &&
-            /thinkingConfig|thinkingBudget|thinking_budget|thinking_config/i.test(errMsg);
+            Boolean(attemptPayload?.generationConfig?.thinkingConfig);
           if (isThinkingUnsupported) {
             const { thinkingConfig: _removed, ...restGenConfig } = attemptPayload.generationConfig;
             attemptPayload = { ...attemptPayload, generationConfig: restGenConfig };
