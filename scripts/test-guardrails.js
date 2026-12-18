@@ -14110,6 +14110,7 @@ test('#85 Audio unico MP3 ffmpeg su Cast, chiusura su status, diagnostica benven
       welcomeAnnouncementsEnabled: true,
       welcomeDualWindowMs: 0,
       welcomeDoorWindowMs: 20000,
+      welcomeRequireDoorAndCamera: false,
       welcomeDebugNotificationsEnabled: false,
       personGenders: { utentea: 'male', utenteb: 'female' },
       welcomeEnabledByPerson: { utentea: true, utenteb: true }
@@ -14181,6 +14182,7 @@ test('#85 Audio unico MP3 ffmpeg su Cast, chiusura su status, diagnostica benven
     await diagNc.updateConfig({
       welcomeDebugNotificationsEnabled: false,
       welcomeDualWindowMs: 0,
+      welcomeRequireDoorAndCamera: false,
       personGenders: { utentea: 'male', utenteb: 'female' },
       welcomeEnabledByPerson: { utentea: true, utenteb: false }
     });
@@ -16210,4 +16212,81 @@ test('#343 Ripristino Sezione & Pulsante Sync Bollette Dolomiti Energia (Admin +
   assert.ok(viewSrc.includes('Bollette Dolomiti Energia (Google Drive)') && viewSrc.includes('store.syncDolomitiBills('));
   assert.ok(htmlSrc.includes('/js/admin/admin-devices-ev.js?v=343-dolomiti-sync'));
   assert.ok(htmlSrc.includes('/vue/home-vue.js?v=343-dolomiti-sync'));
+});
+
+test('#345 Sequenza Benvenuto Wi-Fi + Porta Shelly (open/close) + Telecamera Salone (AND)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const EventEmitter = require('events');
+  const { NestCaster } = require('../src/nest-caster');
+
+  let nowMs = Date.parse('2026-12-18T15:10:00+01:00');
+  const speakCalls = [];
+  const bus = new EventEmitter();
+  bus.publish = (ch, data) => bus.emit(ch, { data });
+
+  const nc = new NestCaster({
+    eventBus: bus,
+    nowFn: () => nowMs,
+    speechGapFn: () => 0,
+    aiGateway: { validateHardwareAction: () => ({ allowed: true }) },
+    securitySystem: {
+      cameras: { cam_salone: { id: 'cam_salone', name: 'Salone 4k', room: 'Salone', privacyMode: false } },
+      announceToNest: async (text, opts) => {
+        speakCalls.push({ text, opts });
+        return { success: true };
+      },
+      getNestIps: () => ({ Salone: '192.168.1.155' }),
+      resolveNestIp: () => '192.168.1.155',
+      getCameraList: () => [{ id: 'cam1', name: 'Salone 4k', room: 'Salone', privacyMode: false }]
+    },
+    googleFulfillment: { buildSsmlResponse: (t) => t }
+  });
+
+  await nc.updateConfig({
+    welcomeAnnouncementsEnabled: true,
+    welcomeDualWindowMs: 0,
+    welcomeRequireDoorAndCamera: true,
+    welcomeDoorWindowMs: 20000,
+    welcomeDoorCameraWindowMs: 90000,
+    personGenders: { alex: 'male' },
+    welcomeEnabledByPerson: { alex: true }
+  });
+
+  // 1. Wi-Fi aggancia: mette Alex in coda
+  const wifiRes = await nc.handlePresenceChanged({ person: 'Alex', status: 'home', previous: 'away' });
+  assert.ok(wifiRes);
+  assert.equal(nc.pendingWelcomeArrivals.size, 1);
+  assert.equal(speakCalls.length, 0);
+
+  // 2. Telecamera rileva persona in salone SENZA porta recente -> bloccata (awaiting_door_event)
+  const camNoDoor = await nc.handleCameraMotion({ room: 'Salone', cameraName: 'Salone 4k', eventName: 'IsPeople', isPeople: true });
+  assert.equal(camNoDoor.skipped, true);
+  assert.equal(camNoDoor.reason, 'awaiting_door_event');
+  assert.equal(speakCalls.length, 0);
+
+  // 3. Porta si apre e si chiude -> arma la finestra senza parlare subito
+  const doorOpen = await nc.handleDoorOpened({ id: 'porta_ingresso', name: "Porta d'Ingresso", isOpen: true });
+  assert.equal(doorOpen.armedDoorWindow, true);
+  assert.equal(speakCalls.length, 0);
+  nowMs += 4000;
+  const doorClose = await nc.handleDoorOpened({ id: 'porta_ingresso', name: "Porta d'Ingresso", isOpen: false });
+  assert.equal(doorClose.armedDoorWindow, true);
+  assert.equal(speakCalls.length, 0);
+
+  // 4. Telecamera rileva persona dopo 25s -> parte il saluto!
+  nowMs += 25000;
+  await nc.handleCameraMotion({ room: 'Salone', cameraName: 'Salone 4k', eventName: 'IsPeople', isPeople: true });
+  assert.equal(speakCalls.length, 1);
+  assert.equal(speakCalls[0].text, 'Bentornato a casa Alex');
+
+  // 5. Verifica UI Admin + shelly-bthome close hook
+  const root = path.resolve(__dirname, '..');
+  const bthomeSrc = fs.readFileSync(path.join(root, 'src/shelly-bthome.js'), 'utf8');
+  const adminNestSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-security-nest.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(bthomeSrc.includes('isOpen: false') && bthomeSrc.includes('handleDoorOpened'));
+  assert.ok(adminNestSrc.includes('admin-nest-welcome-require-door-and-camera'));
+  assert.ok(adminNestSrc.includes('welcomeDoorCameraWindowMs'));
+  assert.ok(htmlSrc.includes('/js/admin/admin-security-nest.js?v=345-welcome-door-and-camera'));
 });
