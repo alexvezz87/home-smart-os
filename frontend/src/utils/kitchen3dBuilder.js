@@ -24,6 +24,24 @@ function finalizeTexture(canvas, key, repeatX = 1, repeatY = 1, wrap = true) {
   return tex;
 }
 
+function getKitchenHaloTexture() {
+  const key = '__kitchen_light_halo__';
+  if (_texCache.has(key)) return _texCache.get(key);
+  const canvas = makeCanvas(128, 128);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.42)');
+  grad.addColorStop(0.7, 'rgba(255,255,255,0.12)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  _texCache.set(key, tex);
+  return tex;
+}
+
 /**
  * Piastrelle pavimento Cucina beige/cotto caldo posate a 45° con fughe sottili.
  */
@@ -862,9 +880,25 @@ export function buildKitchen3DScene(pins = [], opts = {}) {
 
   if (anyBulbOn) {
     const avgBri = activeBulbs.reduce((s, b) => s + b.bri, 0) / activeBulbs.length;
-    const pl = new THREE.PointLight(new THREE.Color(activeBulbs[0].hex), 0.9 + avgBri * 1.1, 240, 1.5);
-    pl.position.set(0, 102, 0);
+    const pl = new THREE.PointLight(new THREE.Color(activeBulbs[0].hex), 11.0 + avgBri * 16.0, 340, 0.5);
+    pl.position.set(0, 100, 0);
     chand.add(pl);
+    const haloTex = getKitchenHaloTexture();
+    if (haloTex) {
+      const haloMat = new THREE.SpriteMaterial({
+        map: haloTex,
+        color: new THREE.Color(activeBulbs[0].hex),
+        transparent: true,
+        opacity: +(0.22 + avgBri * 0.22).toFixed(2),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Sprite(haloMat);
+      const s = 62 + avgBri * 32;
+      halo.scale.set(s, s, 1);
+      halo.position.set(0, 112, 0);
+      chand.add(halo);
+    }
   }
 
   group.add(chand);

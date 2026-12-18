@@ -696,7 +696,7 @@ export function buildActiveLightsGroup(pins = []) {
       map: glowTex,
       color: new THREE.Color(hex),
       transparent: true,
-      opacity: +(0.32 + bri * 0.45).toFixed(2),
+      opacity: +(0.14 + bri * 0.20).toFixed(2),
       depthWrite: false,
       blending: THREE.AdditiveBlending
     });
@@ -707,10 +707,31 @@ export function buildActiveLightsGroup(pins = []) {
     group.add(disc);
 
     const isCustomRoomLight = p.chandelierId === 'cucina' || [1, 3, 4, 29].includes(Number(p.pin));
-    if (!isCustomRoomLight && pointLightsCount < 10) {
-      const pl = new THREE.PointLight(new THREE.Color(hex), 0.7 + bri * 1.1, 210, 1.6);
-      pl.position.set(pos.x, 54, pos.z);
+    if (!isCustomRoomLight && pointLightsCount < 16) {
+      const isChand = p.category === 'chandelier';
+      const pl = new THREE.PointLight(
+        new THREE.Color(hex),
+        isChand ? (10.5 + bri * 15.0) : (8.0 + bri * 12.0),
+        isChand ? 330 : 270,
+        0.5
+      );
+      pl.position.set(pos.x, isChand ? 96 : 62, pos.z);
       group.add(pl);
+      if (glowTex) {
+        const haloMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: new THREE.Color(hex),
+          transparent: true,
+          opacity: +(0.20 + bri * 0.22).toFixed(2),
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const halo = new THREE.Sprite(haloMat);
+        const s = isChand ? (58 + bri * 30) : (40 + bri * 24);
+        halo.scale.set(s, s, 1);
+        halo.position.set(pos.x, isChand ? 104 : 58, pos.z);
+        group.add(halo);
+      }
       pointLightsCount += 1;
     }
   }

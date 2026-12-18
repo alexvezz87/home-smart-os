@@ -253,11 +253,11 @@ export function computeSolarAtmosphere({
   let windowGlassOpacity = 0.52;
 
   if (isNight) {
-    dirLightColor = 0x60a5fa;
-    dirLightIntensity = wInfo.condition === 'rain' ? 0.12 : 0.16;
-    hemiSkyColor = 0x1e293b;
-    hemiGroundColor = 0x020617;
-    hemiIntensity = 0.24;
+    dirLightColor = 0x7dd3fc;
+    dirLightIntensity = wInfo.condition === 'rain' ? 0.18 : 0.24;
+    hemiSkyColor = 0x334155;
+    hemiGroundColor = 0x0b1220;
+    hemiIntensity = 0.40;
     windowGlassColor = 0x1e3a8a;
     windowGlassEmissive = 0x172554;
     windowGlassEmissiveIntensity = 0.24;
@@ -335,25 +335,25 @@ export function getRoomDaylightFactor(roomId, atmosphere) {
   const isOvercast = weatherCondition === 'cloudy' || weatherCondition === 'rain';
 
   if (BALCONY_ROOMS.has(roomId)) {
-    if (isNight) return 0.42;
+    if (isNight) return 0.54;
     return isOvercast ? 0.68 : 0.90 + directSunFactor * 0.16;
   }
   if (SOUTH_ROOMS.has(roomId)) {
-    if (isNight) return 0.50;
+    if (isNight) return 0.66;
     const base = isOvercast ? 0.78 : 0.94;
     const southBonus = Math.max(0, atmosphere.sunDir3D?.z || 0) * directSunFactor * 0.22;
     return +clamp(base + southBonus, 0.50, 1.14).toFixed(3);
   }
   if (NORTH_ROOMS.has(roomId)) {
-    if (isNight) return 0.48;
+    if (isNight) return 0.64;
     const base = isOvercast ? 0.74 : 0.88;
     return +clamp(base + directSunFactor * 0.08, 0.48, 0.96).toFixed(3);
   }
   if (INTERIOR_BLIND_ROOMS.has(roomId)) {
-    if (isNight) return 0.44;
+    if (isNight) return 0.58;
     return isOvercast ? 0.64 : 0.66 + directSunFactor * 0.06;
   }
-  if (isNight) return 0.48;
+  if (isNight) return 0.62;
   return isOvercast ? 0.72 : 0.86 + directSunFactor * 0.12;
 }
 

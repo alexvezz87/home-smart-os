@@ -24,6 +24,24 @@ function finalizeTexture(canvas, key, repeatX = 1, repeatY = 1, wrap = true) {
   return tex;
 }
 
+function getLightHaloTexture() {
+  const key = '__bedroom_light_halo__';
+  if (_texCache.has(key)) return _texCache.get(key);
+  const canvas = makeCanvas(128, 128);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.42)');
+  grad.addColorStop(0.7, 'rgba(255,255,255,0.12)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  _texCache.set(key, tex);
+  return tex;
+}
+
 /**
  * Piastrelle ceramiche beige caldo / sabbia posate a 45° per Camera da letto.
  */
@@ -497,9 +515,25 @@ function buildSculpturalPetalLamp(cx, cy, yBase, pinObj, parentGroup) {
   }
 
   if (isOn) {
-    const pl = new THREE.PointLight(new THREE.Color(hex), 0.55 + bri * 0.75, 150, 1.7);
-    pl.position.set(0, 11, 0);
+    const pl = new THREE.PointLight(new THREE.Color(hex), 7.5 + bri * 12.0, 260, 0.5);
+    pl.position.set(0, 16, 0);
     lampGroup.add(pl);
+    const haloTex = getLightHaloTexture();
+    if (haloTex) {
+      const haloMat = new THREE.SpriteMaterial({
+        map: haloTex,
+        color: new THREE.Color(hex),
+        transparent: true,
+        opacity: +(0.24 + bri * 0.24).toFixed(2),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Sprite(haloMat);
+      const s = 38 + bri * 24;
+      halo.scale.set(s, s, 1);
+      halo.position.set(0, 9, 0);
+      lampGroup.add(halo);
+    }
   }
 
   parentGroup.add(lampGroup);
@@ -987,9 +1021,25 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   }
 
   if (nuvOn) {
-    const pl = new THREE.PointLight(new THREE.Color(nuvHex), 0.95 + nuvBri * 1.15, 260, 1.5);
-    pl.position.set(0, 98, 0);
+    const pl = new THREE.PointLight(new THREE.Color(nuvHex), 11.0 + nuvBri * 16.0, 340, 0.5);
+    pl.position.set(0, 96, 0);
     nuvGroup.add(pl);
+    const haloTex = getLightHaloTexture();
+    if (haloTex) {
+      const haloMat = new THREE.SpriteMaterial({
+        map: haloTex,
+        color: new THREE.Color(nuvHex),
+        transparent: true,
+        opacity: +(0.22 + nuvBri * 0.22).toFixed(2),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Sprite(haloMat);
+      const s = 64 + nuvBri * 34;
+      halo.scale.set(s, s, 1);
+      halo.position.set(0, 110, 0);
+      nuvGroup.add(halo);
+    }
   }
 
   group.add(nuvGroup);
