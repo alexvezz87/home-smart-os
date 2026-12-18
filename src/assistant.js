@@ -16,6 +16,238 @@ const thermalAnalytics = require('./thermal-analytics');
 const haierAc = require('./haier-ac');
 const iliadboxClient = require('./iliadbox-client');
 
+let _nurseryHeatTimer = null;
+let _nurseryHeatSession = null;
+
+function clearNurseryHeatTimer() {
+  if (_nurseryHeatTimer) {
+    clearTimeout(_nurseryHeatTimer);
+    _nurseryHeatTimer = null;
+  }
+  _nurseryHeatSession = null;
+}
+
+async function handleSmartNurseryHeat({ urgent = false, durationMin = null, source = 'assistant', deps = {} } = {}) {
+  const loadShedding = deps.loadShedding || require('./load-shedding');
+  const dysonSvc = deps.dysonPurifier || dysonPurifier;
+  const haierSvc = deps.haierAc || haierAc;
+  const evHub = deps.evClimateHub || evClimateHub;
+  const powerDeps = deps.powerDependencies || require('./power-dependencies');
+  const evtLogger = deps.eventLogger || eventLogger;
+
+  const loads = loadShedding?.getCurrentLoads?.() || { indoorLoadW: 0, wallboxWatts: 0, mainMeterTotalW: 0 };
+  const indoorLoadW = Number(loads.indoorLoadW || 0);
+  const wallboxWatts = Number(loads.wallboxWatts || 0);
+  const indoorShedW = Number(loadShedding?.config?.indoorShedW ?? 3300);
+  const mainBreakerShedW = Number(loadShedding?.config?.mainBreakerShedW ?? 6000);
+  const safetyMarginW = Number(loadShedding?.config?.wallboxSafetyMarginW ?? 300);
+
+  const haierUnits = Array.isArray(haierSvc?.getStatus?.()?.units) ? haierSvc.getStatus().units : [];
+  const haierCam = haierUnits.find((u) => {
+    const id = String(u?.id || '').toLowerCase();
+    const room = String(u?.room || '').toLowerCase();
+    return id === 'cameretta' || room.includes('cameretta');
+  });
+  const haierAvailable = Boolean(haierCam && haierCam.online !== false);
+
+  const dysonSt = dysonSvc?.getStatus?.() || {};
+  const dysonAvailable = Boolean(dysonSt.configured || dysonSt.mqttConnected || dysonSt.online);
+
+  let roomTempC = null;
+  if (Number.isFinite(Number(dysonSt?.temperatureC))) {
+    roomTempC = Number(dysonSt.temperatureC);
+  } else {
+    const zones = evHub?.getUnifiedStatus?.()?.bosch?.zones;
+    const znCam = Array.isArray(zones)
+      ? zones.find((z) => String(z?.id || '').toLowerCase() === 'zn3' || String(z?.name || '').toLowerCase().includes('cameretta'))
+      : null;
+    if (znCam && Number.isFinite(Number(znCam.tempActual))) {
+      roomTempC = Number(znCam.tempActual);
+    } else if (haierCam && Number.isFinite(Number(haierCam.currentTemperature))) {
+      roomTempC = Number(haierCam.currentTemperature);
+    }
+  }
+
+  if (!urgent && Number.isFinite(roomTempC) && roomTempC >= 21.5) {
+    return {
+      ok: true,
+      success: true,
+      skipped: true,
+      reason: 'already_warm',
+      roomTempC,
+      reply: `La cameretta è già calda (${roomTempC}°C), non serve accendere il riscaldamento.`
+    };
+  }
+
+  const haierMaxBaseW = Math.max(800, indoorShedW - 1500);
+  const dysonMaxBaseW = Math.max(800, indoorShedW - 2000);
+  let chosen = null;
+  if (urgent) {
+    if (dysonAvailable && indoorLoadW <= dysonMaxBaseW) chosen = 'dyson';
+    else if (haierAvailable && indoorLoadW <= haierMaxBaseW) chosen = 'haier';
+  } else {
+    if (haierAvailable && indoorLoadW <= haierMaxBaseW) chosen = 'haier';
+    else if (dysonAvailable && indoorLoadW <= dysonMaxBaseW) chosen = 'dyson';
+  }
+
+  if (!chosen) {
+    return {
+      ok: false,
+      success: false,
+      blocked: true,
+      reason: 'load_budget_exceeded',
+      indoorLoadW,
+      indoorShedW,
+      reply: `Carico casa già elevato (${Math.round(indoorLoadW)} W su ${indoorShedW} W): non posso avviare il riscaldamento in cameretta in sicurezza.`
+    };
+  }
+
+  const plannedW = chosen === 'dyson' ? 2000 : 1600;
+  let wallboxAction = null;
+  if (wallboxWatts > 0 && typeof evHub?.controlWallbox === 'function') {
+    if ((indoorLoadW + plannedW + wallboxWatts) > (mainBreakerShedW - safetyMarginW)) {
+      const wb = evHub.getUnifiedStatus?.()?.wallbox || {};
+      const voltageV = (Number(wb.voltageV) >= 200 && Number(wb.voltageV) <= 255) ? Number(wb.voltageV) : 230;
+      const phases = Number(wb.phases) === 3 ? 3 : 1;
+      const minAmps = Number(loadShedding?.config?.wallboxMinAmps || 6);
+      const availableForWbW = Math.max(0, mainBreakerShedW - safetyMarginW - (indoorLoadW + plannedW));
+      const targetAmps = Math.floor(availableForWbW / (voltageV * phases));
+      try {
+        if (targetAmps >= minAmps) {
+          await evHub.controlWallbox('set_current', targetAmps);
+          wallboxAction = { action: 'throttled', toAmps: targetAmps };
+          if (loadShedding?.wallboxBalanceState) {
+            Object.assign(loadShedding.wallboxBalanceState, {
+              throttled: true,
+              pausedByShedding: false,
+              originalAmps: loadShedding.wallboxBalanceState.originalAmps || Number(wb.currentLimitA) || 26,
+              appliedAmps: targetAmps,
+              lastAdjustAt: Date.now(),
+              headroomSinceAt: null,
+              lastAction: 'throttled'
+            });
+          }
+        } else {
+          await evHub.controlWallbox('stop');
+          wallboxAction = { action: 'paused', toAmps: 0 };
+          if (loadShedding?.wallboxBalanceState) {
+            Object.assign(loadShedding.wallboxBalanceState, {
+              throttled: true,
+              pausedByShedding: true,
+              originalAmps: loadShedding.wallboxBalanceState.originalAmps || Number(wb.currentLimitA) || 26,
+              appliedAmps: 0,
+              lastAdjustAt: Date.now(),
+              headroomSinceAt: null,
+              lastAction: 'paused'
+            });
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Mutua esclusione ferrea: MAI Haier + Dyson insieme
+  if (chosen === 'haier' && dysonSt.isOn && dysonSt.heatMode) {
+    await dysonSvc?.sendControl?.({ heatMode: false }).catch(() => {});
+  } else if (chosen === 'dyson' && haierCam?.isOn) {
+    await haierSvc?.controlUnit?.('cameretta', { power: false }).catch(() => {});
+  }
+
+  clearNurseryHeatTimer();
+
+  let autoOffMin = 25;
+  let reply = '';
+  if (chosen === 'haier') {
+    autoOffMin = Math.max(5, Math.min(60, Math.round(Number(durationMin || 25))));
+    await haierSvc.controlUnit('cameretta', {
+      power: true,
+      mode: 'heat',
+      targetTemperature: 23,
+      fanSpeed: urgent ? 'mid' : 'min',
+      quiet: true,
+      swing: 'vertical'
+    });
+    _nurseryHeatTimer = setTimeout(() => {
+      haierSvc.controlUnit('cameretta', { power: false }).catch(() => {});
+      _nurseryHeatSession = null;
+      _nurseryHeatTimer = null;
+    }, autoOffMin * 60000);
+    if (typeof _nurseryHeatTimer.unref === 'function') _nurseryHeatTimer.unref();
+    reply = `Ho avviato il condizionatore in cameretta a 23°C per ${autoOffMin} minuti.`;
+  } else {
+    autoOffMin = Math.max(5, Math.min(45, Math.round(Number(durationMin || 15))));
+    const cmd = { power: true, heatMode: true, targetTempC: 23, sleepTimerMin: autoOffMin };
+    if (typeof powerDeps?.ensurePoweredAndRun === 'function') {
+      await powerDeps.ensurePoweredAndRun({
+        targetKey: 'dyson',
+        pin: 13,
+        isReadyFn: () => Boolean(dysonSvc?.getStatus?.()?.mqttConnected || dysonSvc?.getStatus?.()?.online),
+        actionFn: () => dysonSvc.sendControl(cmd),
+        source
+      });
+    } else {
+      await dysonSvc.sendControl(cmd);
+    }
+    _nurseryHeatTimer = setTimeout(() => {
+      dysonSvc.sendControl({ heatMode: false }).catch(() => {});
+      _nurseryHeatSession = null;
+      _nurseryHeatTimer = null;
+    }, autoOffMin * 60000);
+    if (typeof _nurseryHeatTimer.unref === 'function') _nurseryHeatTimer.unref();
+    reply = `Ho attivato il riscaldamento rapido Dyson in cameretta a 23°C per ${autoOffMin} minuti.`;
+  }
+
+  _nurseryHeatSession = { chosen, urgent, autoOffMin, startedAt: Date.now(), wallboxAction };
+  evtLogger?.log?.('climate', `Smart Nursery Heat avviato (${chosen}, urgent=${urgent}, ${autoOffMin}m)`, {
+    source,
+    chosen,
+    urgent,
+    autoOffMin,
+    indoorLoadW,
+    wallboxAction
+  });
+
+  return {
+    ok: true,
+    success: true,
+    chosen,
+    urgent,
+    autoOffMin,
+    roomTempC: roomTempC ?? null,
+    indoorLoadW,
+    wallboxAction,
+    reply
+  };
+}
+
+async function stopSmartNurseryHeat({ deps = {} } = {}) {
+  const prev = _nurseryHeatSession;
+  clearNurseryHeatTimer();
+  const haierSvc = deps.haierAc || haierAc;
+  const dysonSvc = deps.dysonPurifier || dysonPurifier;
+
+  if (!prev || prev.chosen === 'haier') {
+    const units = Array.isArray(haierSvc?.getStatus?.()?.units) ? haierSvc.getStatus().units : [];
+    const cam = units.find((u) => String(u?.id || '').toLowerCase() === 'cameretta');
+    if (!prev || cam?.isOn) {
+      await haierSvc?.controlUnit?.('cameretta', { power: false }).catch(() => {});
+    }
+  }
+  if (!prev || prev.chosen === 'dyson') {
+    const dst = dysonSvc?.getStatus?.() || {};
+    if (!prev || (dst.isOn && dst.heatMode)) {
+      await dysonSvc?.sendControl?.({ heatMode: false }).catch(() => {});
+    }
+  }
+
+  return {
+    ok: true,
+    success: true,
+    stopped: prev?.chosen || 'all',
+    reply: 'Ho fermato il riscaldamento in cameretta.'
+  };
+}
+
 function roundHalf(v) {
   return +(Math.round(Number(v) * 2) / 2).toFixed(1);
 }
@@ -1199,6 +1431,19 @@ async function processAssistantCommand(input, options = {}) {
     return { success: true, action: 'query_status', reply };
   }
 
+  // 1. Smart Nursery Heat ("Riscalda cameretta" / "Cambio pannolino" / stop) (#341)
+  if (/\b(ferma|spegni|stop|interrompi)\b.*\b(riscaldamento|boost)\b.*\b(cameretta|francesco)\b/i.test(text)) {
+    return await stopSmartNurseryHeat();
+  }
+  if (!/\d+(?:[.,]\d+)?\s*(?:grad[oi]|°c?)|\ba\s+\d+/i.test(text)) {
+    if (/\b(cambio\s+pannolino|riscalda\s+(?:la\s+)?cameretta\s+(?:veloce|subito|rapido|urgente)|scalda\s+(?:la\s+)?cameretta\s+(?:veloce|subito|rapido|urgente)|boost\s+cameretta)\b/i.test(text)) {
+      return await handleSmartNurseryHeat({ urgent: true, source: 'assistant' });
+    }
+    if (/\b(riscalda|prepara|scalda)\s+(?:la\s+)?(cameretta|stanza\s+di\s+francesco|stanza\s+francesco)\b/i.test(text)) {
+      return await handleSmartNurseryHeat({ urgent: false, source: 'assistant' });
+    }
+  }
+
   // 1a. Delta Esplicito ("aumenta/abbassa la temperatura ... di mezzo / N gradi") (#138)
   const deltaTempMatch =
     text.match(/\b(aumenta|alza|incrementa|abbassa|diminuisci|riduci)\b.*\b(?:temperatura|riscaldamento|termostato|caldaia|clima|gradi)\b.*\bdi\s+(mezzo|\d+(?:[.,]\d+)?)\b/i)
@@ -1550,5 +1795,8 @@ module.exports = {
   processAssistantCommand,
   resolveUserRoom,
   handleComfortBoost,
-  checkBedroomOccupancy
+  checkBedroomOccupancy,
+  handleSmartNurseryHeat,
+  stopSmartNurseryHeat,
+  clearNurseryHeatTimer
 };

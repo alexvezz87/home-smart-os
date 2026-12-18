@@ -15695,6 +15695,234 @@ test('#336 Salone 4k (Tapo C250 4K) usa spazio PTZ normalizzato (±0.08) e non �
   assert.deepEqual(relativeMoves[1], { x: 0, y: 0.08 });
 });
 
+test('#341 Comando Vocale Intelligente "Riscalda cameretta": Auto-Selezione Haier/Dyson, Coordinamento Wallbox & Scene Google Home', async () => {
+  const assistant = require('../src/assistant');
+  const { handleSmartNurseryHeat, stopSmartNurseryHeat, clearNurseryHeatTimer, processAssistantCommand } = assistant;
+  const { GoogleSmartHomeManager } = require('../src/google-smarthome');
+  const loadShedding = require('../src/load-shedding');
+  const dysonPurifier = require('../src/dyson-purifier');
+  const haierAc = require('../src/haier-ac');
+  const evClimateHub = require('../src/ev-climate-hub');
+
+  const buildDeps = (opts = {}) => {
+    const calls = { haier: [], dyson: [], wallbox: [] };
+    let indoorLoadW = opts.indoorLoadW ?? 300;
+    let wallboxWatts = opts.wallboxWatts ?? 0;
+    let dysonSt = opts.dysonSt ?? {
+      configured: true,
+      mqttConnected: true,
+      online: true,
+      isOn: false,
+      heatMode: false,
+      temperatureC: opts.roomTempC ?? 18.5
+    };
+    let haierCam = opts.haierCam ?? {
+      id: 'cameretta',
+      room: 'Cameretta',
+      online: true,
+      isOn: false,
+      currentTemperature: opts.roomTempC ?? 18.5
+    };
+    const wbBalance = {
+      throttled: false,
+      pausedByShedding: false,
+      originalAmps: null,
+      appliedAmps: null,
+      lastAdjustAt: null,
+      headroomSinceAt: null,
+      lastAction: null
+    };
+
+    const deps = {
+      loadShedding: {
+        config: { indoorShedW: 3300, mainBreakerShedW: 6000, wallboxSafetyMarginW: 300, wallboxMinAmps: 6 },
+        wallboxBalanceState: wbBalance,
+        getCurrentLoads: () => ({ indoorLoadW, wallboxWatts, mainMeterTotalW: indoorLoadW + wallboxWatts })
+      },
+      dysonPurifier: {
+        getStatus: () => dysonSt,
+        sendControl: async (cmd) => {
+          calls.dyson.push(cmd);
+          if (typeof cmd.power === 'boolean') dysonSt.isOn = cmd.power;
+          if (typeof cmd.heatMode === 'boolean') dysonSt.heatMode = cmd.heatMode;
+          return { ok: true };
+        }
+      },
+      haierAc: {
+        getStatus: () => ({ units: [haierCam] }),
+        controlUnit: async (unitId, patch) => {
+          calls.haier.push({ unitId, patch });
+          if (typeof patch.power === 'boolean') haierCam.isOn = patch.power;
+          return { success: true };
+        }
+      },
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: { zones: [{ id: 'zn3', name: 'Cameretta', tempActual: opts.roomTempC ?? 18.5 }] },
+          wallbox: { connected: true, voltageV: 230, phases: 1, currentLimitA: 26 }
+        }),
+        controlWallbox: async (action, val) => {
+          calls.wallbox.push({ action, val });
+          return { success: true };
+        }
+      },
+      powerDependencies: {
+        ensurePoweredAndRun: async ({ actionFn }) => ({ result: await actionFn() })
+      },
+      eventLogger: { log: () => {} }
+    };
+
+    return { deps, calls, wbBalance, dysonSt, haierCam };
+  };
+
+  try {
+    // 1. Modalità normale (urgent: false, 18.5°C, 300W) -> Haier Cameretta (23°C, min, quiet, 25m) + declassa Dyson se in heatMode
+    {
+      const h = buildDeps({
+        indoorLoadW: 300,
+        roomTempC: 18.5,
+        dysonSt: { configured: true, mqttConnected: true, online: true, isOn: true, heatMode: true, temperatureC: 18.5 }
+      });
+      const res = await handleSmartNurseryHeat({ urgent: false, deps: h.deps });
+      assert.equal(res.ok, true);
+      assert.equal(res.chosen, 'haier');
+      assert.equal(res.autoOffMin, 25);
+      assert.deepEqual(h.calls.dyson[0], { heatMode: false });
+      assert.equal(h.calls.haier[0].unitId, 'cameretta');
+      assert.equal(h.calls.haier[0].patch.power, true);
+      assert.equal(h.calls.haier[0].patch.fanSpeed, 'min');
+      assert.equal(h.calls.haier[0].patch.quiet, true);
+      clearNurseryHeatTimer();
+    }
+
+    // 2. Modalità urgente (urgent: true, 18.5°C, 300W) -> Dyson HP11 + spegne Haier se acceso
+    {
+      const h = buildDeps({
+        indoorLoadW: 300,
+        roomTempC: 18.5,
+        haierCam: { id: 'cameretta', room: 'Cameretta', online: true, isOn: true, currentTemperature: 18.5 }
+      });
+      const res = await handleSmartNurseryHeat({ urgent: true, deps: h.deps });
+      assert.equal(res.ok, true);
+      assert.equal(res.chosen, 'dyson');
+      assert.equal(res.autoOffMin, 15);
+      assert.deepEqual(h.calls.haier[0], { unitId: 'cameretta', patch: { power: false } });
+      assert.deepEqual(h.calls.dyson[0], { power: true, heatMode: true, targetTempC: 23, sleepTimerMin: 15 });
+      clearNurseryHeatTimer();
+    }
+
+    // 3. Fallback load-aware: urgent con 1600W (> 1300W Dyson, <= 1800W Haier) -> ripiega su Haier; con 2500W -> blocked
+    {
+      const h1 = buildDeps({ indoorLoadW: 1600, roomTempC: 18.5 });
+      const r1 = await handleSmartNurseryHeat({ urgent: true, deps: h1.deps });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.chosen, 'haier');
+      assert.equal(h1.calls.haier[0].patch.fanSpeed, 'mid');
+      assert.equal(h1.calls.haier[0].patch.quiet, true);
+      clearNurseryHeatTimer();
+
+      const h2 = buildDeps({ indoorLoadW: 2500, roomTempC: 18.5 });
+      const r2 = await handleSmartNurseryHeat({ urgent: true, deps: h2.deps });
+      assert.equal(r2.ok, false);
+      assert.equal(r2.blocked, true);
+      assert.equal(r2.reason, 'load_budget_exceeded');
+      assert.equal(h2.calls.haier.length, 0);
+      assert.equal(h2.calls.dyson.length, 0);
+    }
+
+    // 4. Coordinamento preventivo Wallbox ABB: Wallbox a 5980W (26A) + urgent -> set_current PRIMA di Dyson
+    {
+      const h = buildDeps({ indoorLoadW: 300, wallboxWatts: 5980, roomTempC: 18.5 });
+      const res = await handleSmartNurseryHeat({ urgent: true, deps: h.deps });
+      assert.equal(res.ok, true);
+      assert.equal(res.chosen, 'dyson');
+      assert.ok(h.calls.wallbox.some((w) => w.action === 'set_current' && w.val >= 6));
+      assert.equal(h.wbBalance.throttled, true);
+      clearNurseryHeatTimer();
+    }
+
+    // 5. Anti-spreco: camera già a 22.0°C con urgent: false -> skipped: true
+    {
+      const h = buildDeps({ indoorLoadW: 300, roomTempC: 22.0 });
+      const res = await handleSmartNurseryHeat({ urgent: false, deps: h.deps });
+      assert.equal(res.ok, true);
+      assert.equal(res.skipped, true);
+      assert.equal(res.reason, 'already_warm');
+      assert.equal(h.calls.haier.length, 0);
+      assert.equal(h.calls.dyson.length, 0);
+    }
+
+    // 6. Stop esplicito stopSmartNurseryHeat()
+    {
+      const h = buildDeps({ indoorLoadW: 300, roomTempC: 18.5 });
+      await handleSmartNurseryHeat({ urgent: false, deps: h.deps });
+      const st = await stopSmartNurseryHeat({ deps: h.deps });
+      assert.equal(st.ok, true);
+      assert.equal(st.stopped, 'haier');
+      assert.ok(h.calls.haier.some((c) => c.unitId === 'cameretta' && c.patch.power === false));
+    }
+
+    // 7. Google Smart Home SYNC & EXECUTE ActivateScene + processAssistantCommand
+    {
+      const origLoads = loadShedding.getCurrentLoads;
+      const origDysonStatus = dysonPurifier.getStatus;
+      const origDysonSend = dysonPurifier.sendControl;
+      const origHaierStatus = haierAc.getStatus;
+      const origHaierCtrl = haierAc.controlUnit;
+      const origUnified = evClimateHub.getUnifiedStatus;
+
+      const sysCalls = [];
+      loadShedding.getCurrentLoads = () => ({ indoorLoadW: 300, wallboxWatts: 0, mainMeterTotalW: 300 });
+      dysonPurifier.getStatus = () => ({ configured: true, mqttConnected: true, online: true, isOn: false, heatMode: false, temperatureC: 18.5 });
+      dysonPurifier.sendControl = async (cmd) => { sysCalls.push({ dev: 'dyson', cmd }); return { ok: true }; };
+      haierAc.getStatus = () => ({ units: [{ id: 'cameretta', room: 'Cameretta', online: true, isOn: false, currentTemperature: 18.5 }] });
+      haierAc.controlUnit = async (id, patch) => { sysCalls.push({ dev: 'haier', id, patch }); return { success: true }; };
+      evClimateHub.getUnifiedStatus = () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} });
+
+      try {
+        const gm = new GoogleSmartHomeManager({ evClimateHub });
+        const syncRes = await gm.handleFulfillment({ requestId: 's-341', inputs: [{ intent: 'action.devices.SYNC' }] });
+        const ids = syncRes.payload.devices.map((d) => d.id);
+        assert.ok(ids.includes('scene-nursery-heat'));
+        assert.ok(ids.includes('scene-nursery-heat-fast'));
+
+        const exRes = await gm.handleFulfillment({
+          requestId: 'e-341',
+          inputs: [{
+            intent: 'action.devices.EXECUTE',
+            payload: {
+              commands: [
+                { devices: [{ id: 'scene-nursery-heat' }], execution: [{ command: 'action.devices.commands.ActivateScene', params: { deactivate: false } }] },
+                { devices: [{ id: 'scene-nursery-heat-fast' }], execution: [{ command: 'action.devices.commands.ActivateScene', params: { deactivate: false } }] }
+              ]
+            }
+          }]
+        });
+        assert.equal(exRes.payload.commands[0].status, 'SUCCESS');
+        assert.equal(exRes.payload.commands[1].status, 'SUCCESS');
+        assert.ok(sysCalls.some((c) => c.dev === 'haier' && c.patch.power === true));
+        assert.ok(sysCalls.some((c) => c.dev === 'dyson' && c.cmd.heatMode === true));
+
+        sysCalls.length = 0;
+        const p1 = await processAssistantCommand('riscalda cameretta');
+        assert.equal(p1.chosen, 'haier');
+        const p2 = await processAssistantCommand('cambio pannolino');
+        assert.equal(p2.chosen, 'dyson');
+      } finally {
+        clearNurseryHeatTimer();
+        loadShedding.getCurrentLoads = origLoads;
+        dysonPurifier.getStatus = origDysonStatus;
+        dysonPurifier.sendControl = origDysonSend;
+        haierAc.getStatus = origHaierStatus;
+        haierAc.controlUnit = origHaierCtrl;
+        evClimateHub.getUnifiedStatus = origUnified;
+      }
+    }
+  } finally {
+    clearNurseryHeatTimer();
+  }
+});
+
 test('#339 Dyson HP11: Stabilità MQTT Auto-Reconnect, Protocollo 527E, Google Smart Home Traits & UI', async () => {
   const fs = require('fs');
   const path = require('path');

@@ -52,6 +52,28 @@ const SCENE_DEFINITIONS = [
     },
     roomHint: 'Cameretta',
     mappedPayload: { intent: 'cold', text: 'ho freddo in cameretta', options: { room: 'Cameretta', parametric: true, source: 'google_smarthome' } }
+  },
+  {
+    id: 'scene-nursery-heat',
+    name: {
+      defaultNames: ['Riscalda Cameretta'],
+      name: 'Riscalda Cameretta',
+      nicknames: ['Riscalda Cameretta', 'Prepara Cameretta']
+    },
+    roomHint: 'Cameretta',
+    customAction: 'nursery_heat',
+    urgent: false
+  },
+  {
+    id: 'scene-nursery-heat-fast',
+    name: {
+      defaultNames: ['Riscalda Cameretta Veloce'],
+      name: 'Riscalda Cameretta Veloce',
+      nicknames: ['Riscalda Cameretta Veloce', 'Cambio Pannolino']
+    },
+    roomHint: 'Cameretta',
+    customAction: 'nursery_heat',
+    urgent: true
   }
 ];
 
@@ -1266,6 +1288,33 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
               const sceneDef = SCENE_MAP.get(devId);
               if (!sceneDef) {
                 commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
+                continue;
+              }
+              if (sceneDef.customAction === 'nursery_heat') {
+                if (exec?.params?.deactivate === true) {
+                  await this.assistant.stopSmartNurseryHeat();
+                  this.eventLogger?.log?.('google_smarthome', `ActivateScene ${devId} (deactivate)`, {
+                    source: 'Google Nest',
+                    sceneId: devId
+                  });
+                  commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
+                  continue;
+                }
+                const res = await this.assistant.handleSmartNurseryHeat({
+                  urgent: Boolean(sceneDef.urgent),
+                  source: 'google_smarthome'
+                });
+                if (res?.blocked) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotReady' });
+                  continue;
+                }
+                this.eventLogger?.log?.('google_smarthome', `ActivateScene ${devId}`, {
+                  source: 'Google Nest',
+                  sceneId: devId,
+                  chosen: res?.chosen || null,
+                  urgent: Boolean(sceneDef.urgent)
+                });
+                commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
                 continue;
               }
               const res = await this.assistant.handleComfortBoost({
