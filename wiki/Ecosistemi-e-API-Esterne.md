@@ -19,7 +19,7 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 ## 2. Wallbox ABB Terra AC (`src/ev-climate-hub.js`)
 - **Protocollo**: REST API Cloud **ChargerSync / ChargeDot** (`https://abb-user.chargedot.com`) + **WebSocket Binario Cifrato** (`abb.api.chargedot.com:18971`).
 - **Crittografia Frame**: Handshake di identità (`0xFE`) cifrato in `DES-ECB-PKCS5` e comandi binari per avvio ricarica (`0xB4`), arresto (`0xB6`), lettura stato (`0xB5`) e modulazione potenza/amperaggio (`0xC0`).
-- **Bilanciamento Carichi**: Calcolo in tempo reale della potenza residua del contatore domestico per prevenire distacchi.
+- **Bilanciamento Carichi & Polling Adattivo (`#337`)**: Calcolo in tempo reale della potenza residua del contatore domestico per prevenire distacchi tramite modulazione proattiva (`set_current` / `stop` / `start`). In `EvClimateHub` (`startPolling()` / `stopPolling()`), un timer dedicato `_wallboxFastTimer` (`.unref()`, pulito da `stopPolling()` per conformità `#244`) esegue `syncAbbChargerSync()` ogni **`20s`** solo quando `wallboxState.connected && wallboxState.isCharging` (con single-flight lock `abbSync`) e `abb-wallbox.provider.js` aggiorna `currentLimitA` dal campo live `adjustCurrent`.
 
 ---
 
@@ -79,7 +79,7 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 
 ## 9. Purificatore Dyson HP11 (`src/dyson-purifier.js`)
 - **Autenticazione & Provisioning**: Flusso OTP MyDyson Cloud (`appapi.cp.dyson.com/v3/userregistration/email/auth` + `verify`) e lettura `/v2/provisioningservice/manifest` con decifratura AES-256-CBC di `localCredentials`. Token e password MQTT locale sono persistiti cifrati su TiDB `kv_store` (`dyson-config`) e `dyson-config.json` (gitignored).
-- **Controllo & Telemetria MQTT Locale**: Connessione diretta al broker MQTT del purificatore sulla porta `1883` (`<productType>/<serial>/status/current` e `/command`), con auto-discovery LAN. Espone PM2.5, PM10, VOC, NO2, temperatura (°C), umidità (%), durata residua filtri e comandi `STATE-SET` (Power, Auto, Notte, Oscillazione, Velocità 1-10).
+- **Controllo & Telemetria MQTT Locale**: Connessione diretta al broker MQTT del purificatore sulla porta `1883` (`<productType>/<serial>/status/current` e `/command`), con auto-discovery LAN. Espone PM2.5, PM10, VOC, NO2, temperatura (°C), umidità (%), durata residua filtri e comandi `STATE-SET` (Power, Auto, Notte, Oscillazione, Velocità 1-10) con **aggiornamento ottimistico immediato** dello stato locale (`isOn`, `heatMode`, `autoMode`, `nightMode`, `oscillation`) in `sendControl()` (`#337`).
 - **Endpoint & UI**: `/api/dyson/status`, `/api/dyson/refresh`, `/api/dyson/control`, `/api/dyson/auth/start`, `/api/dyson/auth/verify`, `snapshot.dyson` in `/api/home`, Pin `#13` arricchito (`src/spatial-engine.js`, `public/js/floorplan.js`), drawer (`public/js/device-sheet.js`), card OTP in Amministrazione (`public/js/admin.js`) e assistente vocale (`src/assistant.js`).
 
 ---

@@ -14677,6 +14677,10 @@ test('#277 Load Shedding Attivo Dual-Breaker: anti-spunto 15s, priorita, Dyson/H
         send: async (msg) => { calls.notifier.push(msg); return { success: true }; }
       }
     });
+    svc.config.useThermalCurve = false;
+    svc.config.dysonShedMode = 'power_off';
+    svc.config.indoorShedW = 3000;
+    svc.config.mainBreakerShedW = 5600;
 
     return {
       svc,
@@ -14939,6 +14943,8 @@ test('#332 Load Shedding Anti-Cascata: Meross OFF zero watt fantasma, replay 17/
       },
       notifier: { send: async () => ({ success: true }) }
     });
+    svc.config.useThermalCurve = false;
+    svc.config.indoorShedW = 3000;
     return { svc, calls, setIndoorW: (w) => { curIndoorW = w; } };
   };
 
@@ -15386,6 +15392,271 @@ test('#334 Ibrido Haier: Consenso Esplicito Cinzia ("Ho freddo" 4 stanze), Stop 
       aiGateway.validateHardwareAction = origValidate;
       eventLogger.log = origLog;
     }
+  }
+});
+
+test('#337 Load Shedding v2: Curva Tempo-Potenza, Declassamento Dyson MQTT & Wallbox ABB Dinamica Proattiva', async () => {
+  const { LoadSheddingService } = require('../src/load-shedding');
+  const { EvClimateHub } = require('../src/ev-climate-hub');
+
+  const makeV2Harness = (opts = {}) => {
+    const calls = { dyson: [], meross: [], wallbox: [], notifier: [], nest: [], bus: [] };
+    let indoorW = opts.indoorW ?? 3450;
+    let wallboxW = opts.wallboxW ?? 0;
+    let dysonState = opts.dysonState ?? { isOn: true, heatMode: true };
+    let wbState = opts.wbState ?? {
+      connected: true,
+      isConnected: true,
+      isCharging: false,
+      autoLoadBalance: true,
+      voltageV: 230,
+      phases: 1,
+      ratedCurrentA: 32,
+      currentLimitA: 26
+    };
+    const plugs = opts.plugs ?? [
+      { name: 'Spina Dyson', isOn: true, powerW: 1600 },
+      { name: 'Presa cucina', isOn: true, powerW: 1850 }
+    ];
+
+    const svc = new LoadSheddingService({
+      db: { get: async () => null, set: async () => {} },
+      eventBus: { publish: (ev, data) => calls.bus.push({ ev, data }) },
+      climateOptimizer: {
+        getElectricalLoads: () => ({
+          indoorLoadW: indoorW,
+          mainMeterTotalW: indoorW + wallboxW,
+          wallboxWatts: wallboxW,
+          maxBreakerWatts: 6000
+        })
+      },
+      merossEnergy: {
+        getStatus: () => ({ totalWatts: indoorW, plugs }),
+        isAlwaysOnProtectedPlug: () => false,
+        togglePlugByName: async (name, state) => {
+          calls.meross.push({ name, state });
+          const p = plugs.find((x) => x.name === name);
+          if (p) { p.isOn = state; if (!state) p.powerW = 0; }
+        }
+      },
+      dysonPurifier: {
+        getStatus: () => dysonState,
+        sendControl: async (cmd) => {
+          calls.dyson.push(cmd);
+          if (!opts.ignoreDysonMqtt) {
+            if (typeof cmd.heatMode === 'boolean') dysonState.heatMode = cmd.heatMode;
+            if (typeof cmd.power === 'boolean') dysonState.isOn = cmd.power;
+            const dp = plugs.find((x) => x.name === 'Spina Dyson');
+            if (dp && cmd.heatMode === false) dp.powerW = 40;
+          }
+          return { ok: true };
+        }
+      },
+      evClimateHub: {
+        getUnifiedStatus: () => ({ wallbox: wbState }),
+        controlWallbox: async (action, value) => {
+          calls.wallbox.push({ action, value });
+          if (action === 'set_current') {
+            wbState.currentLimitA = value;
+            wallboxW = value * 230;
+          } else if (action === 'stop') {
+            wbState.isCharging = false;
+            wallboxW = 0;
+          } else if (action === 'start') {
+            wbState.isCharging = true;
+            wallboxW = (wbState.currentLimitA || 26) * 230;
+          }
+          return { success: true };
+        }
+      },
+      notifier: { send: async (msg) => { calls.notifier.push(msg); return { success: true }; } },
+      nestCaster: { speak: async (txt) => { calls.nest.push(txt); return { success: true }; } }
+    });
+
+    return {
+      svc,
+      calls,
+      plugs,
+      setIndoorW: (w) => { indoorW = w; },
+      setWallbox: (patch, w) => { Object.assign(wbState, patch); if (w !== undefined) wallboxW = w; }
+    };
+  };
+
+  // 1. Curva Tempo-Potenza: moderato 45s vs critico 15s + transizione dinamica
+  {
+    const h = makeV2Harness({ indoorW: 3450 });
+    const t0 = Date.parse('2026-12-18T14:00:00+01:00');
+
+    const w1 = await h.svc.evaluate(t0);
+    assert.equal(w1.action, 'waiting_persist');
+    assert.equal(w1.tier, 'moderate');
+    assert.equal(w1.persistMs, 45000);
+
+    const w2 = await h.svc.evaluate(t0 + 16_000);
+    assert.equal(w2.action, 'waiting_persist');
+    assert.equal(w2.tier, 'moderate');
+
+    const w3 = await h.svc.evaluate(t0 + 35_000);
+    assert.equal(w3.action, 'waiting_persist');
+
+    // Spunto PTC rientra a t0+36s -> nessun taglio
+    h.setIndoorW(2100);
+    const nom = await h.svc.evaluate(t0 + 36_000);
+    assert.equal(nom.action, 'nominal');
+    assert.equal(h.calls.dyson.length, 0);
+
+    // Resta a 3450W fino a 45s -> interviene
+    h.setIndoorW(3450);
+    await h.svc.evaluate(t0 + 40_000);
+    const shedMod = await h.svc.evaluate(t0 + 85_000);
+    assert.equal(shedMod.action, 'shed');
+    assert.equal(shedMod.event.overloadTier, 'moderate');
+
+    // Sovraccarico critico 4837W (>= 4000W) -> interviene a t0 + 15s
+    const hCrit = makeV2Harness({ indoorW: 4837 });
+    await hCrit.svc.evaluate(t0);
+    const wCrit = await hCrit.svc.evaluate(t0 + 10_000);
+    assert.equal(wCrit.tier, 'critical');
+    assert.equal(wCrit.persistMs, 15000);
+    const sCrit = await hCrit.svc.evaluate(t0 + 15_000);
+    assert.equal(sCrit.action, 'shed');
+    assert.equal(sCrit.event.overloadTier, 'critical');
+
+    // Transizione dinamica: parte 3450W (t0), sale a 4500W (t0+12s) -> scatta a t0+15s
+    const hDyn = makeV2Harness({ indoorW: 3450 });
+    await hDyn.svc.evaluate(t0);
+    hDyn.setIndoorW(4500);
+    await hDyn.svc.evaluate(t0 + 12_000);
+    const sDyn = await hDyn.svc.evaluate(t0 + 15_000);
+    assert.equal(sDyn.action, 'shed');
+    assert.equal(sDyn.event.overloadTier, 'critical');
+  }
+
+  // 2. Declassamento Dyson heat_off + verifica/retry MQTT senza mai spegnere Spina Dyson a caldo
+  {
+    const hOk = makeV2Harness({ indoorW: 4200 });
+    const t0 = Date.parse('2026-12-18T14:10:00+01:00');
+    await hOk.svc.evaluate(t0);
+    const res = await hOk.svc.evaluate(t0 + 15_000);
+    assert.equal(res.action, 'shed');
+    assert.deepEqual(hOk.calls.dyson[0], { heatMode: false });
+    assert.ok(hOk.calls.notifier.some((n) => n.title.includes('Declassamento Carico Automatico')));
+
+    // Dyson non risponde a MQTT: Spina Dyson resta a 2800W
+    const hFail = makeV2Harness({
+      indoorW: 4200,
+      ignoreDysonMqtt: true,
+      plugs: [
+        { name: 'Spina Dyson', isOn: true, powerW: 2800 },
+        { name: 'Presa cucina', isOn: true, powerW: 1400 }
+      ]
+    });
+    await hFail.svc.evaluate(t0);
+    await hFail.svc.evaluate(t0 + 15_000);
+    assert.equal(hFail.calls.dyson.length, 1);
+
+    // +16s: retry MQTT
+    await hFail.svc.evaluate(t0 + 31_000);
+    assert.equal(hFail.calls.dyson.length, 2, 'Dopo 15s+ deve ritentare sendControl({ heatMode: false })');
+    assert.deepEqual(hFail.calls.dyson[1], { heatMode: false });
+
+    // +32s: rilascia credito, invia warning e avvia nuova persistenza per il candidato successivo (Presa cucina), MAI Spina Dyson OFF
+    const waitNext = await hFail.svc.evaluate(t0 + 47_000);
+    assert.equal(waitNext.action, 'waiting_persist');
+    assert.ok(hFail.calls.notifier.some((n) => n.level === 'warning' && n.message.includes('Dyson non risponde')));
+    assert.equal(hFail.calls.meross.some((m) => m.name === 'Spina Dyson'), false, 'MAI spegnere Spina Dyson a caldo via Meross');
+    const nextRes = await hFail.svc.evaluate(t0 + 62_000);
+    assert.equal(nextRes.action, 'shed');
+    assert.equal(nextRes.event.deviceId, 'plug_cucina');
+  }
+
+  // 3. Wallbox ABB Dinamica Proattiva: throttle -> pause -> restore -> disconnect reset
+  {
+    const h = makeV2Harness({
+      indoorW: 1600,
+      wallboxW: 5980,
+      wbState: {
+        connected: true,
+        isConnected: true,
+        isCharging: true,
+        autoLoadBalance: true,
+        voltageV: 230,
+        phases: 1,
+        ratedCurrentA: 32,
+        currentLimitA: 26
+      }
+    });
+    const t0 = Date.parse('2026-12-18T14:20:00+01:00');
+    const r1 = await h.svc.evaluate(t0);
+    assert.equal(r1.action, 'wallbox_throttled');
+    assert.equal(r1.toAmps, 17);
+    assert.deepEqual(h.calls.wallbox[0], { action: 'set_current', value: 17 });
+    assert.equal(h.calls.dyson.length, 0, 'Nessun carico di casa deve essere spento');
+
+    // Casa sale a 4800W -> availableW = 6000 - 300 - 4800 = 900W (< 1380W / 6A) -> pausa wallbox e flusso prosegue su 3kW
+    h.setIndoorW(4800);
+    const r2 = await h.svc.evaluate(t0 + 12_000);
+    assert.equal(r2.action, 'waiting_persist', 'Con casa >= 3300W, dopo pausa wallbox il flusso prosegue per proteggere il 3kW');
+    assert.equal(h.svc.getStatus().wallboxBalance.pausedByShedding, true);
+    assert.ok(h.calls.wallbox.some((w) => w.action === 'stop'));
+
+    // Casa scende a 200W -> prima di 150s non ripristina
+    h.setIndoorW(200);
+    const rWait = await h.svc.evaluate(t0 + 100_000);
+    assert.equal(rWait.action, 'nominal');
+    assert.equal(h.svc.getStatus().wallboxBalance.pausedByShedding, true);
+
+    // Dopo 150s con 200W casa -> ripristina a 23A (start + set_current(23))
+    const rRest = await h.svc.evaluate(t0 + 260_000);
+    assert.equal(rRest.action, 'wallbox_restored');
+    assert.equal(rRest.toAmps, 23);
+    assert.ok(h.calls.wallbox.some((w) => w.action === 'set_current' && w.value === 23));
+    assert.ok(h.calls.wallbox.some((w) => w.action === 'start'));
+
+    // Con carico casa 0W e margine 0W, completa ripristino a 26A (fullyRestored: true)
+    h.svc.config.wallboxSafetyMarginW = 0;
+    h.setIndoorW(0);
+    await h.svc.evaluate(t0 + 265_000);
+    const rFull = await h.svc.evaluate(t0 + 420_000);
+    assert.equal(rFull.action, 'wallbox_restored');
+    assert.equal(rFull.toAmps, 26);
+    assert.equal(rFull.fullyRestored, true);
+
+    // Disconnect reset
+    h.svc.wallboxBalanceState.throttled = true;
+    h.setWallbox({ isConnected: false, isCharging: false }, 0);
+    await h.svc.evaluate(t0 + 300_000);
+    assert.equal(h.svc.wallboxBalanceState.throttled, false);
+    assert.equal(h.svc.wallboxBalanceState.lastAction, 'disconnected_reset');
+  }
+
+  // 4. Polling adattivo Wallbox & #244: stopPolling() pulisce _wallboxFastTimer
+  {
+    const hub = new EvClimateHub();
+    hub.syncAll = async () => {};
+    hub.startPolling();
+    assert.ok(hub._wallboxFastTimer, '_wallboxFastTimer deve essere creato in startPolling()');
+    hub.stopPolling();
+    assert.equal(hub._wallboxFastTimer, null, 'stopPolling() deve azzerare _wallboxFastTimer');
+  }
+
+  // 5. Resilienza WebSocket ABB: errore controlWallbox non blocca la protezione quadro casa 3 kW
+  {
+    const h = makeV2Harness({
+      indoorW: 4500,
+      wallboxW: 3000,
+      wbState: { connected: true, isConnected: true, isCharging: true, autoLoadBalance: true, currentLimitA: 13, ratedCurrentA: 32, voltageV: 230, phases: 1 }
+    });
+    h.svc.deps.evClimateHub.controlWallbox = async () => {
+      throw new Error('Timeout WebSocket ABB');
+    };
+    const t0 = 1_700_005_000_000;
+    const w1 = await h.svc.evaluate(t0);
+    assert.equal(w1.action, 'waiting_persist');
+    assert.equal(w1.tier, 'critical');
+    const s1 = await h.svc.evaluate(t0 + 15_000);
+    assert.equal(s1.action, 'shed');
+    assert.equal(s1.event.deviceId, 'dyson_hp11');
   }
 });
 

@@ -279,6 +279,18 @@ class EvClimateHub {
     if (this._pollingTimer) return;
     this._bootSyncTimer = setTimeout(() => this.syncAll().catch(() => {}), 1500);
     this._pollingTimer = setInterval(() => this.syncAll().catch(() => {}), 60000);
+    if (!this._wallboxFastTimer) {
+      this._wallboxFastTimer = setInterval(() => {
+        if (!this.wallboxState?.connected || !this.wallboxState?.isCharging) return;
+        let modReg = null;
+        try { modReg = require('./module-registry'); } catch (_) {}
+        if (modReg && !modReg.isEnabled('abb_wallbox')) return;
+        this._runSingleFlight('abbSync', () => this.syncAbbChargerSync()).catch(() => {});
+      }, 20000);
+      if (typeof this._wallboxFastTimer.unref === 'function') {
+        this._wallboxFastTimer.unref();
+      }
+    }
   }
 
   stopPolling() {
@@ -289,6 +301,10 @@ class EvClimateHub {
     if (this._pollingTimer) {
       clearInterval(this._pollingTimer);
       this._pollingTimer = null;
+    }
+    if (this._wallboxFastTimer) {
+      clearInterval(this._wallboxFastTimer);
+      this._wallboxFastTimer = null;
     }
   }
 

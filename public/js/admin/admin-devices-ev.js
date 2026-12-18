@@ -225,14 +225,22 @@ Object.assign(window.AdminManager.prototype, {
           </div>
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Taglio Casa 3kW (W)</label>
-            <input id="ls-cfg-indoor-shed-w" type="number" min="1000" max="6000" value="3000" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+            <input id="ls-cfg-indoor-shed-w" type="number" min="1000" max="6000" value="3300" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Soglia Critica 3kW (W)</label>
+            <input id="ls-cfg-critical-shed-w" type="number" min="1500" max="8000" value="4000" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Taglio Generale 6kW (W)</label>
-            <input id="ls-cfg-main-shed-w" type="number" min="2000" max="10000" value="5600" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+            <input id="ls-cfg-main-shed-w" type="number" min="2000" max="10000" value="6000" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
           <div>
-            <label class="block text-[11px] text-slate-400 mb-1">Anti-spunto (s)</label>
+            <label class="block text-[11px] text-slate-400 mb-1">Tolleranza moderata (s)</label>
+            <input id="ls-cfg-moderate-persist-s" type="number" min="5" max="300" value="45" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Anti-spunto critico (s)</label>
             <input id="ls-cfg-persist-s" type="number" min="0" max="120" value="15" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
           <div>
@@ -243,12 +251,23 @@ Object.assign(window.AdminManager.prototype, {
             <label class="block text-[11px] text-slate-400 mb-1">Soglia minima (W)</label>
             <input id="ls-cfg-min-w" type="number" min="10" max="1000" value="80" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Stacco Dyson</label>
+            <select id="ls-cfg-dyson-mode" class="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs">
+              <option value="heat_off">Solo Riscaldamento (Purificazione ON)</option>
+              <option value="power_off">Spegnimento Totale</option>
+            </select>
+          </div>
         </div>
 
         <div class="flex items-center flex-wrap gap-5 text-xs text-slate-300">
           <label class="inline-flex items-center gap-2 cursor-pointer">
             <input id="ls-cfg-enabled" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
             <span class="font-semibold text-white">Attivo</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input id="ls-cfg-thermal-curve" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+            <span>Curva Tempo–Potenza (anti-spunto PTC)</span>
           </label>
           <label class="inline-flex items-center gap-2 cursor-pointer">
             <input id="ls-cfg-dryrun" type="checkbox" class="rounded border-slate-600 bg-slate-950" />
@@ -264,6 +283,30 @@ Object.assign(window.AdminManager.prototype, {
             <span>alle h</span>
             <input id="ls-cfg-nest-end-h" type="number" min="0" max="23" value="20" class="w-14 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-center" />
             <span class="text-slate-500">(notte silenzioso)</span>
+          </div>
+        </div>
+
+        <div class="rounded-xl bg-slate-900/60 border border-cyan-500/20 p-3.5 space-y-2.5 text-xs">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div class="flex items-center gap-2">
+              <i class="fa-solid fa-charging-station text-cyan-400"></i>
+              <span class="font-bold text-cyan-300">Wallbox ABB Dinamica Proattiva (Casa → Auto)</span>
+            </div>
+            <span id="ls-wb-balance-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">Normale</span>
+          </div>
+          <div class="flex items-center flex-wrap gap-4 text-slate-300">
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input id="ls-cfg-wb-proactive" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+              <span>Bilanciamento Proattivo Wallbox</span>
+            </label>
+            <div class="inline-flex items-center gap-1.5 text-[11px]">
+              <span class="text-slate-400">Max Ampere:</span>
+              <input id="ls-cfg-wb-max-a" type="number" min="6" max="32" value="26" class="w-16 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-cyan-300 font-mono text-center" />
+            </div>
+            <div class="inline-flex items-center gap-1.5 text-[11px]">
+              <span class="text-slate-400">Attesa Ripristino (s):</span>
+              <input id="ls-cfg-wb-restore-s" type="number" min="15" max="900" value="150" class="w-16 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-emerald-300 font-mono text-center" />
+            </div>
           </div>
         </div>
 
@@ -1352,16 +1395,38 @@ window.loadLoadSheddingPanel = async function() {
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
     const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
     setVal('ls-cfg-warning-w', cfg.indoorWarningW ?? 2800);
-    setVal('ls-cfg-indoor-shed-w', cfg.indoorShedW ?? 3000);
-    setVal('ls-cfg-main-shed-w', cfg.mainBreakerShedW ?? 5600);
+    setVal('ls-cfg-indoor-shed-w', cfg.indoorShedW ?? 3300);
+    setVal('ls-cfg-critical-shed-w', cfg.indoorCriticalShedW ?? 4000);
+    setVal('ls-cfg-main-shed-w', cfg.mainBreakerShedW ?? 6000);
+    setVal('ls-cfg-moderate-persist-s', cfg.moderatePersistSeconds ?? 45);
     setVal('ls-cfg-persist-s', cfg.persistSeconds ?? 15);
     setVal('ls-cfg-cooldown-s', cfg.cooldownBetweenShedsSeconds ?? 20);
     setVal('ls-cfg-min-w', cfg.minDevicePowerW ?? 80);
+    setVal('ls-cfg-dyson-mode', cfg.dysonShedMode || 'heat_off');
     setChk('ls-cfg-enabled', cfg.enabled !== false);
+    setChk('ls-cfg-thermal-curve', cfg.useThermalCurve !== false);
     setChk('ls-cfg-dryrun', Boolean(cfg.dryRun));
     setChk('ls-cfg-nest', cfg.announceOnNest !== false);
     setVal('ls-cfg-nest-start-h', cfg.nestActiveStartHour ?? 8);
     setVal('ls-cfg-nest-end-h', cfg.nestActiveEndHour ?? 20);
+    setChk('ls-cfg-wb-proactive', cfg.wallboxProactiveBalance !== false);
+    setVal('ls-cfg-wb-max-a', cfg.wallboxMaxAmps ?? 26);
+    setVal('ls-cfg-wb-restore-s', cfg.wallboxRestoreHoldSeconds ?? 150);
+
+    const wbBadge = document.getElementById('ls-wb-balance-badge');
+    if (wbBadge) {
+      const wb = st.wallboxBalance || {};
+      if (wb.pausedByShedding) {
+        wbBadge.textContent = 'In pausa per casa';
+        wbBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30';
+      } else if (wb.throttled && wb.appliedAmps) {
+        wbBadge.textContent = `Modulata a ${wb.appliedAmps}A`;
+        wbBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30';
+      } else {
+        wbBadge.textContent = 'Normale';
+        wbBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+      }
+    }
 
     window.renderLoadSheddingPriorityList();
 
@@ -1388,18 +1453,26 @@ window.loadLoadSheddingPanel = async function() {
 window.saveLoadSheddingConfig = async function() {
   const num = (id, fb) => Number(document.getElementById(id)?.value ?? fb);
   const chk = (id) => Boolean(document.getElementById(id)?.checked);
+  const str = (id, fb) => String(document.getElementById(id)?.value ?? fb);
   const payload = {
     enabled: chk('ls-cfg-enabled'),
     dryRun: chk('ls-cfg-dryrun'),
+    useThermalCurve: chk('ls-cfg-thermal-curve'),
+    dysonShedMode: str('ls-cfg-dyson-mode', 'heat_off'),
     announceOnNest: chk('ls-cfg-nest'),
     nestActiveStartHour: num('ls-cfg-nest-start-h', 8),
     nestActiveEndHour: num('ls-cfg-nest-end-h', 20),
     indoorWarningW: num('ls-cfg-warning-w', 2800),
-    indoorShedW: num('ls-cfg-indoor-shed-w', 3000),
-    mainBreakerShedW: num('ls-cfg-main-shed-w', 5600),
+    indoorShedW: num('ls-cfg-indoor-shed-w', 3300),
+    indoorCriticalShedW: num('ls-cfg-critical-shed-w', 4000),
+    mainBreakerShedW: num('ls-cfg-main-shed-w', 6000),
+    moderatePersistSeconds: num('ls-cfg-moderate-persist-s', 45),
     persistSeconds: num('ls-cfg-persist-s', 15),
     cooldownBetweenShedsSeconds: num('ls-cfg-cooldown-s', 20),
     minDevicePowerW: num('ls-cfg-min-w', 80),
+    wallboxProactiveBalance: chk('ls-cfg-wb-proactive'),
+    wallboxMaxAmps: num('ls-cfg-wb-max-a', 26),
+    wallboxRestoreHoldSeconds: num('ls-cfg-wb-restore-s', 150),
     priorityList: window._lsStateCache?.config?.priorityList
   };
   try {
