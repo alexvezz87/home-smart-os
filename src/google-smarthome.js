@@ -979,7 +979,47 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
               ? [{
                   id: 'dyson-hp11',
                   type: 'action.devices.types.AIRPURIFIER',
-                  traits: ['action.devices.traits.OnOff'],
+                  traits: [
+                    'action.devices.traits.OnOff',
+                    'action.devices.traits.TemperatureSetting',
+                    'action.devices.traits.FanSpeed',
+                    'action.devices.traits.Modes'
+                  ],
+                  attributes: {
+                    availableThermostatModes: ['off', 'heat', 'fan-only', 'auto'],
+                    thermostatTemperatureUnit: 'C',
+                    thermostatTemperatureRange: { minThresholdCelsius: 1, maxThresholdCelsius: 37 },
+                    availableFanSpeeds: {
+                      speeds: [
+                        { speed_name: 'low', speed_values: [{ speed_synonym: ['bassa', 'minima', '1'], lang: 'it' }] },
+                        { speed_name: 'medium', speed_values: [{ speed_synonym: ['media', '5'], lang: 'it' }] },
+                        { speed_name: 'high', speed_values: [{ speed_synonym: ['alta', '8'], lang: 'it' }] },
+                        { speed_name: 'max', speed_values: [{ speed_synonym: ['massima', '10'], lang: 'it' }] }
+                      ],
+                      ordered: true
+                    },
+                    supportsFanSpeedPercent: true,
+                    availableModes: [
+                      {
+                        name: 'night',
+                        name_values: [{ name_synonym: ['modalità notte', 'notte'], lang: 'it' }],
+                        settings: [
+                          { setting_name: 'on', setting_values: [{ setting_synonym: ['attiva', 'on', 'accesa'], lang: 'it' }] },
+                          { setting_name: 'off', setting_values: [{ setting_synonym: ['disattiva', 'off', 'spenta'], lang: 'it' }] }
+                        ],
+                        ordered: false
+                      },
+                      {
+                        name: 'oscillation',
+                        name_values: [{ name_synonym: ['oscillazione', 'oscilla'], lang: 'it' }],
+                        settings: [
+                          { setting_name: 'on', setting_values: [{ setting_synonym: ['attiva', 'on', 'accesa'], lang: 'it' }] },
+                          { setting_name: 'off', setting_values: [{ setting_synonym: ['disattiva', 'off', 'spenta'], lang: 'it' }] }
+                        ],
+                        ordered: false
+                      }
+                    ]
+                  },
                   name: {
                     defaultNames: ['Dyson HP11'],
                     name: 'Purificatore Dyson',
@@ -1093,9 +1133,11 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
           const plugOff = this.powerDependencies?.isParentPlugOff?.('Spina Dyson');
           const st = this.dysonPurifier?.getStatus?.() || {};
           devicesMap[id] = {
-            online: plugOff ? true : Boolean(st.mqttConnected || st.online || st.configured),
             status: 'SUCCESS',
-            on: plugOff ? false : Boolean(st.isOn)
+            ...this._buildDysonGoogleStates(st, {
+              online: plugOff ? true : Boolean(st.mqttConnected || st.online || st.configured),
+              on: plugOff ? false : Boolean(st.isOn)
+            })
           };
           continue;
         }
@@ -1259,7 +1301,35 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   actor: 'google-smarthome'
                 });
                 if (guard && guard.allowed === false) {
-                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'functionNotSupported' });
+                  if (cmd === 'action.devices.commands.SetFanSpeed') {
+              if (devId === 'dyson-hp11') {
+                let speed = 5;
+                if (exec?.params?.fanSpeedPercent !== undefined && Number.isFinite(Number(exec.params.fanSpeedPercent))) {
+                  speed = Math.max(1, Math.min(10, Math.round(Number(exec.params.fanSpeedPercent) / 10)));
+                } else if (exec?.params?.fanSpeed) {
+                  speed = { low: 2, medium: 5, high: 8, max: 10 }[String(exec.params.fanSpeed).toLowerCase()] || 5;
+                }
+                commandResults.push(await this._executeDysonSmartHome(devId, { power: true, speed }));
+                continue;
+              }
+              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
+              continue;
+            }
+
+            if (cmd === 'action.devices.commands.SetModes') {
+              if (devId === 'dyson-hp11') {
+                const settings = exec?.params?.updateModeSettings || {};
+                const patch = {};
+                if (settings.night !== undefined) patch.nightMode = String(settings.night).toLowerCase() === 'on';
+                if (settings.oscillation !== undefined) patch.oscillation = String(settings.oscillation).toLowerCase() === 'on';
+                commandResults.push(await this._executeDysonSmartHome(devId, patch));
+                continue;
+              }
+              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
+              continue;
+            }
+
+            commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'functionNotSupported' });
                   continue;
                 }
                 const volvoStatus = typeof this.evClimateHub?.getUnifiedStatus === 'function'
@@ -1439,21 +1509,8 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
 
               if (devId === 'dyson-hp11') {
                 const turnOn = Boolean(exec?.params?.on);
-                const runDyson = (power) => (typeof this.dysonPurifier?.sendControl === 'function'
-                  ? this.dysonPurifier.sendControl({ power })
-                  : this.dysonPurifier.control({ power }));
-                if (turnOn) {
-                  await this.powerDependencies.ensurePoweredAndRun({
-                    targetKey: 'dyson',
-                    pin: 13,
-                    isReadyFn: () => Boolean(this.dysonPurifier?.getStatus?.()?.mqttConnected || this.dysonPurifier?.getStatus?.()?.online),
-                    actionFn: () => runDyson(true),
-                    source: 'google-smarthome'
-                  });
-                } else {
-                  await runDyson(false);
-                }
-                commandResults.push({ ids: [devId], status: 'SUCCESS', states: { online: true, on: turnOn } });
+                const res = await this._executeDysonSmartHome(devId, { power: turnOn });
+                commandResults.push(res);
                 continue;
               }
 
@@ -1599,6 +1656,16 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
             }
 
             if (cmd === 'action.devices.commands.ThermostatTemperatureSetpoint') {
+              if (devId === 'dyson-hp11') {
+                const rawTemp = Number(exec?.params?.thermostatTemperatureSetpoint);
+                if (!Number.isFinite(rawTemp)) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'protocolError' });
+                  continue;
+                }
+                const targetTempC = Math.min(37, Math.max(1, Math.round(rawTemp)));
+                commandResults.push(await this._executeDysonSmartHome(devId, { power: true, heatMode: true, targetTempC }));
+                continue;
+              }
               const haierDev = this._getHaierGoogleDevices().find((h) => h.id === devId);
               if (haierDev) {
                 const haierUnits = Array.isArray(this.haierAc?.getStatus?.()?.units) ? this.haierAc.getStatus().units : [];
@@ -1686,6 +1753,20 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
             }
 
             if (cmd === 'action.devices.commands.ThermostatSetMode') {
+              if (devId === 'dyson-hp11') {
+                const reqMode = String(exec?.params?.thermostatMode || '').toLowerCase();
+                let patch = null;
+                if (reqMode === 'off') patch = { power: false };
+                else if (reqMode === 'heat') patch = { power: true, heatMode: true };
+                else if (reqMode === 'fan-only') patch = { power: true, heatMode: false };
+                else if (reqMode === 'auto') patch = { power: true, auto: true, heatMode: false };
+                if (!patch) {
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'notSupported' });
+                  continue;
+                }
+                commandResults.push(await this._executeDysonSmartHome(devId, patch));
+                continue;
+              }
               const haierDev = this._getHaierGoogleDevices().find((h) => h.id === devId);
               if (haierDev) {
                 const haierUnits = Array.isArray(this.haierAc?.getStatus?.()?.units) ? this.haierAc.getStatus().units : [];
@@ -1820,6 +1901,34 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
               continue;
             }
 
+            if (cmd === 'action.devices.commands.SetFanSpeed') {
+              if (devId === 'dyson-hp11') {
+                let speed = 5;
+                if (exec?.params?.fanSpeedPercent !== undefined && Number.isFinite(Number(exec.params.fanSpeedPercent))) {
+                  speed = Math.max(1, Math.min(10, Math.round(Number(exec.params.fanSpeedPercent) / 10)));
+                } else if (exec?.params?.fanSpeed) {
+                  speed = { low: 2, medium: 5, high: 8, max: 10 }[String(exec.params.fanSpeed).toLowerCase()] || 5;
+                }
+                commandResults.push(await this._executeDysonSmartHome(devId, { power: true, speed }));
+                continue;
+              }
+              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
+              continue;
+            }
+
+            if (cmd === 'action.devices.commands.SetModes') {
+              if (devId === 'dyson-hp11') {
+                const settings = exec?.params?.updateModeSettings || {};
+                const patch = {};
+                if (settings.night !== undefined) patch.nightMode = String(settings.night).toLowerCase() === 'on';
+                if (settings.oscillation !== undefined) patch.oscillation = String(settings.oscillation).toLowerCase() === 'on';
+                commandResults.push(await this._executeDysonSmartHome(devId, patch));
+                continue;
+              }
+              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
+              continue;
+            }
+
             commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'functionNotSupported' });
           }
         }
@@ -1843,6 +1952,64 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
     }
 
     return { requestId, payload: { errorCode: 'notSupported' } };
+  }
+
+  _buildDysonGoogleStates(st = {}, override = {}) {
+    const on = override.on !== undefined ? Boolean(override.on) : Boolean(st.isOn);
+    const online = override.online !== undefined ? Boolean(override.online) : Boolean(st.mqttConnected || st.online || st.configured);
+    const speedNum = typeof st.speed === 'number' ? st.speed : null;
+    const currentFanSpeedSetting = speedNum === null
+      ? 'medium'
+      : (speedNum <= 3 ? 'low' : (speedNum <= 6 ? 'medium' : (speedNum <= 8 ? 'high' : 'max')));
+    const currentFanSpeedPercent = speedNum !== null ? Math.min(100, Math.max(10, speedNum * 10)) : 50;
+    const thermostatMode = !on ? 'off' : (st.heatMode ? 'heat' : (st.autoMode ? 'auto' : 'fan-only'));
+    return {
+      online,
+      on,
+      thermostatMode,
+      thermostatTemperatureSetpoint: Number.isFinite(Number(st.targetTempC)) ? Number(st.targetTempC) : 22,
+      ...(Number.isFinite(Number(st.temperatureC)) ? { thermostatTemperatureAmbient: Number(st.temperatureC) } : {}),
+      currentFanSpeedSetting,
+      currentFanSpeedPercent,
+      currentModeSettings: {
+        night: st.nightMode ? 'on' : 'off',
+        oscillation: st.oscillation ? 'on' : 'off'
+      }
+    };
+  }
+
+  async _executeDysonSmartHome(devId, cmdPatch = {}) {
+    const runDyson = (patch) => (typeof this.dysonPurifier?.sendControl === 'function'
+      ? this.dysonPurifier.sendControl(patch)
+      : this.dysonPurifier.control(patch));
+    try {
+      let ctrlRes = null;
+      if (cmdPatch.power === false) {
+        ctrlRes = await runDyson(cmdPatch);
+      } else if (this.powerDependencies?.ensurePoweredAndRun) {
+        ctrlRes = await this.powerDependencies.ensurePoweredAndRun({
+          targetKey: 'dyson',
+          pin: 13,
+          isReadyFn: () => Boolean(this.dysonPurifier?.getStatus?.()?.mqttConnected || this.dysonPurifier?.getStatus?.()?.online),
+          actionFn: () => runDyson(cmdPatch),
+          source: 'google-smarthome'
+        });
+      } else {
+        ctrlRes = await runDyson(cmdPatch);
+      }
+      const st = ctrlRes?.status || this.dysonPurifier?.getStatus?.() || {};
+      return {
+        ids: [devId],
+        status: 'SUCCESS',
+        states: this._buildDysonGoogleStates(st, { online: true })
+      };
+    } catch (_) {
+      return {
+        ids: [devId],
+        status: 'ERROR',
+        errorCode: 'offline'
+      };
+    }
   }
 }
 

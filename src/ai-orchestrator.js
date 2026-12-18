@@ -224,7 +224,7 @@ class AIOrchestrator {
       { name: 'controlHaierAc', spec: 'controlHaierAc: { unit: "salone"|"cameretta", power: boolean, mode: "heat"|"cool"|"dry"|"fan"|"auto", targetTemperature: number, fanSpeed: "auto"|"min"|"mid"|"max", quiet: boolean, swing: boolean|"vertical"|"off" }' },
       { name: 'controlCinemaAndSyncBox', spec: 'controlCinemaAndSyncBox: { action: "cinema_on"|"cinema_off"|"sync_start"|"sync_stop"|"set_mode", mode: "video"|"music"|"game", intensity: "subtle"|"moderate"|"high"|"intense", hdmiSource: "input1"|"input2"|"input3"|"input4" }' },
       { name: 'controlSoundbar', spec: 'controlSoundbar: { power: boolean, volumePct: number, muted: boolean, stopCast: boolean, soundMode: "standard"|"surround"|"game"|"adaptive sound", inputSource: string, nightMode: boolean, voiceEnhancement: boolean, wooferLevel: number, profile: "cinema"|"night"|"standard" }' },
-      { name: 'controlDyson', spec: 'controlDyson: { power: boolean, autoMode: boolean, nightMode: boolean, speed: number, oscillation: boolean }' },
+      { name: 'controlDyson', spec: 'controlDyson: { power: boolean, autoMode: boolean, nightMode: boolean, speed: number, oscillation: boolean, heatMode: boolean, targetTempC: number, airflowDirection: "front"|"diffused", oscillationAngle: 45|90|180|350, sleepTimerMin: number }' },
       { name: 'controlMerossPlug', spec: 'controlMerossPlug: { name: string, on: boolean }' },
       { name: 'triggerComfortBoost', spec: 'triggerComfortBoost: { intent: "cold"|"hot", room: string, deltaC: number }' },
       { name: 'controlSpatialZone', spec: 'controlSpatialZone: { zoneId: "cinema_tv"|"angolo_lettura"|"isola_divano"|"lato_cinzia"|"lato_alex"|"studio_focus", chandelier: "giunone"|"eglo", chandelierMode: "off"|"eco1"|"eco2"|"full" }' },
@@ -600,6 +600,20 @@ class AIOrchestrator {
       const dyson = this._dep('dysonPurifier', './dyson-purifier');
       const powerDeps = this._dep('powerDependencies', './power-dependencies');
       const runDyson = async () => {
+        if (typeof dyson.sendControl === 'function') {
+          const patch = {};
+          if (typeof args.power === 'boolean') patch.power = args.power;
+          if (typeof args.autoMode === 'boolean') patch.auto = args.autoMode;
+          if (typeof args.nightMode === 'boolean') patch.nightMode = args.nightMode;
+          if (args.speed !== undefined) patch.speed = Number(args.speed);
+          if (typeof args.oscillation === 'boolean') patch.oscillation = args.oscillation;
+          if (typeof args.heatMode === 'boolean') patch.heatMode = args.heatMode;
+          if (args.targetTempC !== undefined && Number.isFinite(Number(args.targetTempC))) patch.targetTempC = Number(args.targetTempC);
+          if (args.airflowDirection === 'front' || args.airflowDirection === 'diffused') patch.airflowDirection = args.airflowDirection;
+          if (args.oscillationAngle !== undefined && Number.isFinite(Number(args.oscillationAngle))) patch.oscillationAngle = Number(args.oscillationAngle);
+          if (args.sleepTimerMin !== undefined) patch.sleepTimerMin = args.sleepTimerMin;
+          return [await dyson.sendControl(patch)];
+        }
         const results = [];
         if (typeof args.power === 'boolean' && typeof dyson.setPower === 'function') results.push(await dyson.setPower(args.power));
         if (typeof args.autoMode === 'boolean' && typeof dyson.setAutoMode === 'function') results.push(await dyson.setAutoMode(args.autoMode));
@@ -608,7 +622,7 @@ class AIOrchestrator {
         if (typeof args.oscillation === 'boolean' && typeof dyson.setOscillation === 'function') results.push(await dyson.setOscillation(args.oscillation));
         return results;
       };
-      if (args.power === true && typeof powerDeps?.ensurePoweredAndRun === 'function') {
+      if ((args.power === true || args.heatMode === true) && typeof powerDeps?.ensurePoweredAndRun === 'function') {
         const depRes = await powerDeps.ensurePoweredAndRun({
           pin: 13,
           targetKey: 'dyson',
