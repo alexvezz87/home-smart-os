@@ -697,6 +697,14 @@ Object.assign(window.AdminManager.prototype, {
               <span>Finestra porta Shelly ↔ Wi-Fi (s):</span>
               <input id="admin-nest-welcome-door-window-sec" type="number" min="0" max="120" value="${Math.round(Number(cfg.welcomeDoorWindowMs ?? 20000) / 1000)}" class="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white" />
             </div>
+            <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+              <input id="admin-nest-welcome-require-door-and-camera" type="checkbox" ${cfg.welcomeRequireDoorAndCamera !== false ? 'checked' : ''} class="rounded border-slate-600 bg-slate-900" />
+              <span>Richiedi sequenza Porta Shelly + Persona in Salone (AND)</span>
+            </label>
+            <div class="flex items-center gap-2 flex-wrap text-xs text-slate-200">
+              <span>Finestra Porta → Telecamera (s):</span>
+              <input id="admin-nest-welcome-door-camera-window-sec" type="number" min="10" max="300" value="${Math.round(Number(cfg.welcomeDoorCameraWindowMs ?? 90000) / 1000)}" class="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white" />
+            </div>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-[11px]">
             <span class="px-2 py-0.5 rounded-full ${cfg.welcomeCameraPrivacyMode ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'}">
@@ -797,6 +805,8 @@ Object.assign(window.AdminManager.prototype, {
       welcomeActiveEndHour: Number(document.getElementById('admin-nest-welcome-end-hour')?.value ?? 20),
       welcomeDebugNotificationsEnabled: Boolean(document.getElementById('admin-nest-welcome-debug-notifications')?.checked),
       welcomeDoorWindowMs: Math.max(0, Math.min(120, Number(document.getElementById('admin-nest-welcome-door-window-sec')?.value ?? 20))) * 1000,
+      welcomeRequireDoorAndCamera: Boolean(document.getElementById('admin-nest-welcome-require-door-and-camera')?.checked),
+      welcomeDoorCameraWindowMs: Math.max(10, Math.min(300, Number(document.getElementById('admin-nest-welcome-door-camera-window-sec')?.value ?? 90))) * 1000,
       ttsEngine: ttsEngine === 'google_classic' ? 'google_classic' : 'gemini',
       ...(voiceName ? { voiceName } : {}),
       voiceStyle
