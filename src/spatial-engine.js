@@ -1844,11 +1844,13 @@ class SpatialEngine {
         );
         clone.cableConnected = Boolean(
           volvo.cableConnected ||
-            (rawConn && !String(rawConn).toUpperCase().includes('DISCONNECT'))
+            (rawConn && String(rawConn).toUpperCase().includes('CONNECT') && !String(rawConn).toUpperCase().includes('DISCONNECT'))
         );
+        const rawChargingUpper = String(rawCharging).toUpperCase();
         clone.isCharging = Boolean(
           volvo.isCharging ||
-            String(rawCharging).toUpperCase().includes('CHARGING')
+            rawChargingUpper === 'CHARGING' ||
+            (rawChargingUpper.includes('CHARGING') && !rawChargingUpper.includes('DISCHARGING') && !rawChargingUpper.includes('NOT_CHARGING'))
         );
         clone.engineStatus = volvo.engineStatus || null;
         clone.isDriving = Boolean(volvo.isDriving);

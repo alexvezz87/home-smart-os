@@ -16554,6 +16554,28 @@ test('#228 Grafica Volvo EX30 a 3 stati, Top-Down EX30 e telemetria marcia/casa'
   assert.strictEqual(sParkedUnknown.vehicleState, 'parked');
   assert.strictEqual(sParkedUnknown.isAtHome, null);
 
+  // 2g-bis. Regressione Code Review: DISCHARGING / NOT_CHARGING / UNSPECIFIED non devono generare falsi positivi
+  const sDischarging = evHub._computeVolvoDerivedState(
+    { engineStatus: 'RUNNING', chargingStatus: 'DISCHARGING', chargerConnectionStatus: 'UNSPECIFIED', odometerKm: 1005, location: { latitude: 45.05, longitude: 9.05 } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1005 },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sDischarging.isCharging, false);
+  assert.strictEqual(sDischarging.cableConnected, false);
+  assert.strictEqual(sDischarging.isDriving, true);
+  assert.strictEqual(sDischarging.vehicleState, 'driving');
+
+  const sNotCharging = evHub._computeVolvoDerivedState(
+    { engineStatus: 'STOPPED', chargingStatus: 'NOT_CHARGING', chargerConnectionStatus: 'UNSPECIFIED', odometerKm: 1005, location: { latitude: fakeHomeLat, longitude: fakeHomeLon } },
+    { isCharging: false, isConnected: false },
+    { odometerKm: 1005 },
+    { homeLat: fakeHomeLat, homeLon: fakeHomeLon, now: 1000000 }
+  );
+  assert.strictEqual(sNotCharging.isCharging, false);
+  assert.strictEqual(sNotCharging.cableConnected, false);
+  assert.strictEqual(sNotCharging.vehicleState, 'parked');
+
   // 2h. Provider Volvo include /engine-status e polling adattivo su isDriving
   const providerSrc = fs.readFileSync(path.join(root, 'src/providers/volvo-ex30.provider.js'), 'utf8');
   assert.ok(providerSrc.includes('/engine-status'), 'volvo-ex30.provider.js deve chiamare /engine-status');

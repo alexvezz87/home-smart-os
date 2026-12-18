@@ -122,13 +122,14 @@ module.exports = {
 
     const isCharging = Boolean(
       wallbox?.isCharging ||
-      chargingStatusUpper.includes('CHARGING') ||
+      chargingStatusUpper === 'CHARGING' ||
+      (chargingStatusUpper.includes('CHARGING') && !chargingStatusUpper.includes('DISCHARGING') && !chargingStatusUpper.includes('NOT_CHARGING')) ||
       (Number(volvo.chargingPowerW) > 100)
     );
     const cableConnected = Boolean(
       wallbox?.isConnected ||
       wallbox?.isCharging ||
-      (chargerConnUpper && !chargerConnUpper.includes('DISCONNECT'))
+      (chargerConnUpper.includes('CONNECT') && !chargerConnUpper.includes('DISCONNECT'))
     );
 
     let lastMotionAt = prevState?.lastMotionAt || null;

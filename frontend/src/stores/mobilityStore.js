@@ -164,9 +164,13 @@ export const useMobilityStore = defineStore('mobility', {
       }
       const chargingUpper = String(v.chargingStatus || '').toUpperCase();
       const connUpper = String(v.chargerConnectionStatus || '').toUpperCase();
-      if (chargingUpper.includes('CHARGING') || Number(v.chargingPowerW) > 100) return 'charging';
+      if (
+        chargingUpper === 'CHARGING' ||
+        (chargingUpper.includes('CHARGING') && !chargingUpper.includes('DISCHARGING') && !chargingUpper.includes('NOT_CHARGING')) ||
+        Number(v.chargingPowerW) > 100
+      ) return 'charging';
       if (v.isDriving || String(v.engineStatus || '').toUpperCase() === 'RUNNING') return 'driving';
-      if (w.isConnected || (connUpper && !connUpper.includes('DISCONNECT'))) return 'plugged';
+      if (w.isConnected || (connUpper.includes('CONNECT') && !connUpper.includes('DISCONNECT'))) return 'plugged';
       return 'parked';
     },
 

@@ -627,38 +627,6 @@ function tabSubtitle(id) {
                         <path d="M182 148 Q196 180 182 212" fill="none" stroke="#fb7185" stroke-width="2.5" stroke-linecap="round" opacity="0.85" />
                       </g>
 
-                      <!-- Cavo Type 2 lato posteriore sinistro (stato charging / plugged) -->
-                      <g v-if="isChargingOrPlugged">
-                        <path
-                          d="M44 252 C24 252, 16 266, 16 292 C16 312, 8 320, 4 326"
-                          fill="none"
-                          :stroke="isChargingState ? '#10b981' : '#22d3ee'"
-                          stroke-width="4"
-                          stroke-linecap="round"
-                          stroke-opacity="0.45"
-                        />
-                        <path
-                          v-if="isChargingState"
-                          d="M44 252 C24 252, 16 266, 16 292 C16 312, 8 320, 4 326"
-                          fill="none"
-                          stroke="#34d399"
-                          stroke-width="2.5"
-                          stroke-linecap="round"
-                          stroke-dasharray="8 14"
-                          class="ex30-top-cable-flow"
-                        />
-                        <rect
-                          x="36"
-                          y="245"
-                          width="10"
-                          height="14"
-                          rx="2.5"
-                          :fill="isChargingState ? '#10b981' : '#22d3ee'"
-                          :stroke="isChargingState ? '#6ee7b7' : '#67e8f9'"
-                          stroke-width="1"
-                        />
-                      </g>
-
                       <!-- Ombra suolo morbida -->
                       <ellipse cx="100" cy="182" rx="68" ry="152" fill="#020617" opacity="0.5" />
 
@@ -678,6 +646,38 @@ function tabSubtitle(id) {
 
                       <!-- Sportellino ricarica chiuso (se non collegato) -->
                       <line v-if="!isChargingOrPlugged" x1="40" y1="244" x2="40" y2="262" stroke="#475569" stroke-width="1.6" stroke-linecap="round" />
+
+                      <!-- Cavo Type 2 lato posteriore sinistro (sopra carrozzeria/ruota) -->
+                      <g v-if="isChargingOrPlugged">
+                        <path
+                          d="M42 243 C22 243, 14 258, 14 288 C14 310, 8 320, 4 326"
+                          fill="none"
+                          :stroke="isChargingState ? '#10b981' : '#22d3ee'"
+                          stroke-width="4"
+                          stroke-linecap="round"
+                          stroke-opacity="0.45"
+                        />
+                        <path
+                          v-if="isChargingState"
+                          d="M42 243 C22 243, 14 258, 14 288 C14 310, 8 320, 4 326"
+                          fill="none"
+                          stroke="#34d399"
+                          stroke-width="2.5"
+                          stroke-linecap="round"
+                          stroke-dasharray="8 14"
+                          class="ex30-top-cable-flow"
+                        />
+                        <rect
+                          x="35"
+                          y="236"
+                          width="11"
+                          height="14"
+                          rx="2.5"
+                          :fill="isChargingState ? '#10b981' : '#22d3ee'"
+                          :stroke="isChargingState ? '#6ee7b7' : '#67e8f9'"
+                          stroke-width="1"
+                        />
+                      </g>
 
                       <!-- Cofano scolpito EX30 con nervature minimal scandinave -->
                       <path

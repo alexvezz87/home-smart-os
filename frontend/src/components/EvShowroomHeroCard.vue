@@ -61,13 +61,21 @@ const evData = computed(() => {
   const rangeKm = evPin.rangeKm ?? v.electricRangeKm ?? v.rangeKm ?? null;
   const odometerKm = evPin.odometerKm ?? v.odometerKm ?? null;
   const isClimateOn = Boolean(evPin.isClimateOn ?? v.climatizationActive);
-  const isCharging = Boolean(evPin.isCharging || wbPin.isCharging || w.isCharging || String(v.chargingStatus || '').toUpperCase().includes('CHARGING'));
+  const chargingUpper = String(v.chargingStatus || '').toUpperCase();
+  const connUpper = String(v.chargerConnectionStatus || '').toUpperCase();
+  const isCharging = Boolean(
+    evPin.isCharging ||
+    wbPin.isCharging ||
+    w.isCharging ||
+    chargingUpper === 'CHARGING' ||
+    (chargingUpper.includes('CHARGING') && !chargingUpper.includes('DISCHARGING') && !chargingUpper.includes('NOT_CHARGING'))
+  );
   const cablePlugged = Boolean(
     evPin.cableConnected ||
     wbPin.cablePlugged ||
     w.isConnected ||
     isCharging ||
-    (v.chargerConnectionStatus && !String(v.chargerConnectionStatus).toUpperCase().includes('DISCONNECT'))
+    (connUpper.includes('CONNECT') && !connUpper.includes('DISCONNECT'))
   );
   const isDriving = Boolean(
     !isCharging &&
@@ -336,7 +344,7 @@ function openMobility() {
       <!-- Colonna Centrale: Palco Showroom Auto a 3 Stati + Switcher Anteprima -->
       <div class="lg:col-span-5 flex flex-col items-center justify-center gap-2.5">
         <div
-          class="relative w-full max-w-[440px] rounded-2xl overflow-hidden transition-shadow duration-500"
+          class="relative w-full max-w-[440px] aspect-[16/9] rounded-2xl overflow-hidden transition-shadow duration-500"
           :class="showroomFrameClass"
         >
           <Transition name="ex30-fade" mode="out-in">
@@ -345,7 +353,7 @@ function openMobility() {
               :src="activeCarImageSrc"
               :alt="activeCarAlt"
               loading="lazy"
-              class="w-full h-auto object-cover block scale-[1.03]"
+              class="w-full h-full object-cover block scale-[1.03]"
               style="mask-image: radial-gradient(ellipse 90% 85% at 50% 52%, black 64%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 90% 85% at 50% 52%, black 64%, transparent 100%);"
             />
           </Transition>
@@ -517,7 +525,7 @@ function openMobility() {
 
       <div class="col-span-7 flex flex-col items-center justify-center relative">
         <div
-          class="relative w-full max-w-[260px] rounded-xl overflow-hidden"
+          class="relative w-full max-w-[260px] aspect-[16/9] rounded-xl overflow-hidden"
           :class="displayState === 'charging' ? 'ring-1 ring-emerald-500/30 shadow-[0_8px_24px_rgba(16,185,129,0.22)]' : (displayState === 'driving' ? 'ring-1 ring-indigo-500/30 shadow-[0_8px_24px_rgba(99,102,241,0.22)]' : '')"
         >
           <Transition name="ex30-fade" mode="out-in">
@@ -526,7 +534,7 @@ function openMobility() {
               :src="activeCarImageSrc"
               :alt="activeCarAlt"
               loading="lazy"
-              class="w-full h-auto object-cover block scale-[1.04]"
+              class="w-full h-full object-cover block scale-[1.04]"
               style="mask-image: radial-gradient(ellipse 88% 84% at 50% 52%, black 62%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 88% 84% at 50% 52%, black 62%, transparent 100%);"
             />
           </Transition>
