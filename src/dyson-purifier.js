@@ -55,6 +55,9 @@ class DysonPurifierClient {
       autoMode: false,
       nightMode: false,
       oscillation: false,
+      oscillationAngle: null,
+      airflowDirection: 'front',
+      sleepTimerMin: 0,
       heatMode: false,
       speed: null,
       targetTempC: null,
@@ -75,6 +78,7 @@ class DysonPurifierClient {
     this.pollTimer = null;
     this._modulePaused = false;
     this._reconnecting = false;
+    this._connectPromise = null;
     this.lastConnectAt = null;
     this.lastMessageAt = null;
     this.mqttStaleThresholdMs = 12 * 60 * 1000;
@@ -329,7 +333,7 @@ class DysonPurifierClient {
     return ips;
   }
 
-  async connectMqtt() {
+  async connectMqtt({ timeoutMs = 5000 } = {}) {
     if (this._modulePaused || !this.config.serial || !this.config.mqttPassword) return false;
     if (!this.config.ip) {
       await this.discoverInLan().catch(() => {});
@@ -346,15 +350,33 @@ class DysonPurifierClient {
     }
 
     return new Promise((resolve) => {
+      let settled = false;
       const client = mqtt.connect(`mqtt://${this.config.ip}:1883`, {
         username: this.config.serial,
         password: this.config.mqttPassword,
         protocolVersion: 3,
         protocolId: 'MQIsdp',
-        connectTimeout: 5000,
-        reconnectPeriod: 30000,
-        keepalive: 30
+        connectTimeout: timeoutMs,
+        reconnectPeriod: 10000,
+        keepalive: 15
       });
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.state.mqttConnected = false;
+        this.state.lastError = `Timeout connessione MQTT Dyson (${timeoutMs}ms)`;
+        try { client.end(true); } catch (_) {}
+        resolve(false);
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
 
       this.mqttClient = client;
       const baseTopic = `${this.config.productType}/${this.config.serial}`;
@@ -366,7 +388,7 @@ class DysonPurifierClient {
         this.lastConnectAt = Date.now();
         client.subscribe(`${baseTopic}/status/current`);
         this.requestCurrentState();
-        resolve(true);
+        finish(true);
       });
 
       client.on('message', (_topic, payloadBuf) => {
@@ -380,13 +402,39 @@ class DysonPurifierClient {
       client.on('error', (err) => {
         this.state.mqttConnected = false;
         this.state.lastError = err.message;
-        resolve(false);
+        finish(false);
       });
 
       client.on('close', () => {
         this.state.mqttConnected = false;
       });
     });
+  }
+
+  async ensureConnected({ timeoutMs = 4000 } = {}) {
+    if (this.mqttClient && this.state.mqttConnected) return true;
+    if (this._modulePaused || !this.config.serial || !this.config.mqttPassword) return false;
+    if (this._connectPromise) return this._connectPromise;
+
+    this._connectPromise = (async () => {
+      try {
+        return await this.connectMqtt({ timeoutMs });
+      } finally {
+        this._connectPromise = null;
+      }
+    })();
+    return this._connectPromise;
+  }
+
+  _publishCommand(topic, payload) {
+    const serialized = JSON.stringify(payload);
+    if (this.mqttClient.publish.length >= 3) {
+      return new Promise((resolve, reject) => {
+        this.mqttClient.publish(topic, serialized, (err) => (err ? reject(err) : resolve()));
+      });
+    }
+    this.mqttClient.publish(topic, serialized);
+    return Promise.resolve();
   }
 
   disconnectMqtt() {
@@ -440,6 +488,20 @@ class DysonPurifierClient {
       if (val('oson') !== undefined) this.state.oscillation = val('oson') === 'ON';
       if (val('hmod') !== undefined) this.state.heatMode = val('hmod') === 'HEAT';
       if (val('hmax') !== undefined) this.state.targetTempC = parseDysonTemp(val('hmax'));
+      if (val('fdir') !== undefined) this.state.airflowDirection = val('fdir') === 'OFF' ? 'diffused' : 'front';
+
+      const osalNum = parseDysonInt(val('osal'));
+      const osauNum = parseDysonInt(val('osau'));
+      if (osalNum !== null && osauNum !== null) {
+        this.state.oscillationAngle = Math.max(0, Math.min(350, osauNum - osalNum));
+      } else if (val('osal') !== undefined || val('osau') !== undefined) {
+        this.state.oscillationAngle = null;
+      }
+
+      const sltm = val('sltm');
+      if (sltm !== undefined) {
+        this.state.sleepTimerMin = sltm === 'OFF' ? 0 : (parseDysonInt(sltm) ?? 0);
+      }
 
       const fnsp = val('fnsp');
       if (fnsp !== undefined) {
@@ -479,10 +541,16 @@ class DysonPurifierClient {
 
   async sendControl(cmd = {}) {
     if (!this.mqttClient || !this.state.mqttConnected) {
-      throw new Error('Dyson non connesso in MQTT locale (verifica IP/credenziali in Amministrazione)');
+      const ok = await this.ensureConnected({ timeoutMs: 4000 });
+      if (!ok || !this.mqttClient) {
+        throw new Error('Dyson non connesso in MQTT locale (verifica IP/credenziali in Amministrazione)');
+      }
     }
     const data = {};
     if (typeof cmd.power === 'boolean') data.fpwr = cmd.power ? 'ON' : 'OFF';
+    if (cmd.heatMode === true && cmd.power === undefined && !this.state.isOn) {
+      data.fpwr = 'ON';
+    }
     if (typeof cmd.auto === 'boolean') data.auto = cmd.auto ? 'ON' : 'OFF';
     if (typeof cmd.nightMode === 'boolean') data.nmod = cmd.nightMode ? 'ON' : 'OFF';
     if (typeof cmd.oscillation === 'boolean') data.oson = cmd.oscillation ? 'ON' : 'OFF';
@@ -491,23 +559,85 @@ class DysonPurifierClient {
       data.fnsp = cmd.speed === 'AUTO' ? 'AUTO' : String(Math.max(1, Math.min(10, Number(cmd.speed)))).padStart(4, '0');
     }
     if (Number.isFinite(Number(cmd.targetTempC))) {
-      const k = Math.round((Number(cmd.targetTempC) + 273.15) * 10);
+      const clampedT = Math.max(1, Math.min(37, Number(cmd.targetTempC)));
+      const k = Math.round((clampedT + 273.15) * 10);
       data.hmax = String(k).padStart(4, '0');
+    }
+    if (cmd.airflowDirection === 'front' || cmd.airflowDirection === 'diffused') {
+      data.fdir = cmd.airflowDirection === 'diffused' ? 'OFF' : 'ON';
+    }
+
+    let nearestAngle = null;
+    if (cmd.oscillationAngle !== undefined && cmd.oscillationAngle !== null) {
+      const reqAngle = Number(cmd.oscillationAngle);
+      if (Number.isFinite(reqAngle)) {
+        const angleMap = {
+          45: ['0158', '0203'],
+          90: ['0135', '0225'],
+          180: ['0090', '0270'],
+          350: ['0005', '0355']
+        };
+        const keys = [45, 90, 180, 350];
+        nearestAngle = keys.reduce((best, k) => (Math.abs(k - reqAngle) < Math.abs(best - reqAngle) ? k : best), 90);
+        const pair = angleMap[nearestAngle];
+        data.oson = 'ON';
+        data.osal = pair[0];
+        data.osau = pair[1];
+      }
+    }
+
+    let normalizedSleepMin = undefined;
+    if (cmd.sleepTimerMin !== undefined) {
+      if (cmd.sleepTimerMin === 0 || cmd.sleepTimerMin === 'OFF' || cmd.sleepTimerMin === null) {
+        data.sltm = 'OFF';
+        normalizedSleepMin = 0;
+      } else if (Number.isFinite(Number(cmd.sleepTimerMin))) {
+        normalizedSleepMin = Math.max(1, Math.min(540, Math.round(Number(cmd.sleepTimerMin))));
+        data.sltm = String(normalizedSleepMin).padStart(4, '0');
+      }
     }
 
     const topic = `${this.config.productType}/${this.config.serial}/command`;
-    this.mqttClient.publish(topic, JSON.stringify({
+    const payload = {
       msg: 'STATE-SET',
       time: new Date().toISOString(),
       'mode-reason': 'LAPP',
       data
-    }));
+    };
+
+    try {
+      await this._publishCommand(topic, payload);
+    } catch (firstErr) {
+      this.disconnectMqtt();
+      const reconnected = await this.ensureConnected({ timeoutMs: 4000 });
+      if (!reconnected || !this.mqttClient) {
+        throw firstErr;
+      }
+      await this._publishCommand(topic, { ...payload, time: new Date().toISOString() });
+    }
 
     if (typeof cmd.power === 'boolean') this.state.isOn = cmd.power;
+    else if (data.fpwr === 'ON') this.state.isOn = true;
     if (typeof cmd.heatMode === 'boolean') this.state.heatMode = cmd.heatMode;
     if (typeof cmd.auto === 'boolean') this.state.autoMode = cmd.auto;
     if (typeof cmd.nightMode === 'boolean') this.state.nightMode = cmd.nightMode;
     if (typeof cmd.oscillation === 'boolean') this.state.oscillation = cmd.oscillation;
+    if (nearestAngle !== null) {
+      this.state.oscillation = true;
+      this.state.oscillationAngle = nearestAngle;
+    }
+    if (cmd.speed !== undefined) {
+      this.state.speed = cmd.speed === 'AUTO' ? 'AUTO' : Math.max(1, Math.min(10, Number(cmd.speed)));
+    }
+    if (Number.isFinite(Number(cmd.targetTempC))) {
+      this.state.targetTempC = Math.max(1, Math.min(37, Number(cmd.targetTempC)));
+    }
+    if (cmd.airflowDirection === 'front' || cmd.airflowDirection === 'diffused') {
+      this.state.airflowDirection = cmd.airflowDirection;
+    }
+    if (normalizedSleepMin !== undefined) {
+      this.state.sleepTimerMin = normalizedSleepMin;
+    }
 
     return { ok: true, sent: data, status: this.getStatus() };
   }
