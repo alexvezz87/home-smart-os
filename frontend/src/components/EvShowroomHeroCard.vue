@@ -8,11 +8,19 @@ const props = defineProps({
 });
 
 const CAR_IMAGES = {
-  parked: '/assets/volvo-ex30-plus-vapour-grey.jpg?v=228',
-  charging: '/assets/volvo-ex30-charging.jpg?v=228',
-  plugged: '/assets/volvo-ex30-charging.jpg?v=228',
-  driving: '/assets/volvo-ex30-driving.jpg?v=228'
+  parked: '/assets/volvo-ex30-plus-vapour-grey.jpg?v=351',
+  charging: '/assets/volvo-ex30-charging.jpg?v=351',
+  plugged: '/assets/volvo-ex30-charging.jpg?v=351',
+  driving: '/assets/volvo-ex30-driving.jpg?v=351'
 };
+
+// Coordinate pixel-perfect su viewBox="0 0 720 405"
+const REAL_CHARGE_CABLE_PATH = 'M 0 360 C 120 356, 210 354, 265 349 C 309 345, 331 324, 344 268 C 353 232, 360 205, 379 194';
+const CHARGE_PORT = { cx: 401, cy: 182, r: 12 };
+const DRIVING_WHEELS = [
+  { id: 'rear', cx: 202, cy: 275, r: 31.5 },
+  { id: 'front', cx: 517, cy: 275, r: 31.5 }
+];
 
 const PREVIEW_OPTIONS = [
   { id: 'live', label: 'Live' },
@@ -58,8 +66,10 @@ const evData = computed(() => {
   const wbPin = floorplanStore.pins.find((p) => p.category === 'wallbox') || {};
 
   const batteryPct = evPin.batteryPct ?? v.batteryChargeLevel ?? v.batteryLevel ?? null;
+  const targetPct = v.targetBatteryChargeLevel ?? null;
   const rangeKm = evPin.rangeKm ?? v.electricRangeKm ?? v.rangeKm ?? null;
   const odometerKm = evPin.odometerKm ?? v.odometerKm ?? null;
+  const avgConsumption = v.avgConsumptionKwh100 ?? null;
   const isClimateOn = Boolean(evPin.isClimateOn ?? v.climatizationActive);
   const chargingUpper = String(v.chargingStatus || '').toUpperCase();
   const connUpper = String(v.chargerConnectionStatus || '').toUpperCase();
@@ -102,8 +112,10 @@ const evData = computed(() => {
 
   return {
     batteryPct,
+    targetPct,
     rangeKm,
     odometerKm,
+    avgConsumption,
     isClimateOn,
     isCharging,
     cablePlugged,
@@ -173,11 +185,30 @@ const statusPill = computed(() => {
   };
 });
 
+const gaugeChip = computed(() => {
+  if (displayState.value === 'charging') {
+    return {
+      text: evData.value.powerKw > 0 ? `⚡ ${evData.value.powerKw} kW live` : '⚡ Ricarica attiva',
+      cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+    };
+  }
+  if (evData.value.targetPct != null) {
+    return {
+      text: `Target ${evData.value.targetPct}%`,
+      cls: 'bg-slate-900/90 text-amber-300 border-amber-500/30'
+    };
+  }
+  return {
+    text: evData.value.rangeKm != null ? `${evData.value.rangeKm} km` : 'Standby',
+    cls: 'bg-slate-900/90 text-slate-300 border-slate-700/70'
+  };
+});
+
 const showroomFrameClass = computed(() => {
   const st = displayState.value;
-  if (st === 'charging') return 'shadow-[0_14px_38px_rgba(16,185,129,0.28)]';
+  if (st === 'charging') return 'shadow-[0_14px_38px_rgba(16,185,129,0.26)]';
   if (st === 'plugged') return 'shadow-[0_12px_30px_rgba(34,211,238,0.18)]';
-  if (st === 'driving') return 'shadow-[0_14px_38px_rgba(99,102,241,0.26)]';
+  if (st === 'driving') return 'shadow-[0_14px_38px_rgba(99,102,241,0.24)]';
   if (evData.value.isClimateOn) return 'shadow-[0_12px_30px_rgba(56,189,248,0.16)]';
   return '';
 });
@@ -193,6 +224,9 @@ const gaugeStrokeColor = computed(() => {
   if (displayState.value === 'driving') return '#818cf8';
   return '#22d3ee';
 });
+
+const maskStyle = 'mask-image: radial-gradient(ellipse 92% 88% at 50% 52%, black 66%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 92% 88% at 50% 52%, black 66%, transparent 100%);';
+const compactMaskStyle = 'mask-image: radial-gradient(ellipse 90% 86% at 50% 52%, black 64%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 90% 86% at 50% 52%, black 64%, transparent 100%);';
 
 function selectPreview(mode) {
   mobilityStore.setPreviewVehicleState(mode);
@@ -249,26 +283,26 @@ function openMobility() {
 </script>
 
 <template>
-  <!-- MODALITA' WIDESCREEN SHOWROOM COCKPIT (Stato & Diagnostica) -->
+  <!-- MODALITA' COCKPIT UNIFICATO WIDESCREEN (Stato & Diagnostica) -->
   <div
     v-if="isMobility"
-    class="rounded-3xl bg-gradient-to-br from-[#0b1120] via-[#0c1428] to-[#090f1d] border border-slate-800/90 shadow-2xl p-5 md:p-6 relative overflow-hidden"
+    class="rounded-3xl bg-gradient-to-br from-[#0b1120] via-[#0c1428] to-[#090f1d] border border-slate-800/90 shadow-2xl p-5 md:p-6 relative overflow-hidden space-y-5"
   >
     <div
       class="absolute -right-16 -top-16 w-72 h-72 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
-      :class="displayState === 'driving' ? 'bg-indigo-500/10' : 'bg-cyan-500/5'"
+      :class="displayState === 'driving' ? 'bg-indigo-500/12' : 'bg-cyan-500/6'"
     ></div>
     <div
-      class="absolute left-1/3 -bottom-20 w-72 h-44 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
-      :class="displayState === 'charging' ? 'bg-emerald-500/12' : (displayState === 'driving' ? 'bg-cyan-500/8' : 'bg-emerald-500/5')"
+      class="absolute left-1/3 -bottom-20 w-80 h-48 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
+      :class="displayState === 'charging' ? 'bg-emerald-500/12' : (displayState === 'driving' ? 'bg-cyan-500/8' : 'bg-emerald-500/4')"
     ></div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center relative z-10">
-      <!-- Colonna Sinistra: Identità, Griglia KPI 2x2 e Azioni Rapide -->
-      <div class="lg:col-span-4 space-y-3.5">
-        <div class="space-y-1">
+    <!-- Header Unificato -->
+    <div class="flex flex-wrap items-center justify-between gap-3 relative z-10">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div>
           <div class="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-400">GARAGE · ELECTRIC</div>
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2 mt-0.5">
             <h2 class="text-2xl font-black tracking-tight text-white">VOLVO EX30</h2>
             <span
               class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors"
@@ -283,118 +317,246 @@ function openMobility() {
               ANTEPRIMA
             </span>
           </div>
-          <div class="text-xs text-slate-400">Plus Extended Range · Vapour Grey</div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2">
-          <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
-            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Autonomia</div>
-            <div class="text-base font-black font-mono text-white">
-              {{ evData.rangeKm != null ? `${evData.rangeKm} km` : '--' }}
-            </div>
-          </div>
-          <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
-            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Odometro</div>
-            <div class="text-sm font-bold font-mono text-slate-200">
-              {{ evData.odometerKm != null ? `${Number(evData.odometerKm).toLocaleString('it-IT')} km` : '--' }}
-            </div>
-          </div>
-          <div v-if="wallboxOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
-            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wallbox ABB</div>
-            <div class="text-sm font-bold font-mono text-emerald-300">
-              {{ evData.isCharging ? `${evData.powerKw} kW · ${evData.maxAmps} A` : `${evData.maxAmps} A max` }}
-            </div>
-          </div>
-          <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2">
-            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Climatizzazione</div>
-            <div class="text-sm font-bold" :class="evData.isClimateOn ? 'text-sky-300' : 'text-slate-300'">
-              {{ evData.isClimateOn ? 'Attiva' : 'Inattiva' }}
-            </div>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2 pt-0.5">
-          <button
-            v-if="volvoOn"
-            type="button"
-            :disabled="busyAction === 'climate'"
-            @click="runVolvoClimate"
-            class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all"
-            :class="evData.isClimateOn
-              ? 'bg-sky-600/30 border-sky-400/60 text-sky-200'
-              : 'bg-slate-900/90 border-slate-700/80 text-slate-200 hover:border-sky-400/50 hover:text-white'"
-          >
-            ❄️ {{ evData.isClimateOn ? 'Clima ON' : 'Clima Auto' }}
-          </button>
-          <button
-            v-if="wallboxOn"
-            type="button"
-            :disabled="busyAction === 'charge'"
-            @click="runWallboxCharge"
-            class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all"
-            :class="evData.isCharging
-              ? 'bg-rose-600/30 border-rose-400/60 text-rose-200 hover:bg-rose-600/40'
-              : 'bg-emerald-600/20 border-emerald-500/40 text-emerald-200 hover:bg-emerald-600/30'"
-          >
-            ⚡ {{ evData.isCharging ? 'Ferma Carica' : 'Avvia Carica' }}
-          </button>
+          <div class="text-xs text-slate-400 mt-0.5">Plus Extended Range · Vapour Grey</div>
         </div>
       </div>
 
-      <!-- Colonna Centrale: Palco Showroom Auto a 3 Stati + Switcher Anteprima -->
-      <div class="lg:col-span-5 flex flex-col items-center justify-center gap-2.5">
+      <div v-if="$slots['header-meta']" class="flex flex-wrap items-center justify-end gap-2">
+        <slot name="header-meta" />
+      </div>
+    </div>
+
+    <!-- Corpo Principale 3 Colonne -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center relative z-10">
+      <!-- Colonna Sinistra: KPI 2x2 Puliti -->
+      <div class="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2.5">
+        <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Autonomia</div>
+          <div class="text-base font-black font-mono text-white">
+            {{ evData.rangeKm != null ? `${evData.rangeKm} km` : '--' }}
+          </div>
+        </div>
+        <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Odometro</div>
+          <div class="text-sm font-bold font-mono text-slate-200">
+            {{ evData.odometerKm != null ? `${Number(evData.odometerKm).toLocaleString('it-IT')} km` : '--' }}
+          </div>
+        </div>
+        <div v-if="volvoOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Consumo</div>
+          <div class="text-sm font-bold font-mono text-sky-300">
+            {{ evData.avgConsumption != null ? `${evData.avgConsumption}` : '--' }}
+            <span v-if="evData.avgConsumption != null" class="text-[10px] font-normal text-slate-400">kWh/100</span>
+          </div>
+        </div>
+        <div v-if="wallboxOn" class="rounded-2xl bg-slate-900/75 border border-slate-800/80 px-3 py-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Wallbox ABB</div>
+          <div class="text-sm font-bold font-mono text-emerald-300">
+            {{ evData.isCharging ? `${evData.powerKw} kW · ${evData.maxAmps} A` : `${evData.maxAmps} A max` }}
+          </div>
+        </div>
+      </div>
+
+      <!-- Colonna Centrale: Palco Showroom Auto Protagonista + Switcher -->
+      <div class="lg:col-span-6 flex flex-col items-center justify-center gap-3">
         <div
-          class="relative w-full max-w-[440px] aspect-[16/9] rounded-2xl overflow-hidden transition-shadow duration-500"
+          class="relative w-full max-w-[540px] aspect-[16/9] rounded-2xl overflow-hidden transition-shadow duration-500"
           :class="showroomFrameClass"
         >
           <Transition name="ex30-fade" mode="out-in">
-            <img
-              :key="activeCarImageSrc"
-              :src="activeCarImageSrc"
-              :alt="activeCarAlt"
-              loading="lazy"
-              class="w-full h-full object-cover block scale-[1.03]"
-              style="mask-image: radial-gradient(ellipse 90% 85% at 50% 52%, black 64%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 90% 85% at 50% 52%, black 64%, transparent 100%);"
-            />
+            <div
+              :key="displayState"
+              class="relative w-full h-full scale-[1.03]"
+              :class="displayState === 'driving' ? 'ex30-stage-drive' : ''"
+              :style="maskStyle"
+            >
+              <!-- Foto base -->
+              <img
+                :src="activeCarImageSrc"
+                :alt="activeCarAlt"
+                loading="lazy"
+                class="w-full h-full object-cover block"
+                :class="displayState === 'driving' ? 'ex30-drive-bounce' : ''"
+              />
+
+              <!-- Overlay 1:1 Ricarica / Cavo collegato (tracciato sul cavo nero REALE) -->
+              <svg
+                v-if="displayState === 'charging' || displayState === 'plugged'"
+                viewBox="0 0 720 405"
+                class="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <radialGradient id="ex30PortGlowGrad" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#34d399" stop-opacity="0.95" />
+                    <stop offset="45%" stop-color="#10b981" stop-opacity="0.45" />
+                    <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+                  </radialGradient>
+                  <radialGradient id="ex30PlugGlowGrad" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.7" />
+                    <stop offset="100%" stop-color="#22d3ee" stop-opacity="0" />
+                  </radialGradient>
+                  <filter id="ex30GlowFilter" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="2.8" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+
+                <!-- Sottile scia di base sul cavo reale -->
+                <path
+                  :d="REAL_CHARGE_CABLE_PATH"
+                  fill="none"
+                  :stroke="displayState === 'charging' ? '#10b981' : '#22d3ee'"
+                  :stroke-width="displayState === 'charging' ? 4.2 : 2.6"
+                  :stroke-opacity="displayState === 'charging' ? 0.36 : 0.25"
+                  stroke-linecap="round"
+                />
+
+                <!-- Impulsi energia animati che scorrono DAL BORDO SX ALLO SPORTELLO POSTERIORE SX -->
+                <template v-if="displayState === 'charging'">
+                  <path
+                    :d="REAL_CHARGE_CABLE_PATH"
+                    fill="none"
+                    stroke="#6ee7b7"
+                    stroke-width="3.2"
+                    stroke-linecap="round"
+                    stroke-dasharray="28 52"
+                    filter="url(#ex30GlowFilter)"
+                    class="ex30-cable-flow"
+                  />
+                  <path
+                    :d="REAL_CHARGE_CABLE_PATH"
+                    fill="none"
+                    stroke="#ecfdf5"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-dasharray="10 70"
+                    class="ex30-cable-flow-fast"
+                  />
+                  <circle
+                    :cx="CHARGE_PORT.cx"
+                    :cy="CHARGE_PORT.cy"
+                    :r="CHARGE_PORT.r * 2.1"
+                    fill="url(#ex30PortGlowGrad)"
+                    class="ex30-port-pulse"
+                  />
+                  <circle
+                    :cx="CHARGE_PORT.cx"
+                    :cy="CHARGE_PORT.cy"
+                    :r="CHARGE_PORT.r"
+                    fill="none"
+                    stroke="#6ee7b7"
+                    stroke-width="2"
+                    class="ex30-port-pulse"
+                  />
+                </template>
+                <template v-else>
+                  <circle
+                    :cx="CHARGE_PORT.cx"
+                    :cy="CHARGE_PORT.cy"
+                    :r="CHARGE_PORT.r * 1.6"
+                    fill="url(#ex30PlugGlowGrad)"
+                  />
+                </template>
+              </svg>
+
+              <!-- Overlay 1:1 In Viaggio 60fps: Ruote reali rotanti + strada + fari + scie -->
+              <svg
+                v-else-if="displayState === 'driving'"
+                viewBox="0 0 720 405"
+                class="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <clipPath
+                    v-for="w in DRIVING_WHEELS"
+                    :id="`ex30-clip-mob-${w.id}`"
+                    :key="`clip-${w.id}`"
+                  >
+                    <circle :cx="w.cx" :cy="w.cy" :r="w.r" />
+                  </clipPath>
+                  <linearGradient id="ex30HeadlightBeam" x1="0%" y1="50%" x2="100%" y2="50%">
+                    <stop offset="0%" stop-color="#f0f9ff" stop-opacity="0.58" />
+                    <stop offset="35%" stop-color="#bae6fd" stop-opacity="0.24" />
+                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+                  </linearGradient>
+                  <linearGradient id="ex30TaillightTrail" x1="100%" y1="50%" x2="0%" y2="50%">
+                    <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.55" />
+                    <stop offset="100%" stop-color="#f43f5e" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Fascio fari anteriore Martello di Thor -->
+                <polygon
+                  points="594,218 720,192 720,308 594,230"
+                  fill="url(#ex30HeadlightBeam)"
+                  class="ex30-beam-breath"
+                />
+
+                <!-- Scia rossa soffusa fanale posteriore -->
+                <line
+                  x1="132"
+                  y1="200"
+                  x2="0"
+                  y2="200"
+                  stroke="url(#ex30TaillightTrail)"
+                  stroke-width="12"
+                  stroke-linecap="round"
+                  opacity="0.45"
+                />
+
+                <!-- Scie aerodinamiche continue verso sinistra -->
+                <line x1="0" y1="112" x2="720" y2="112" stroke="#38bdf8" stroke-width="1.2" stroke-opacity="0.32" stroke-dasharray="48 132" class="ex30-wind-slow" />
+                <line x1="0" y1="142" x2="720" y2="142" stroke="#818cf8" stroke-width="1.4" stroke-opacity="0.38" stroke-dasharray="64 116" class="ex30-wind-fast" />
+                <line x1="0" y1="176" x2="140" y2="176" stroke="#22d3ee" stroke-width="1.3" stroke-opacity="0.42" stroke-dasharray="28 52" class="ex30-wind-fast" />
+
+                <!-- Strada in scorrimento continuo da destra a sinistra -->
+                <line x1="0" y1="316.5" x2="720" y2="316.5" stroke="#94a3b8" stroke-width="1.8" stroke-opacity="0.55" stroke-dasharray="56 64" class="ex30-road-fast" />
+                <line x1="0" y1="322" x2="720" y2="322" stroke="#38bdf8" stroke-width="1" stroke-opacity="0.28" stroke-dasharray="32 88" class="ex30-road-slow" />
+
+                <!-- Ruote fotografiche reali in rotazione oraria 60fps -->
+                <g class="ex30-drive-bounce">
+                  <g
+                    v-for="w in DRIVING_WHEELS"
+                    :key="`spin-mob-${w.id}`"
+                    :transform="`translate(${w.cx}, ${w.cy})`"
+                  >
+                    <g class="ex30-wheel-spin">
+                      <g :transform="`translate(${-w.cx}, ${-w.cy})`">
+                        <image
+                          :href="CAR_IMAGES.driving"
+                          x="0"
+                          y="0"
+                          width="720"
+                          height="405"
+                          :clip-path="`url(#ex30-clip-mob-${w.id})`"
+                        />
+                      </g>
+                    </g>
+                    <!-- Leggero highlight di rotazione sul cerchio -->
+                    <circle
+                      :cx="0"
+                      :cy="0"
+                      :r="w.r - 1"
+                      fill="none"
+                      stroke="#cbd5e1"
+                      stroke-width="1.2"
+                      stroke-opacity="0.22"
+                    />
+                  </g>
+                </g>
+              </svg>
+
+              <!-- Alone clima in sosta -->
+              <div
+                v-else-if="evData.isClimateOn"
+                class="pointer-events-none absolute inset-x-16 bottom-3 h-3 rounded-full bg-sky-400/30 blur-md"
+              ></div>
+            </div>
           </Transition>
-
-          <!-- Overlay Stato: In carica -->
-          <template v-if="displayState === 'charging'">
-            <div class="pointer-events-none absolute inset-x-10 bottom-1.5 h-3 rounded-full bg-emerald-400/50 blur-md ex30-charge-pulse"></div>
-            <svg class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-16 h-20 opacity-85" viewBox="0 0 64 80" aria-hidden="true">
-              <path d="M2 58 C24 58, 30 34, 62 34" fill="none" stroke="#10b981" stroke-width="2" stroke-opacity="0.35" stroke-linecap="round" />
-              <path d="M2 58 C24 58, 30 34, 62 34" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="10 18" class="ex30-energy-flow" />
-            </svg>
-          </template>
-
-          <!-- Overlay Stato: Cavo collegato (statico) -->
-          <div
-            v-else-if="displayState === 'plugged'"
-            class="pointer-events-none absolute inset-x-12 bottom-1.5 h-2 rounded-full bg-cyan-400/35 blur-md"
-          ></div>
-
-          <!-- Overlay Stato: In viaggio -->
-          <template v-else-if="displayState === 'driving'">
-            <div class="pointer-events-none absolute inset-x-12 bottom-1.5 h-2.5 rounded-full bg-indigo-400/40 blur-md"></div>
-            <svg class="pointer-events-none absolute inset-0 w-full h-full opacity-55" viewBox="0 0 440 248" preserveAspectRatio="none" aria-hidden="true">
-              <line x1="12" y1="68" x2="96" y2="68" stroke="url(#ex30StreakGrad)" stroke-width="1.5" stroke-linecap="round" class="ex30-streak ex30-streak-1" />
-              <line x1="0" y1="118" x2="72" y2="118" stroke="url(#ex30StreakGrad)" stroke-width="1.2" stroke-linecap="round" class="ex30-streak ex30-streak-2" />
-              <line x1="340" y1="92" x2="432" y2="92" stroke="url(#ex30StreakGrad)" stroke-width="1.4" stroke-linecap="round" class="ex30-streak ex30-streak-3" />
-              <defs>
-                <linearGradient id="ex30StreakGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stop-color="#818cf8" stop-opacity="0" />
-                  <stop offset="65%" stop-color="#22d3ee" stop-opacity="0.7" />
-                  <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0" />
-                </linearGradient>
-              </defs>
-            </svg>
-          </template>
-
-          <!-- Overlay Stato: In sosta con clima attivo -->
-          <div
-            v-else-if="evData.isClimateOn"
-            class="pointer-events-none absolute inset-x-14 bottom-1.5 h-2 rounded-full bg-sky-400/30 blur-md"
-          ></div>
         </div>
 
         <!-- Barra Pillole Anteprima Stati (solo Mobility) -->
@@ -408,7 +570,7 @@ function openMobility() {
             :key="opt.id"
             type="button"
             @click="selectPreview(opt.id)"
-            class="px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all cursor-pointer"
+            class="px-3 py-1 rounded-full text-[10px] font-semibold transition-all cursor-pointer"
             :class="isPreviewOptionActive(opt.id)
               ? (opt.id === 'live'
                   ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
@@ -420,7 +582,7 @@ function openMobility() {
         </div>
       </div>
 
-      <!-- Colonna Destra: Gauge Circolare XXL Batteria -->
+      <!-- Colonna Destra: Gauge Circolare XXL Batteria + Un Solo Chip -->
       <div v-if="volvoOn" class="lg:col-span-3 flex flex-col items-center justify-center gap-2.5">
         <div class="relative w-32 h-32 flex items-center justify-center">
           <svg class="w-32 h-32 -rotate-90" viewBox="0 0 120 120">
@@ -448,11 +610,16 @@ function openMobility() {
 
         <span
           class="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors"
-          :class="statusPill.cls"
+          :class="gaugeChip.cls"
         >
-          {{ statusPill.text }}
+          {{ gaugeChip.text }}
         </span>
       </div>
+    </div>
+
+    <!-- Footer Integrato (Barra batteria, Dock comandi remoti, Feedback, OAuth) -->
+    <div v-if="$slots.footer" class="relative z-10 pt-4 border-t border-slate-800/80 space-y-3">
+      <slot name="footer" />
     </div>
   </div>
 
@@ -502,7 +669,7 @@ function openMobility() {
       </div>
     </div>
 
-    <!-- Corpo: Telemetria a sinistra + Showroom 3/4 a destra -->
+    <!-- Corpo: Telemetria a sinistra + Showroom 3/4 o Laterale 60fps a destra -->
     <div class="grid grid-cols-12 items-center gap-2 relative z-10">
       <div class="col-span-5 space-y-2 text-xs">
         <div v-if="volvoOn">
@@ -529,27 +696,82 @@ function openMobility() {
           :class="displayState === 'charging' ? 'ring-1 ring-emerald-500/30 shadow-[0_8px_24px_rgba(16,185,129,0.22)]' : (displayState === 'driving' ? 'ring-1 ring-indigo-500/30 shadow-[0_8px_24px_rgba(99,102,241,0.22)]' : '')"
         >
           <Transition name="ex30-fade" mode="out-in">
-            <img
-              :key="activeCarImageSrc"
-              :src="activeCarImageSrc"
-              :alt="activeCarAlt"
-              loading="lazy"
-              class="w-full h-full object-cover block scale-[1.04]"
-              style="mask-image: radial-gradient(ellipse 88% 84% at 50% 52%, black 62%, transparent 100%); -webkit-mask-image: radial-gradient(ellipse 88% 84% at 50% 52%, black 62%, transparent 100%);"
-            />
+            <div :key="displayState" class="relative w-full h-full scale-[1.04]" :style="compactMaskStyle">
+              <img
+                :src="activeCarImageSrc"
+                :alt="activeCarAlt"
+                loading="lazy"
+                class="w-full h-full object-cover block"
+                :class="displayState === 'driving' ? 'ex30-drive-bounce' : ''"
+              />
+
+              <!-- Overlay 1:1 Cavo Reale in Ricarica -->
+              <svg
+                v-if="displayState === 'charging' || displayState === 'plugged'"
+                viewBox="0 0 720 405"
+                class="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <path
+                  :d="REAL_CHARGE_CABLE_PATH"
+                  fill="none"
+                  :stroke="displayState === 'charging' ? '#10b981' : '#22d3ee'"
+                  stroke-width="5"
+                  stroke-opacity="0.35"
+                  stroke-linecap="round"
+                />
+                <path
+                  v-if="displayState === 'charging'"
+                  :d="REAL_CHARGE_CABLE_PATH"
+                  fill="none"
+                  stroke="#6ee7b7"
+                  stroke-width="4"
+                  stroke-linecap="round"
+                  stroke-dasharray="30 50"
+                  class="ex30-cable-flow"
+                />
+              </svg>
+
+              <!-- Overlay 1:1 Ruote 60fps in Viaggio -->
+              <svg
+                v-else-if="displayState === 'driving'"
+                viewBox="0 0 720 405"
+                class="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <clipPath
+                    v-for="w in DRIVING_WHEELS"
+                    :id="`ex30-clip-bento-${w.id}`"
+                    :key="`clip-b-${w.id}`"
+                  >
+                    <circle :cx="w.cx" :cy="w.cy" :r="w.r" />
+                  </clipPath>
+                </defs>
+                <line x1="0" y1="316.5" x2="720" y2="316.5" stroke="#94a3b8" stroke-width="2.2" stroke-opacity="0.55" stroke-dasharray="56 64" class="ex30-road-fast" />
+                <g class="ex30-drive-bounce">
+                  <g
+                    v-for="w in DRIVING_WHEELS"
+                    :key="`spin-bento-${w.id}`"
+                    :transform="`translate(${w.cx}, ${w.cy})`"
+                  >
+                    <g class="ex30-wheel-spin">
+                      <g :transform="`translate(${-w.cx}, ${-w.cy})`">
+                        <image
+                          :href="CAR_IMAGES.driving"
+                          x="0"
+                          y="0"
+                          width="720"
+                          height="405"
+                          :clip-path="`url(#ex30-clip-bento-${w.id})`"
+                        />
+                      </g>
+                    </g>
+                  </g>
+                </g>
+              </svg>
+            </div>
           </Transition>
-          <div
-            v-if="displayState === 'charging'"
-            class="pointer-events-none absolute inset-x-6 bottom-1 h-2 rounded-full bg-emerald-400/45 blur-md ex30-charge-pulse"
-          ></div>
-          <div
-            v-else-if="displayState === 'plugged'"
-            class="pointer-events-none absolute inset-x-8 bottom-1 h-1.5 rounded-full bg-cyan-400/35 blur-md"
-          ></div>
-          <div
-            v-else-if="displayState === 'driving'"
-            class="pointer-events-none absolute inset-x-6 bottom-1 h-2 rounded-full bg-indigo-400/35 blur-md"
-          ></div>
         </div>
       </div>
     </div>
@@ -605,40 +827,84 @@ function openMobility() {
   opacity: 0;
 }
 
-@keyframes ex30ChargePulse {
-  0%, 100% { opacity: 0.45; transform: scaleX(0.96); }
-  50% { opacity: 0.9; transform: scaleX(1.04); }
-}
-
-@keyframes ex30EnergyFlow {
-  0% { stroke-dashoffset: 56; }
+/* Flusso energia sul cavo reale (da bordo sinistro -> sportello posteriore SX) */
+@keyframes ex30CableFlow {
+  0% { stroke-dashoffset: 80; }
   100% { stroke-dashoffset: 0; }
 }
 
-@keyframes ex30StreakMove {
-  0% { transform: translateX(-18px); opacity: 0; }
-  35% { opacity: 0.75; }
-  100% { transform: translateX(36px); opacity: 0; }
+@keyframes ex30PortPulse {
+  0%, 100% { opacity: 0.48; }
+  50% { opacity: 1; }
 }
 
-.ex30-charge-pulse {
-  animation: ex30ChargePulse 2.4s ease-in-out infinite;
+/* Ruote fotografiche reali in rotazione oraria 60fps */
+@keyframes ex30WheelSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
-.ex30-energy-flow {
-  animation: ex30EnergyFlow 1.4s linear infinite;
+/* Strada & vento che scorrono verso sinistra (marcia verso destra) */
+@keyframes ex30RoadScroll {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 120; }
 }
 
-.ex30-streak-1 {
-  animation: ex30StreakMove 1.8s ease-in-out infinite;
+@keyframes ex30WindScroll {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 180; }
 }
 
-.ex30-streak-2 {
-  animation: ex30StreakMove 2.2s ease-in-out 0.6s infinite;
+@keyframes ex30DriveBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.2px); }
 }
 
-.ex30-streak-3 {
-  animation: ex30StreakMove 1.9s ease-in-out 0.3s infinite;
+@keyframes ex30BeamBreath {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 0.96; }
+}
+
+.ex30-cable-flow {
+  animation: ex30CableFlow 1.25s linear infinite;
+}
+
+.ex30-cable-flow-fast {
+  animation: ex30CableFlow 0.85s linear infinite;
+}
+
+.ex30-port-pulse {
+  animation: ex30PortPulse 1.9s ease-in-out infinite;
+}
+
+.ex30-wheel-spin {
+  animation: ex30WheelSpin 0.42s linear infinite;
+  transform-box: view-box;
+  transform-origin: 0px 0px;
+}
+
+.ex30-road-fast {
+  animation: ex30RoadScroll 0.34s linear infinite;
+}
+
+.ex30-road-slow {
+  animation: ex30RoadScroll 0.56s linear infinite;
+}
+
+.ex30-wind-fast {
+  animation: ex30WindScroll 0.7s linear infinite;
+}
+
+.ex30-wind-slow {
+  animation: ex30WindScroll 1.25s linear infinite;
+}
+
+.ex30-drive-bounce {
+  animation: ex30DriveBounce 0.48s ease-in-out infinite;
+}
+
+.ex30-beam-breath {
+  animation: ex30BeamBreath 2.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -646,11 +912,16 @@ function openMobility() {
   .ex30-fade-leave-active {
     transition: none;
   }
-  .ex30-charge-pulse,
-  .ex30-energy-flow,
-  .ex30-streak-1,
-  .ex30-streak-2,
-  .ex30-streak-3 {
+  .ex30-cable-flow,
+  .ex30-cable-flow-fast,
+  .ex30-port-pulse,
+  .ex30-wheel-spin,
+  .ex30-road-fast,
+  .ex30-road-slow,
+  .ex30-wind-fast,
+  .ex30-wind-slow,
+  .ex30-drive-bounce,
+  .ex30-beam-breath {
     animation: none;
   }
 }
