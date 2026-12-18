@@ -15388,3 +15388,38 @@ test('#334 Ibrido Haier: Consenso Esplicito Cinzia ("Ho freddo" 4 stanze), Stop 
     }
   }
 });
+
+test('#336 Salone 4k (Tapo C250 4K) usa spazio PTZ normalizzato (±0.08) e non ±20 gradi', async () => {
+  const onvifProvider = require('../src/security/camera-ptz-onvif.provider');
+
+  assert.equal(onvifProvider.isDegreeSpace({ name: 'Salone 4k', model: 'Tapo C250 4K' }), false);
+  assert.equal(onvifProvider.isDegreeSpace({ name: 'Old Cam', model: 'Tapo C200 v1.0' }), true);
+
+  const relativeMoves = [];
+  const camSalone = {
+    id: 'cam-salone-336',
+    name: 'Salone 4k',
+    model: 'Tapo C250 4K',
+    room: 'Salone',
+    ip: '192.0.2.162',
+    user: 'tester',
+    password: 'secret',
+    ptz: { pan: 0, tilt: 0 }
+  };
+
+  const mockCtx = {
+    ...onvifProvider,
+    cameras: { [camSalone.id]: camSalone },
+    saveConfig: () => {},
+    resolveCamera: (id) => mockCtx.cameras[id] || null,
+    getOnvifCam: async () => ({
+      relativeMove: (vec, cb) => { relativeMoves.push(vec); cb(null); },
+      getStatus: (_opts, cb) => cb(null, { position: { x: 0.08, y: 0 } })
+    })
+  };
+
+  await mockCtx.ptzMove(camSalone.id, 'left');
+  await mockCtx.ptzMove(camSalone.id, 'up');
+  assert.deepEqual(relativeMoves[0], { x: 0.08, y: 0 });
+  assert.deepEqual(relativeMoves[1], { x: 0, y: 0.08 });
+});
