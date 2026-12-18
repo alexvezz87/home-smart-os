@@ -98,17 +98,36 @@ class AIOrchestrator {
       } catch (_) {}
     }
 
-    // 4. Energia 3kW, Prese Meross & Zona Cinema
+    // 4. Energia 3kW, Prese Meross, Shelly Energy, Wallbox & Zona Cinema
     try {
       const meross = modOn('meross_plugs') ? this._dep('merossEnergy', './meross-energy') : null;
       const mStatus = meross?.getStatus?.() || {};
       const plugs = Array.isArray(mStatus.plugs) ? mStatus.plugs : [];
-      if (modOn('meross_plugs')) {
+      const shellyEnergy = modOn('shelly_energy') ? this._dep('shellyEnergy', './shelly-energy') : null;
+      const shellyActive = modOn('shelly_energy') && !shellyEnergy?.paused;
+
+      if (modOn('meross_plugs') || shellyActive) {
+        const merossPlugsSumW = modOn('meross_plugs')
+          ? plugs.reduce((acc, pl) => acc + (pl.isOn !== false ? (Number(pl.powerW) || 0) : 0), 0)
+          : 0;
+        const merossReportedW = modOn('meross_plugs')
+          ? (Number(mStatus.totalWatts ?? mStatus.totalPowerW ?? 0) || 0)
+          : 0;
+        const merossW = Math.max(merossReportedW, merossPlugsSumW);
+        const shellyW = shellyActive ? (Number(shellyEnergy?.getTotalPowerW?.() || 0) || 0) : 0;
+        const houseTotalW = Math.round(merossW + shellyW);
+
+        const wb = this.evClimateHub?.getUnifiedStatus?.()?.wallbox;
+        const wbPowerW = Number(wb?.powerW) || 0;
+        const wbNote = (wb && (wbPowerW > 50 || wb.isCharging))
+          ? `, Wallbox=${Math.round(wbPowerW)}W`
+          : '';
+
         const onPlugs = plugs.filter((pl) => pl.isOn).map((pl) => `${pl.name}(${Math.round(pl.powerW || 0)}W)`);
         const ovenPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('forno'));
         const ovenActive = mStatus.ovenTracker && mStatus.ovenTracker.status !== 'idle';
         const ovenNote = ovenActive ? `, Forno=ACCESO(${Math.round(ovenPlug?.powerW || 0)}W)` : '';
-        lines.push(`Energia: tot=${Math.round(mStatus.totalWatts ?? mStatus.totalPowerW ?? 0)}W, PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]${ovenNote}`);
+        lines.push(`Energia: totCasa=${houseTotalW}W (Meross=${Math.round(merossW)}W, Shelly=${Math.round(shellyW)}W${wbNote}), PreseON=[${onPlugs.slice(0, 6).join(', ') || 'nessuna'}]${ovenNote}`);
       }
       if (modOn('cinema_media')) {
         const tvPlug = plugs.find((pl) => String(pl.name || '').toLowerCase().includes('televisione'));
@@ -720,22 +739,52 @@ class AIOrchestrator {
     return { tool, skipped: true, reason: 'unknown_tool' };
   }
 
-  async _runActions(actions = [], { humanConfirmed = false } = {}) {
+  _emitProgress(onProgress, stage, message) {
+    if (typeof onProgress !== 'function') return;
+    try {
+      onProgress({ stage, message });
+    } catch (_) {}
+  }
+
+  _toolProgressLabel(toolName) {
+    const labels = {
+      controlBoschClimate: 'Aggiorno Clima Bosch...',
+      controlMerossPlug: 'Comando presa Meross...',
+      activateHueScene: 'Regolo luci Hue...',
+      setHueLightEffect: 'Regolo luci Hue...',
+      setHueColorOrBrightness: 'Regolo luci Hue...',
+      controlSpatialZone: 'Regolo luci Hue...',
+      controlVolvo: 'Comando Volvo / Wallbox...',
+      controlWallbox: 'Comando Volvo / Wallbox...',
+      controlDyson: 'Regolo Dyson...',
+      controlHaierAc: 'Regolo clima Haier...',
+      controlCinemaAndSyncBox: 'Comando zona Cinema / TV...',
+      controlSoundbar: 'Comando zona Cinema / TV...',
+      controlSamsungTv: 'Comando zona Cinema / TV...',
+      githubIssues: 'Aggiorno GitHub Issues...',
+      speakOnNest: 'Invio annuncio su Google Nest...'
+    };
+    return labels[toolName] || 'Eseguo azione domotica...';
+  }
+
+  async _runActions(actions = [], { humanConfirmed = false, onProgress } = {}) {
     const actionsExecuted = [];
     let requiresConfirmation = false;
     for (const act of Array.isArray(actions) ? actions : []) {
+      const toolName = act?.tool || 'unknown';
+      this._emitProgress(onProgress, 'executing', this._toolProgressLabel(toolName));
       try {
         const res = await this.executeAction(act, { humanConfirmed });
         if (res.requiresConfirmation) requiresConfirmation = true;
         actionsExecuted.push(res);
       } catch (err) {
-        actionsExecuted.push({ tool: act?.tool || 'unknown', error: err.message });
+        actionsExecuted.push({ tool: toolName, error: err.message });
       }
     }
     return { actionsExecuted, requiresConfirmation };
   }
 
-  async processCommand(input, { humanConfirmed = false, history = [] } = {}) {
+  async processCommand(input, { humanConfirmed = false, history = [], onProgress } = {}) {
     if (!this.aiGateway.getApiKey()) {
       return {
         success: false,
@@ -743,20 +792,25 @@ class AIOrchestrator {
       };
     }
 
+    this._emitProgress(onProgress, 'context', 'Leggo lo stato live della casa...');
     const parts = [
       { text: this._buildSystemPrompt('', history) },
       { text: `Comando utente: "${String(input || '')}"` }
     ];
 
+    this._emitProgress(onProgress, 'thinking', 'Elaboro la richiesta con Gemini...');
     const res = await this.aiGateway.generateJSON({
       role: 'fast',
       taskName: 'assistant_orchestrator',
       parts,
+      temperature: 0.1,
+      maxOutputTokens: 700,
+      thinkingBudget: 0,
       generationConfig: { temperature: 0.1, maxOutputTokens: 700 }
     });
 
     const data = unwrapJsonResult(res);
-    const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed });
+    const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed, onProgress });
     const ghExec = actionsExecuted.find((a) => a.tool === 'githubIssues' && a.githubResult?.url);
     const githubResult = ghExec?.githubResult || null;
     let reply = requiresConfirmation
@@ -779,7 +833,7 @@ class AIOrchestrator {
     };
   }
 
-  async processAudio({ audioBase64, mimeType = 'audio/webm', prompt = '', humanConfirmed = false, history = [] } = {}) {
+  async processAudio({ audioBase64, mimeType = 'audio/webm', prompt = '', humanConfirmed = false, history = [], onProgress } = {}) {
     if (!audioBase64) {
       return { success: false, reply: 'Nessun dato audio ricevuto.' };
     }
@@ -787,21 +841,26 @@ class AIOrchestrator {
       return { success: false, reply: 'Chiave Gemini API non configurata per elaborare l\'audio.' };
     }
 
+    this._emitProgress(onProgress, 'context', 'Leggo lo stato live della casa...');
     const cleanBase64 = String(audioBase64).replace(/^data:audio\/[^;]+;base64,/, '');
     const parts = [
       { text: this._buildSystemPrompt(prompt, history) },
       { inlineData: { mimeType, data: cleanBase64 } }
     ];
 
+    this._emitProgress(onProgress, 'thinking', 'Elaboro la richiesta con Gemini...');
     const res = await this.aiGateway.generateJSON({
       role: 'fast',
       taskName: 'assistant_audio',
       parts,
+      temperature: 0.1,
+      maxOutputTokens: 700,
+      thinkingBudget: 0,
       generationConfig: { temperature: 0.1, maxOutputTokens: 700 }
     });
 
     const data = unwrapJsonResult(res);
-    const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed });
+    const { actionsExecuted, requiresConfirmation } = await this._runActions(data.actions, { humanConfirmed, onProgress });
     const ghExec = actionsExecuted.find((a) => a.tool === 'githubIssues' && a.githubResult?.url);
     const githubResult = ghExec?.githubResult || null;
     let reply = requiresConfirmation

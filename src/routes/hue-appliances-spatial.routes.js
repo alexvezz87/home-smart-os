@@ -1071,6 +1071,45 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/assistant', handleAssistantCommand);
   app.post('/api/assistant/command', handleAssistantCommand);
 
+  app.post('/api/assistant/stream', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
+    });
+
+    const sendEvent = (event, data) => {
+      if (closed || res.writableEnded || res.destroyed) return;
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch (_) {}
+    };
+
+    try {
+      const command = req.body?.command || req.body?.message || req.body?.text;
+      const humanConfirmed = Boolean(req.body?.humanConfirmed);
+      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+      const result = await services.processAssistantCommand(command, {
+        humanConfirmed,
+        history,
+        onProgress: ({ stage, message }) => sendEvent('status', { stage, message })
+      });
+      sendEvent('done', { success: result?.success !== false, ...result });
+    } catch (error) {
+      console.error('[API /api/assistant/stream Error]:', error.message);
+      sendEvent('error', { success: false, error: error.message });
+    } finally {
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
+    }
+  });
+
   app.post('/api/assistant/audio', async (req, res) => {
     try {
       const { audioBase64, mimeType, prompt, humanConfirmed } = req.body || {};

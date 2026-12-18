@@ -409,6 +409,8 @@ class AIGateway {
     maxOutputTokens = 1200,
     taskName = 'generic',
     responseMimeType,
+    thinkingBudget,
+    generationConfig: extraGenerationConfig,
     allowDowngrade = true
   } = {}) {
     const apiKey = this.getApiKey();
@@ -430,12 +432,22 @@ class AIGateway {
       ? parts
       : [{ text: String(prompt || '') }];
 
+    const extraCfg = (extraGenerationConfig && typeof extraGenerationConfig === 'object')
+      ? extraGenerationConfig
+      : {};
     const generationConfig = {
       temperature,
-      maxOutputTokens
+      maxOutputTokens,
+      ...extraCfg
     };
     if (responseMimeType) {
       generationConfig.responseMimeType = responseMimeType;
+    }
+    if (thinkingBudget !== undefined && thinkingBudget !== null) {
+      generationConfig.thinkingConfig = {
+        ...(extraCfg.thinkingConfig && typeof extraCfg.thinkingConfig === 'object' ? extraCfg.thinkingConfig : {}),
+        thinkingBudget: Number(thinkingBudget)
+      };
     }
 
     const payload = {
@@ -453,30 +465,45 @@ class AIGateway {
 
     let lastError = null;
     for (const model of candidateModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const res = await this.httpClient.post(url, payload, {
-          headers: { 'Content-Type': 'application/json' },
-          timeout: 25000
-        });
-        const text = res.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (!text) {
-          throw new Error(`Risposta vuota dal modello ${model}`);
+      let attemptPayload = payload;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const res = await this.httpClient.post(url, attemptPayload, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 25000
+          });
+          const text = res.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (!text) {
+            throw new Error(`Risposta vuota dal modello ${model}`);
+          }
+          this.lastAuthError = null;
+          return {
+            text,
+            model,
+            role: quota.role,
+            downgraded: quota.downgraded,
+            taskName
+          };
+        } catch (err) {
+          const httpStatus = err?.response?.status;
+          const errMsg = String(err?.response?.data?.error?.message || err?.message || '');
+          const isThinkingUnsupported =
+            httpStatus === 400 &&
+            attempt === 0 &&
+            Boolean(attemptPayload?.generationConfig?.thinkingConfig) &&
+            /thinkingConfig|thinkingBudget|thinking_budget|thinking_config/i.test(errMsg);
+          if (isThinkingUnsupported) {
+            const { thinkingConfig: _removed, ...restGenConfig } = attemptPayload.generationConfig;
+            attemptPayload = { ...attemptPayload, generationConfig: restGenConfig };
+            continue;
+          }
+          if (httpStatus === 401 || httpStatus === 403) {
+            this.lastAuthError = httpStatus;
+          }
+          lastError = err;
+          break;
         }
-        this.lastAuthError = null;
-        return {
-          text,
-          model,
-          role: quota.role,
-          downgraded: quota.downgraded,
-          taskName
-        };
-      } catch (err) {
-        const httpStatus = err?.response?.status;
-        if (httpStatus === 401 || httpStatus === 403) {
-          this.lastAuthError = httpStatus;
-        }
-        lastError = err;
       }
     }
 
@@ -489,7 +516,7 @@ class AIGateway {
   async generateJSON(options = {}) {
     const res = await this.generateText({
       ...options,
-      temperature: options.temperature ?? 0.1,
+      temperature: options.temperature ?? options.generationConfig?.temperature ?? 0.1,
       responseMimeType: 'application/json'
     });
     const cleaned = String(res.text || '')

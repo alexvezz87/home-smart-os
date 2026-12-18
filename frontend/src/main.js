@@ -18,6 +18,7 @@ import FloorplanDrawerView from './views/FloorplanDrawerView.vue';
 import Floorplan3DView from './views/Floorplan3DView.vue';
 import DashboardView from './views/DashboardView.vue';
 import RoomFocusOverlay from './views/RoomFocusOverlay.vue';
+import AssistantPopover from './views/AssistantPopover.vue';
 
 function mountHomeVue() {
   const pinia = createPinia();
@@ -99,6 +100,20 @@ function mountHomeVue() {
     roomFocusApp.use(pinia);
     roomFocusApp.mount(roomFocusEl);
   }
+
+  const aiWrapperEl = document.getElementById('ai-floating-wrapper');
+  if (aiWrapperEl) {
+    const aiApp = createApp(AssistantPopover);
+    aiApp.use(pinia);
+    aiApp.mount(aiWrapperEl);
+  }
+
+  window.toggleAiPopover = (forceState) => {
+    window.dispatchEvent(new CustomEvent('home:ai-toggle', { detail: { forceState } }));
+  };
+  window.sendQuickCommand = (command) => {
+    window.dispatchEvent(new CustomEvent('home:ai-send', { detail: { command } }));
+  };
 
   const store = useHomeStore(pinia);
   const calendarStore = useCalendarStore(pinia);

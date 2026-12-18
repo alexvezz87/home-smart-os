@@ -992,6 +992,8 @@ async function processAssistantCommand(input, options = {}) {
   const humanConfirmed = Boolean(options && options.humanConfirmed);
   const history = Array.isArray(options?.history) ? options.history.slice(-8) : [];
 
+  const onProgress = typeof options?.onProgress === 'function' ? options.onProgress : undefined;
+
   if (!text) {
     return {
       success: false,
@@ -1008,7 +1010,7 @@ async function processAssistantCommand(input, options = {}) {
   const isInfoQuestion = text.includes('?') || /^(che|come|quanti|quante|qual|dove|chi|dimmi|stato|consum|riassumi)/i.test(text);
 
   if (aiGateway.getApiKey() && !isCriticalFastPath && (isGitHubIntent || isInfoQuestion || history.length > 0)) {
-    return aiOrchestrator.processCommand(input, { humanConfirmed, history });
+    return aiOrchestrator.processCommand(input, { humanConfirmed, history, onProgress });
   }
 
   // 0. Consultazione diretta Google Calendar / Agenda (0 token AI)
