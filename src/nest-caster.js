@@ -76,6 +76,8 @@ class NestCaster {
       welcomePendingTtlMs: 15 * 60 * 1000,
       welcomeDualWindowMs: 2000,
       welcomeDoorWindowMs: 20000,
+      welcomeRequireDoorAndCamera: true,
+      welcomeDoorCameraWindowMs: 90000,
       welcomeDebugNotificationsEnabled: false,
       welcomeQuietHoursEnabled: true,
       welcomeActiveStartHour: 8,
@@ -374,6 +376,11 @@ class NestCaster {
     return windowMs > 0 && this._lastDoorOpenedAt > 0 && (now - this._lastDoorOpenedAt <= windowMs);
   }
 
+  _isDoorCameraWindowActive(now = this._nowFn()) {
+    const windowMs = Number(this.config.welcomeDoorCameraWindowMs ?? 90000);
+    return windowMs > 0 && this._lastDoorOpenedAt > 0 && (now - this._lastDoorOpenedAt <= windowMs);
+  }
+
   _emitWelcomeDiagnostic({
     trigger,
     outcome,
@@ -506,6 +513,17 @@ class NestCaster {
         arrivedAt: now,
         expiresAt: now + ttlMs
       });
+      if (this.config.welcomeRequireDoorAndCamera === true) {
+        this._emitWelcomeDiagnostic({
+          trigger: 'wifi',
+          outcome: 'queued',
+          reason: 'door_armed_awaiting_camera',
+          person: payload.person,
+          doorName,
+          details: `Porta "${doorName}" recente: arrivo in attesa rilevamento persona in Salone.`
+        });
+        return { queued: true, person: payload.person, waitingFor: 'camera_after_door', doorName };
+      }
       this._emitWelcomeDiagnostic({
         trigger: 'wifi',
         outcome: 'queued',
@@ -685,7 +703,9 @@ class NestCaster {
 
   async handleDoorOpened(evt = {}) {
     const payload = (evt && evt.data && typeof evt.data === 'object') ? evt.data : (evt || {});
-    if (payload.isOpen === false) {
+    const isCloseEvent = payload.isOpen === false;
+    const requireDoorAndCamera = this.config.welcomeRequireDoorAndCamera === true;
+    if (isCloseEvent && !requireDoorAndCamera) {
       return { skipped: true, reason: 'door_closed' };
     }
     const doorName = payload.name || "Porta d'Ingresso";
@@ -724,6 +744,18 @@ class NestCaster {
       if (item.expiresAt <= now) {
         this.pendingWelcomeArrivals.delete(k);
       }
+    }
+
+    if (requireDoorAndCamera) {
+      const camWindowMs = Number(this.config.welcomeDoorCameraWindowMs ?? 90000);
+      this._emitWelcomeDiagnostic({
+        trigger: 'door',
+        outcome: 'queued',
+        reason: isCloseEvent ? 'door_closed_armed_camera' : 'door_opened_armed_camera',
+        doorName,
+        details: `Porta "${doorName}" ${isCloseEvent ? 'chiusa' : 'aperta'}: finestra attiva (${Math.round(camWindowMs / 1000)}s) in attesa persona in Salone.`
+      });
+      return { armedDoorWindow: true, requireCameraAfterDoor: true, windowMs: camWindowMs };
     }
 
     if (this.pendingWelcomeArrivals.size > 0) {
@@ -815,7 +847,23 @@ class NestCaster {
       return { skipped: true, reason: 'no_pending_arrivals' };
     }
 
-    return this._schedulePendingFlush({ trigger: 'camera', cameraName });
+    if (this.config.welcomeRequireDoorAndCamera === true && !this._isDoorCameraWindowActive(now)) {
+      this._emitWelcomeDiagnostic({
+        trigger: 'camera',
+        outcome: 'skipped',
+        reason: 'awaiting_door_event',
+        cameraName,
+        eventName: payload.eventName || 'IsPeople',
+        details: 'Persona rilevata in Salone ma nessuna apertura/chiusura porta recente nella finestra attiva.'
+      });
+      return { skipped: true, reason: 'awaiting_door_event' };
+    }
+
+    return this._schedulePendingFlush({
+      trigger: this.config.welcomeRequireDoorAndCamera === true ? 'camera_after_door' : 'camera',
+      cameraName,
+      doorName: this._lastDoorMeta?.name || null
+    });
   }
 
   async _loadConfig() {
@@ -963,6 +1011,12 @@ class NestCaster {
     }
     if (payload.welcomeDoorWindowMs !== undefined && Number.isFinite(Number(payload.welcomeDoorWindowMs))) {
       this.config.welcomeDoorWindowMs = Math.max(0, Math.min(120000, Math.round(Number(payload.welcomeDoorWindowMs))));
+    }
+    if (payload.welcomeRequireDoorAndCamera !== undefined) {
+      this.config.welcomeRequireDoorAndCamera = Boolean(payload.welcomeRequireDoorAndCamera);
+    }
+    if (payload.welcomeDoorCameraWindowMs !== undefined && Number.isFinite(Number(payload.welcomeDoorCameraWindowMs))) {
+      this.config.welcomeDoorCameraWindowMs = Math.max(10000, Math.min(300000, Math.round(Number(payload.welcomeDoorCameraWindowMs))));
     }
     if (payload.welcomeDebugNotificationsEnabled !== undefined) {
       this.config.welcomeDebugNotificationsEnabled = Boolean(payload.welcomeDebugNotificationsEnabled);

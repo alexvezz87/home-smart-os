@@ -420,6 +420,17 @@ class ShellyBthomeService {
 
     if (isOpen && wasOpen !== true) {
       await this._handleDoorOpenedAutomations(door, nextState);
+    } else if (!isOpen && wasOpen === true && this.config.welcomeOnDoorOpen !== false) {
+      const nestCaster = this._resolveDep('nestCaster', './nest-caster');
+      if (typeof nestCaster?.handleDoorOpened === 'function') {
+        nestCaster.handleDoorOpened({
+          id: door.id,
+          name: door.name,
+          room: door.room,
+          isOpen: false,
+          ts: nextState.lastEventAt
+        }).catch(() => {});
+      }
     }
 
     return { success: true, deduplicated: false, door: nextState };
