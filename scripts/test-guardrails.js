@@ -15850,6 +15850,17 @@ test('#341 Comando Vocale Intelligente "Riscalda cameretta": Auto-Selezione Haie
       assert.equal(res.reason, 'already_warm');
       assert.equal(h.calls.haier.length, 0);
       assert.equal(h.calls.dyson.length, 0);
+
+      // Anche con Dyson temperatureC: null deve fare fallback a Bosch zn3 (22.0°C) invece di leggerlo 0°C
+      const hNull = buildDeps({
+        indoorLoadW: 300,
+        roomTempC: 22.0,
+        dysonSt: { configured: true, mqttConnected: true, online: true, isOn: false, heatMode: false, temperatureC: null }
+      });
+      const resNull = await handleSmartNurseryHeat({ urgent: false, deps: hNull.deps });
+      assert.equal(resNull.skipped, true);
+      assert.equal(resNull.reason, 'already_warm');
+      assert.equal(resNull.roomTempC, 22.0);
     }
 
     // 6. Stop esplicito stopSmartNurseryHeat()
@@ -15872,9 +15883,16 @@ test('#341 Comando Vocale Intelligente "Riscalda cameretta": Auto-Selezione Haie
       const origUnified = evClimateHub.getUnifiedStatus;
 
       const sysCalls = [];
+      let mockDysonOn = false;
+      let mockDysonHeat = false;
       loadShedding.getCurrentLoads = () => ({ indoorLoadW: 300, wallboxWatts: 0, mainMeterTotalW: 300 });
-      dysonPurifier.getStatus = () => ({ configured: true, mqttConnected: true, online: true, isOn: false, heatMode: false, temperatureC: 18.5 });
-      dysonPurifier.sendControl = async (cmd) => { sysCalls.push({ dev: 'dyson', cmd }); return { ok: true }; };
+      dysonPurifier.getStatus = () => ({ configured: true, mqttConnected: true, online: true, isOn: mockDysonOn, heatMode: mockDysonHeat, temperatureC: 18.5 });
+      dysonPurifier.sendControl = async (cmd) => {
+        sysCalls.push({ dev: 'dyson', cmd });
+        if (typeof cmd.power === 'boolean') mockDysonOn = cmd.power;
+        if (typeof cmd.heatMode === 'boolean') mockDysonHeat = cmd.heatMode;
+        return { ok: true };
+      };
       haierAc.getStatus = () => ({ units: [{ id: 'cameretta', room: 'Cameretta', online: true, isOn: false, currentTemperature: 18.5 }] });
       haierAc.controlUnit = async (id, patch) => { sysCalls.push({ dev: 'haier', id, patch }); return { success: true }; };
       evClimateHub.getUnifiedStatus = () => ({ bosch: { zones: [] }, volvo: {}, wallbox: {} });
@@ -15885,6 +15903,14 @@ test('#341 Comando Vocale Intelligente "Riscalda cameretta": Auto-Selezione Haie
         const ids = syncRes.payload.devices.map((d) => d.id);
         assert.ok(ids.includes('scene-nursery-heat'));
         assert.ok(ids.includes('scene-nursery-heat-fast'));
+        const scNorm = syncRes.payload.devices.find((d) => d.id === 'scene-nursery-heat');
+        const scFast = syncRes.payload.devices.find((d) => d.id === 'scene-nursery-heat-fast');
+        assert.equal(scNorm.attributes.sceneReversible, true);
+        assert.equal(scFast.attributes.sceneReversible, true);
+
+        const dysonNullState = gm._buildDysonGoogleStates({ isOn: true, heatMode: true, targetTempC: null, temperatureC: null });
+        assert.equal(dysonNullState.thermostatTemperatureSetpoint, 22);
+        assert.equal(dysonNullState.thermostatTemperatureAmbient, undefined);
 
         const exRes = await gm.handleFulfillment({
           requestId: 'e-341',
@@ -15893,15 +15919,18 @@ test('#341 Comando Vocale Intelligente "Riscalda cameretta": Auto-Selezione Haie
             payload: {
               commands: [
                 { devices: [{ id: 'scene-nursery-heat' }], execution: [{ command: 'action.devices.commands.ActivateScene', params: { deactivate: false } }] },
-                { devices: [{ id: 'scene-nursery-heat-fast' }], execution: [{ command: 'action.devices.commands.ActivateScene', params: { deactivate: false } }] }
+                { devices: [{ id: 'scene-nursery-heat-fast' }], execution: [{ command: 'action.devices.commands.ActivateScene', params: { deactivate: false } }] },
+                { devices: [{ id: 'scene-nursery-heat-fast' }], execution: [{ command: 'action.devices.commands.ActivateScene', params: { deactivate: true } }] }
               ]
             }
           }]
         });
         assert.equal(exRes.payload.commands[0].status, 'SUCCESS');
         assert.equal(exRes.payload.commands[1].status, 'SUCCESS');
+        assert.equal(exRes.payload.commands[2].status, 'SUCCESS');
         assert.ok(sysCalls.some((c) => c.dev === 'haier' && c.patch.power === true));
         assert.ok(sysCalls.some((c) => c.dev === 'dyson' && c.cmd.heatMode === true));
+        assert.ok(sysCalls.some((c) => c.dev === 'dyson' && c.cmd.heatMode === false));
 
         sysCalls.length = 0;
         const p1 = await processAssistantCommand('riscalda cameretta');

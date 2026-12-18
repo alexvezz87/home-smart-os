@@ -62,7 +62,8 @@ const SCENE_DEFINITIONS = [
     },
     roomHint: 'Cameretta',
     customAction: 'nursery_heat',
-    urgent: false
+    urgent: false,
+    sceneReversible: true
   },
   {
     id: 'scene-nursery-heat-fast',
@@ -73,7 +74,8 @@ const SCENE_DEFINITIONS = [
     },
     roomHint: 'Cameretta',
     customAction: 'nursery_heat',
-    urgent: true
+    urgent: true,
+    sceneReversible: true
   }
 ];
 
@@ -851,7 +853,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
         traits: ['action.devices.traits.Scene'],
         name: sc.name,
         willReportState: false,
-        attributes: { sceneReversible: false },
+        attributes: { sceneReversible: Boolean(sc.sceneReversible) },
         ...(sc.roomHint ? { roomHint: sc.roomHint } : {})
       }));
 
@@ -1291,30 +1293,34 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                 continue;
               }
               if (sceneDef.customAction === 'nursery_heat') {
-                if (exec?.params?.deactivate === true) {
-                  await this.assistant.stopSmartNurseryHeat();
-                  this.eventLogger?.log?.('google_smarthome', `ActivateScene ${devId} (deactivate)`, {
+                try {
+                  if (exec?.params?.deactivate === true) {
+                    await this.assistant.stopSmartNurseryHeat();
+                    this.eventLogger?.log?.('google_smarthome', `ActivateScene ${devId} (deactivate)`, {
+                      source: 'Google Nest',
+                      sceneId: devId
+                    });
+                    commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
+                    continue;
+                  }
+                  const res = await this.assistant.handleSmartNurseryHeat({
+                    urgent: Boolean(sceneDef.urgent),
+                    source: 'google_smarthome'
+                  });
+                  if (res?.blocked) {
+                    commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotReady' });
+                    continue;
+                  }
+                  this.eventLogger?.log?.('google_smarthome', `ActivateScene ${devId}`, {
                     source: 'Google Nest',
-                    sceneId: devId
+                    sceneId: devId,
+                    chosen: res?.chosen || null,
+                    urgent: Boolean(sceneDef.urgent)
                   });
                   commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
-                  continue;
-                }
-                const res = await this.assistant.handleSmartNurseryHeat({
-                  urgent: Boolean(sceneDef.urgent),
-                  source: 'google_smarthome'
-                });
-                if (res?.blocked) {
+                } catch (_) {
                   commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotReady' });
-                  continue;
                 }
-                this.eventLogger?.log?.('google_smarthome', `ActivateScene ${devId}`, {
-                  source: 'Google Nest',
-                  sceneId: devId,
-                  chosen: res?.chosen || null,
-                  urgent: Boolean(sceneDef.urgent)
-                });
-                commandResults.push({ ids: [devId], status: 'SUCCESS', states: {} });
                 continue;
               }
               const res = await this.assistant.handleComfortBoost({
@@ -1350,35 +1356,7 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   actor: 'google-smarthome'
                 });
                 if (guard && guard.allowed === false) {
-                  if (cmd === 'action.devices.commands.SetFanSpeed') {
-              if (devId === 'dyson-hp11') {
-                let speed = 5;
-                if (exec?.params?.fanSpeedPercent !== undefined && Number.isFinite(Number(exec.params.fanSpeedPercent))) {
-                  speed = Math.max(1, Math.min(10, Math.round(Number(exec.params.fanSpeedPercent) / 10)));
-                } else if (exec?.params?.fanSpeed) {
-                  speed = { low: 2, medium: 5, high: 8, max: 10 }[String(exec.params.fanSpeed).toLowerCase()] || 5;
-                }
-                commandResults.push(await this._executeDysonSmartHome(devId, { power: true, speed }));
-                continue;
-              }
-              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
-              continue;
-            }
-
-            if (cmd === 'action.devices.commands.SetModes') {
-              if (devId === 'dyson-hp11') {
-                const settings = exec?.params?.updateModeSettings || {};
-                const patch = {};
-                if (settings.night !== undefined) patch.nightMode = String(settings.night).toLowerCase() === 'on';
-                if (settings.oscillation !== undefined) patch.oscillation = String(settings.oscillation).toLowerCase() === 'on';
-                commandResults.push(await this._executeDysonSmartHome(devId, patch));
-                continue;
-              }
-              commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'deviceNotFound' });
-              continue;
-            }
-
-            commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'functionNotSupported' });
+                  commandResults.push({ ids: [devId], status: 'ERROR', errorCode: 'functionNotSupported' });
                   continue;
                 }
                 const volvoStatus = typeof this.evClimateHub?.getUnifiedStatus === 'function'
@@ -2012,12 +1990,18 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
       : (speedNum <= 3 ? 'low' : (speedNum <= 6 ? 'medium' : (speedNum <= 8 ? 'high' : 'max')));
     const currentFanSpeedPercent = speedNum !== null ? Math.min(100, Math.max(10, speedNum * 10)) : 50;
     const thermostatMode = !on ? 'off' : (st.heatMode ? 'heat' : (st.autoMode ? 'auto' : 'fan-only'));
+    const validTargetTemp = st.targetTempC !== null && st.targetTempC !== undefined && st.targetTempC !== '' && Number.isFinite(Number(st.targetTempC)) && Number(st.targetTempC) > 0
+      ? Number(st.targetTempC)
+      : 22;
+    const validAmbientTemp = st.temperatureC !== null && st.temperatureC !== undefined && st.temperatureC !== '' && Number.isFinite(Number(st.temperatureC)) && Number(st.temperatureC) > 0
+      ? Number(st.temperatureC)
+      : null;
     return {
       online,
       on,
       thermostatMode,
-      thermostatTemperatureSetpoint: Number.isFinite(Number(st.targetTempC)) ? Number(st.targetTempC) : 22,
-      ...(Number.isFinite(Number(st.temperatureC)) ? { thermostatTemperatureAmbient: Number(st.temperatureC) } : {}),
+      thermostatTemperatureSetpoint: validTargetTemp,
+      ...(validAmbientTemp !== null ? { thermostatTemperatureAmbient: validAmbientTemp } : {}),
       currentFanSpeedSetting,
       currentFanSpeedPercent,
       currentModeSettings: {

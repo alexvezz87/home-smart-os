@@ -53,18 +53,20 @@ async function handleSmartNurseryHeat({ urgent = false, durationMin = null, sour
   const dysonSt = dysonSvc?.getStatus?.() || {};
   const dysonAvailable = Boolean(dysonSt.configured || dysonSt.mqttConnected || dysonSt.online);
 
-  let roomTempC = null;
-  if (Number.isFinite(Number(dysonSt?.temperatureC))) {
-    roomTempC = Number(dysonSt.temperatureC);
-  } else {
+  const parseValidTemp = (val) => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  let roomTempC = parseValidTemp(dysonSt?.temperatureC);
+  if (roomTempC === null) {
     const zones = evHub?.getUnifiedStatus?.()?.bosch?.zones;
     const znCam = Array.isArray(zones)
       ? zones.find((z) => String(z?.id || '').toLowerCase() === 'zn3' || String(z?.name || '').toLowerCase().includes('cameretta'))
       : null;
-    if (znCam && Number.isFinite(Number(znCam.tempActual))) {
-      roomTempC = Number(znCam.tempActual);
-    } else if (haierCam && Number.isFinite(Number(haierCam.currentTemperature))) {
-      roomTempC = Number(haierCam.currentTemperature);
+    roomTempC = parseValidTemp(znCam?.tempActual);
+    if (roomTempC === null) {
+      roomTempC = parseValidTemp(haierCam?.currentTemperature);
     }
   }
 
