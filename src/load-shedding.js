@@ -804,10 +804,14 @@ class LoadSheddingService {
       const effectiveMainMeterTotalW = Math.max(0, mainMeterTotalW - phantomW);
 
       if (!forceDryRun && !this.config.dryRun && this.config.wallboxProactiveBalance !== false) {
-        const wbRes = await this._evaluateWallboxProactiveBalance(loads, effectiveIndoorLoadW, nowMs);
-        if (wbRes) {
-          this.lastEvaluation = { ...wbRes, at: new Date(nowMs).toISOString() };
-          return wbRes;
+        try {
+          const wbRes = await this._evaluateWallboxProactiveBalance(loads, effectiveIndoorLoadW, nowMs);
+          if (wbRes) {
+            this.lastEvaluation = { ...wbRes, at: new Date(nowMs).toISOString() };
+            return wbRes;
+          }
+        } catch (err) {
+          console.warn('⚠️ [LoadShedding] Errore bilanciamento proattivo Wallbox (proseguo protezione casa):', err.message);
         }
       }
 

@@ -15639,6 +15639,25 @@ test('#337 Load Shedding v2: Curva Tempo-Potenza, Declassamento Dyson MQTT & Wal
     hub.stopPolling();
     assert.equal(hub._wallboxFastTimer, null, 'stopPolling() deve azzerare _wallboxFastTimer');
   }
+
+  // 5. Resilienza WebSocket ABB: errore controlWallbox non blocca la protezione quadro casa 3 kW
+  {
+    const h = makeV2Harness({
+      indoorW: 4500,
+      wallboxW: 3000,
+      wbState: { connected: true, isConnected: true, isCharging: true, autoLoadBalance: true, currentLimitA: 13, ratedCurrentA: 32, voltageV: 230, phases: 1 }
+    });
+    h.svc.deps.evClimateHub.controlWallbox = async () => {
+      throw new Error('Timeout WebSocket ABB');
+    };
+    const t0 = 1_700_005_000_000;
+    const w1 = await h.svc.evaluate(t0);
+    assert.equal(w1.action, 'waiting_persist');
+    assert.equal(w1.tier, 'critical');
+    const s1 = await h.svc.evaluate(t0 + 15_000);
+    assert.equal(s1.action, 'shed');
+    assert.equal(s1.event.deviceId, 'dyson_hp11');
+  }
 });
 
 test('#336 Salone 4k (Tapo C250 4K) usa spazio PTZ normalizzato (±0.08) e non ±20 gradi', async () => {
