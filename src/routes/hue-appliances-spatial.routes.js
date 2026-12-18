@@ -1079,8 +1079,8 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
     res.flushHeaders?.();
 
     let closed = false;
-    req.on('close', () => {
-      closed = true;
+    res.on?.('close', () => {
+      if (!res.writableEnded) closed = true;
     });
 
     const sendEvent = (event, data) => {

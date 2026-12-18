@@ -14,12 +14,12 @@ async function testAiGatewayThinkingBudgetAndFallback() {
   gateway.httpClient = {
     post: async (url, payload) => {
       capturedPayloads.push({ url, payload: JSON.parse(JSON.stringify(payload)) });
-      // Prima chiamata: simula HTTP 400 per thinkingConfig non supportato
+      // Prima chiamata: simula HTTP 400 generico ("Request contains an invalid argument.") con thinkingConfig
       if (capturedPayloads.length === 1) {
         const err = new Error('Request failed with status code 400');
         err.response = {
           status: 400,
-          data: { error: { message: 'Unknown name "thinkingConfig" in generation_config' } }
+          data: { error: { message: 'Request contains an invalid argument.' } }
         };
         throw err;
       }
@@ -151,18 +151,19 @@ async function testAssistantStreamRouteSse() {
   const chunks = [];
   const headers = {};
   let ended = false;
-  const res = {
-    writableEnded: false,
-    destroyed: false,
-    setHeader: (k, v) => { headers[k.toLowerCase()] = v; },
-    flushHeaders: () => {},
-    write: (chunk) => { chunks.push(String(chunk)); },
-    end: () => {
-      ended = true;
-      res.writableEnded = true;
-    }
+  const res = new EventEmitter();
+  res.writableEnded = false;
+  res.destroyed = false;
+  res.setHeader = (k, v) => { headers[k.toLowerCase()] = v; };
+  res.flushHeaders = () => {};
+  res.write = (chunk) => { chunks.push(String(chunk)); };
+  res.end = () => {
+    ended = true;
+    res.writableEnded = true;
   };
 
+  // Simula Node 20: req 'close' dopo parsing body non deve bloccare gli eventi SSE
+  req.emit('close');
   await streamHandler(req, res);
 
   assert.equal(headers['content-type'], 'text/event-stream; charset=utf-8');
