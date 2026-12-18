@@ -164,22 +164,34 @@ Object.assign(window.AdminManager.prototype, {
     const loadSheddingMarkup = modOn('load_shedding') ? this.renderLoadSheddingPane(data) : '';
     const merossMarkup = modOn('meross_plugs') ? this.renderPlugsPane(data) : '';
     const shellyMarkup = modOn('shelly_energy') ? this.renderShellyGen3Pane(data) : '';
-    const dolomitiMarkup = modOn('dolomiti_bills') ? `
-      <div data-admin-card="dolomiti-bills" class="glass-card rounded-2xl p-5 border border-amber-500/25 space-y-3 transition-all">
-        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-2">
+    const dolomitiEnabled = modOn('dolomiti_bills');
+    if (dolomitiEnabled) {
+      setTimeout(() => this.loadDolomitiBillsStatus(), 0);
+    }
+    const dolomitiMarkup = dolomitiEnabled ? `
+      <div data-admin-card="dolomiti-bills" class="glass-card rounded-2xl p-5 border border-amber-500/25 space-y-4 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800 pb-3">
           <div class="flex items-center gap-2.5">
             <i class="fa-solid fa-file-invoice-dollar text-amber-400 text-lg"></i>
             <div>
               <h4 class="text-sm font-bold text-white">Sync Bollette Dolomiti Energia (Google Drive)</h4>
-              <p class="text-[11px] text-slate-400">Sincronizzazione fatture luce/gas e tariffe energetiche</p>
+              <p class="text-[11px] text-slate-400">Sincronizzazione fatture PDF luce/gas da Drive e tariffe energetiche</p>
             </div>
           </div>
-          <button onclick="if(window.energyManager){ switchArea('energy'); }" class="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold">
-            Apri Scadenzario &amp; Bollette →
-          </button>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="dolomiti-sync-btn" onclick="window.adminManager?.syncDolomitiBillsNow(false)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-sm">
+              <i class="fa-solid fa-rotate mr-1"></i>Sincronizza da Drive
+            </button>
+            <button type="button" id="dolomiti-force-sync-btn" onclick="window.adminManager?.syncDolomitiBillsNow(true)" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition" title="Riesegue il parsing di tutti i PDF">
+              Forza Ri-Sync
+            </button>
+            <button type="button" onclick="localStorage.setItem('energy_active_tab', 'bills'); if(typeof switchArea==='function'){ switchArea('energy'); }" class="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold transition">
+              Apri Scadenzario &amp; Bollette →
+            </button>
+          </div>
         </div>
-        <div class="text-xs text-slate-400">
-          Le bollette luce e gas sincronizzate da Google Drive alimentano i grafici costi e lo scadenzario nell'area <strong>Energia</strong>.
+        <div id="dolomiti-bills-admin-status" class="text-xs text-slate-400">
+          <i class="fa-solid fa-circle-notch fa-spin mr-1.5 text-amber-400"></i>Caricamento stato bollette Dolomiti Energia...
         </div>
       </div>
     ` : '';
@@ -1142,6 +1154,97 @@ Object.assign(window.AdminManager.prototype, {
       return;
     }
     window.open(`/api/admin/electricity/archives/${encodeURIComponent(fileName)}?download=1`, '_blank');
+  },
+
+  async loadDolomitiBillsStatus() {
+    const box = document.getElementById('dolomiti-bills-admin-status');
+    if (!box) return;
+    try {
+      const res = await fetch('/api/ev-climate/dolomiti/bills');
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Errore lettura stato bollette');
+      this._renderDolomitiBillsBox(box, json.data);
+    } catch (err) {
+      box.innerHTML = `<div class="text-xs text-rose-400"><i class="fa-solid fa-triangle-exclamation mr-1"></i>${err.message}</div>`;
+    }
+  },
+
+  async syncDolomitiBillsNow(force = false) {
+    const box = document.getElementById('dolomiti-bills-admin-status');
+    const btn = document.getElementById(force ? 'dolomiti-force-sync-btn' : 'dolomiti-sync-btn');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i>Sync in corso...';
+    }
+    try {
+      const res = await fetch('/api/ev-climate/dolomiti/bills/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: Boolean(force) })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Sync fallito');
+      if (box && json.data) this._renderDolomitiBillsBox(box, json.data);
+      if (typeof showToast === 'function') {
+        const s = json.summary || json.data?.status || {};
+        showToast(`Bollette Dolomiti sincronizzate (${s.electricityBillsCount ?? 0} Luce, ${s.gasBillsCount ?? 0} Gas)`, 'success');
+      }
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`Sync Bollette: ${err.message}`, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  },
+
+  _renderDolomitiBillsBox(box, data) {
+    const st = data?.status || {};
+    const elecBills = Array.isArray(data?.electricityBills) ? data.electricityBills : [];
+    const gasBills = Array.isArray(data?.gasBills) ? data.gasBills : [];
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const lastSync = st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString('it-IT') : 'Mai';
+    const recentElec = elecBills.slice(0, 3).map(b =>
+      `<div class="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-slate-800/60 last:border-0">
+        <span class="text-slate-300 truncate">${esc(b.periodLabel || b.sourceFile)}</span>
+        <span class="font-mono text-amber-300 shrink-0">${b.totalBollettaEur != null ? Number(b.totalBollettaEur).toFixed(2) + ' €' : '--'}</span>
+      </div>`
+    ).join('') || '<div class="text-[11px] text-slate-500">Nessuna bolletta luce sincronizzata.</div>';
+    const recentGas = gasBills.slice(0, 3).map(b =>
+      `<div class="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-slate-800/60 last:border-0">
+        <span class="text-slate-300 truncate">${esc(b.periodLabel || b.sourceFile)}</span>
+        <span class="font-mono text-orange-300 shrink-0">${b.totalBollettaEur != null ? Number(b.totalBollettaEur).toFixed(2) + ' €' : '--'}</span>
+      </div>`
+    ).join('') || '<div class="text-[11px] text-slate-500">Nessuna bolletta gas sincronizzata.</div>';
+
+    box.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+          <span>Ultimo sync: <strong class="text-slate-200">${esc(lastSync)}</strong></span>
+          ${st.lastSyncError ? `<span class="text-rose-400">Errore: ${esc(st.lastSyncError)}</span>` : '<span class="text-emerald-400">● Drive collegato (Luce &amp; Gas)</span>'}
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-amber-300">⚡ Luce (${st.electricityBillsCount ?? elecBills.length} bollette)</span>
+              <span class="text-[11px] font-mono text-slate-300">${Number(st.electricityEurPerKwh || 0).toFixed(4)} €/kWh</span>
+            </div>
+            <div class="text-[10.5px] text-slate-400 truncate">${esc(st.electricityOffer || 'Tariffa Luce')} · Ultima: ${esc(st.latestElectricityPeriod || '--')}</div>
+            <div class="pt-1 border-t border-slate-800/80">${recentElec}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-orange-300">🔥 Gas (${st.gasBillsCount ?? gasBills.length} bollette)</span>
+              <span class="text-[11px] font-mono text-slate-300">${Number(st.gasEurPerSmc || 0).toFixed(4)} €/Smc</span>
+            </div>
+            <div class="text-[10.5px] text-slate-400 truncate">${esc(st.gasOffer || 'Tariffa Gas')} · Ultima: ${esc(st.latestGasPeriod || '--')}</div>
+            <div class="pt-1 border-t border-slate-800/80">${recentGas}</div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
 });
