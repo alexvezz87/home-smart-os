@@ -146,13 +146,37 @@ export const useMobilityStore = defineStore('mobility', {
     wallboxHistoryLoading: false,
     wallboxFilter: { year: 'all', month: 'all', limit: 60 },
     wallboxSearch: '',
-    showWallboxSessions: false
+    showWallboxSessions: false,
+    previewVehicleState: null
   }),
 
   getters: {
     volvo: (state) => state.evData?.volvo || {},
     wallbox: (state) => state.evData?.wallbox || {},
     loadBalance: (state) => state.evData?.loadBalance || {},
+
+    liveVehicleState() {
+      const v = this.volvo || {};
+      const w = this.wallbox || {};
+      if (w.isCharging) return 'charging';
+      if (['charging', 'plugged', 'driving', 'parked'].includes(v.vehicleState)) {
+        return v.vehicleState;
+      }
+      const chargingUpper = String(v.chargingStatus || '').toUpperCase();
+      const connUpper = String(v.chargerConnectionStatus || '').toUpperCase();
+      if (
+        chargingUpper === 'CHARGING' ||
+        (chargingUpper.includes('CHARGING') && !chargingUpper.includes('DISCHARGING') && !chargingUpper.includes('NOT_CHARGING')) ||
+        Number(v.chargingPowerW) > 100
+      ) return 'charging';
+      if (v.isDriving || String(v.engineStatus || '').toUpperCase() === 'RUNNING') return 'driving';
+      if (w.isConnected || (connUpper.includes('CONNECT') && !connUpper.includes('DISCONNECT'))) return 'plugged';
+      return 'parked';
+    },
+
+    effectiveVehicleState() {
+      return this.previewVehicleState || this.liveVehicleState;
+    },
 
     maskedVin() {
       const vin = this.volvo?.vin;
@@ -525,6 +549,18 @@ export const useMobilityStore = defineStore('mobility', {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('volvo_tyre_unit', unit);
       }
+    },
+
+    setPreviewVehicleState(mode) {
+      if (mode === null || mode === undefined || mode === 'live') {
+        this.previewVehicleState = null;
+        return;
+      }
+      if (['parked', 'charging', 'driving'].includes(mode)) {
+        this.previewVehicleState = mode;
+        return;
+      }
+      this.previewVehicleState = null;
     },
 
     setWallboxSliderAmps(amps, markDirty = true) {

@@ -1,5 +1,6 @@
 const axios = require('axios');
 const eventLogger = require('../event-logger');
+const { haversineMeters } = require('../trips-geo-service');
 
 // Costanti API ufficiale Volvo Cars Energy API v2 + Connected Vehicle v2
 const VOLVO_API_BASE = 'https://api.volvocars.com';
@@ -103,7 +104,94 @@ module.exports = {
 
   getVolvoPollingIntervalMs() {
     const isCharging = String(this.volvoState?.chargingStatus || '').toUpperCase() === 'CHARGING';
-    return isCharging ? 120000 : 180000; // 2 min in carica, 3 min a riposo (~4.320 req/giorno < 10.000)
+    const isDriving = this.volvoState?.isDriving === true;
+    return (isCharging || isDriving) ? 120000 : 180000; // 2 min in carica o in viaggio, 3 min a riposo (~4.320 req/giorno < 10.000)
+  },
+
+  _computeVolvoDerivedState(volvo = {}, wallbox = {}, prevState = {}, options = {}) {
+    const now = Number(options.now) || Date.now();
+    const homeLatRaw = options.homeLat !== undefined ? options.homeLat : process.env.HOME_LAT;
+    const homeLonRaw = options.homeLon !== undefined ? options.homeLon : process.env.HOME_LON;
+    const hasHomeCoords = homeLatRaw !== undefined && homeLatRaw !== null && homeLatRaw !== ''
+      && homeLonRaw !== undefined && homeLonRaw !== null && homeLonRaw !== ''
+      && Number.isFinite(Number(homeLatRaw)) && Number.isFinite(Number(homeLonRaw));
+
+    const engineStatus = volvo.engineStatus ? String(volvo.engineStatus).toUpperCase() : null;
+    const chargingStatusUpper = String(volvo.chargingStatus || '').toUpperCase();
+    const chargerConnUpper = String(volvo.chargerConnectionStatus || '').toUpperCase();
+
+    const isCharging = Boolean(
+      wallbox?.isCharging ||
+      chargingStatusUpper === 'CHARGING' ||
+      (chargingStatusUpper.includes('CHARGING') && !chargingStatusUpper.includes('DISCHARGING') && !chargingStatusUpper.includes('NOT_CHARGING')) ||
+      (Number(volvo.chargingPowerW) > 100)
+    );
+    const cableConnected = Boolean(
+      wallbox?.isConnected ||
+      wallbox?.isCharging ||
+      (chargerConnUpper.includes('CONNECT') && !chargerConnUpper.includes('DISCONNECT'))
+    );
+
+    let lastMotionAt = prevState?.lastMotionAt || null;
+    let isDriving = false;
+
+    if (isCharging || cableConnected) {
+      isDriving = false;
+      lastMotionAt = null;
+    } else {
+      const engineRunning = engineStatus === 'RUNNING';
+      const prevOdoKm = prevState?.odometerKm;
+      const odoKm = volvo.odometerKm;
+      const odoMoved = (prevOdoKm !== null && prevOdoKm !== undefined && odoKm !== null && odoKm !== undefined && Number(odoKm) > Number(prevOdoKm));
+
+      const prevLoc = prevState?.location;
+      const loc = volvo.location;
+      const gpsMoved = Boolean(
+        prevLoc?.latitude != null && prevLoc?.longitude != null &&
+        loc?.latitude != null && loc?.longitude != null &&
+        haversineMeters(
+          { lat: Number(prevLoc.latitude), lng: Number(prevLoc.longitude) },
+          { lat: Number(loc.latitude), lng: Number(loc.longitude) }
+        ) >= 100
+      );
+
+      if (odoMoved || gpsMoved) {
+        lastMotionAt = now;
+      }
+
+      const recentMotion = Boolean(
+        lastMotionAt &&
+        (now - lastMotionAt) < 5 * 60 * 1000 &&
+        engineStatus !== 'STOPPED' &&
+        volvo.carLocked !== true
+      );
+      isDriving = Boolean(engineRunning || odoMoved || gpsMoved || recentMotion);
+    }
+
+    let isAtHome = null;
+    if (wallbox?.isConnected || wallbox?.isCharging) {
+      isAtHome = true;
+    } else if (volvo.location?.latitude != null && volvo.location?.longitude != null && hasHomeCoords) {
+      const distM = haversineMeters(
+        { lat: Number(volvo.location.latitude), lng: Number(volvo.location.longitude) },
+        { lat: Number(homeLatRaw), lng: Number(homeLonRaw) }
+      );
+      isAtHome = distM <= 150;
+    }
+
+    const vehicleState = isCharging
+      ? 'charging'
+      : (isDriving ? 'driving' : (cableConnected ? 'plugged' : 'parked'));
+
+    return {
+      isCharging,
+      cableConnected,
+      isDriving,
+      isAtHome,
+      vehicleState,
+      engineStatus,
+      lastMotionAt
+    };
   },
 
   async syncVolvoEx30(options = {}) {
@@ -172,6 +260,9 @@ module.exports = {
       const d = res.data?.data || res.data || {};
 
       // Lettura completa telemetria Volvo Energy v2 + Connected Vehicle v2 + Location v1
+      const prevOdoKm = this.volvoState.odometerKm;
+      const prevLoc = this.volvoState.location;
+      let engineStatus = this.volvoState.engineStatus || null;
       let odoKm = this.volvoState.odometerKm;
       let avgCons = this.volvoState.avgConsumptionKwh100;
       let locked = this.volvoState.carLocked;
@@ -202,7 +293,7 @@ module.exports = {
       try {
         const [
           odoRes, statRes, doorRes, locRes,
-          capRes, detailsRes, winRes, tyreRes, diagRes, warnRes
+          capRes, detailsRes, winRes, tyreRes, diagRes, warnRes, engineRes
         ] = await Promise.all([
           getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/odometer`),
           getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/statistics`),
@@ -213,8 +304,15 @@ module.exports = {
           getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/windows`),
           getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/tyres`),
           getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/diagnostics`),
-          getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/warnings`)
+          getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/warnings`),
+          getVolvo(`/connected-vehicle/v2/vehicles/${encodedVin}/engine-status`)
         ]);
+
+        if (trackScope('engineStatus', engineRes)) {
+          engineStatus = engineRes.data?.data?.engineStatus?.value
+            ? String(engineRes.data.data.engineStatus.value).toUpperCase()
+            : null;
+        }
 
         if (trackScope('odometer', odoRes) && odoRes.data?.data?.odometer?.value !== undefined) {
           odoKm = Math.round(Number(odoRes.data.data.odometer.value));
@@ -367,6 +465,25 @@ module.exports = {
         }
       } catch (_) {}
 
+      const derived = this._computeVolvoDerivedState(
+        {
+          engineStatus,
+          chargingStatus: d.chargingStatus?.value || null,
+          chargingPowerW: d.chargingPower?.value !== undefined ? Number(d.chargingPower.value) : null,
+          chargerConnectionStatus: d.chargerConnectionStatus?.value || null,
+          odometerKm: odoKm,
+          location: locData,
+          carLocked: locked
+        },
+        this.wallboxState,
+        {
+          odometerKm: prevOdoKm,
+          location: prevLoc,
+          lastMotionAt: this._volvoLastMotionAt || null
+        }
+      );
+      this._volvoLastMotionAt = derived.lastMotionAt;
+
       this.volvoState = {
         ...this.volvoState,
         connected: true,
@@ -385,6 +502,10 @@ module.exports = {
         odometerKm: odoKm,
         avgConsumptionKwh100: avgCons,
         carLocked: locked,
+        engineStatus: derived.engineStatus,
+        isDriving: derived.isDriving,
+        isAtHome: derived.isAtHome,
+        vehicleState: derived.vehicleState,
         climatizationActive: (this.volvoState.climatizationActive && this.volvoState.climatizationEndsAt && Date.now() < new Date(this.volvoState.climatizationEndsAt).getTime()) ? true : false,
         climatizationStartedAt: (this.volvoState.climatizationEndsAt && Date.now() < new Date(this.volvoState.climatizationEndsAt).getTime()) ? this.volvoState.climatizationStartedAt : null,
         climatizationEndsAt: (this.volvoState.climatizationEndsAt && Date.now() < new Date(this.volvoState.climatizationEndsAt).getTime()) ? this.volvoState.climatizationEndsAt : null,

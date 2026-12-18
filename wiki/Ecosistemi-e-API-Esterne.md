@@ -26,7 +26,13 @@ Questa pagina documenta i protocolli di comunicazione utilizzati da **Home Smart
 ## 3. Volvo EX30 (`src/ev-climate-hub.js`)
 - **Protocollo**: **Volvo Cars Energy API v2** (`/energy/v2/vehicles/{vin}/state`) + **Connected Vehicle API v2** (`/connected-vehicle/v2/vehicles/{vin}/...`) + **Location API v1**.
 - **Autenticazione**: OAuth2 PKCE su `https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/token` + header `vcc-api-key`.
-- **Gestione Scadenza Breve & Quota 10k/giorno (`#76`)**: I token Volvo hanno durata breve (~5 minuti) e senza `offline_access` sul Developer Portal il `refresh_token` di sessione ha durata massima 1 ora. Il polling automatico usa cadenza adattiva (**3 minuti** a riposo / **2 minuti** in carica) con cache di 6 ore sugli endpoint statici (`capabilities`, `vehicleDetails`) restando intorno a ~4.320 req/giorno (< 10.000/giorno).
+- **Gestione Scadenza Breve & Quota 10k/giorno (`#76`, `#228`)**: I token Volvo hanno durata breve (~5 minuti) e senza `offline_access` sul Developer Portal il `refresh_token` di sessione ha durata massima 1 ora. Il polling automatico usa cadenza adattiva (**3 minuti** a riposo / **2 minuti** in carica **o in viaggio**) con cache di 6 ore sugli endpoint statici (`capabilities`, `vehicleDetails`) restando intorno a ~4.320 req/giorno (< 10.000/giorno).
+- **Endpoint `/engine-status`, Rilevamento Multi-Segnale & Presenza Domestica `isAtHome` (`#228`)**:
+  - Interroga in parallelo `GET /connected-vehicle/v2/vehicles/{vin}/engine-status` (scope `conve:diagnostics_engine_status`).
+  - `_computeVolvoDerivedState()` (`src/providers/volvo-ex30.provider.js`, sul prototype di `EvClimateHub`) determina in modo deterministico `isCharging`, `cableConnected`, `isDriving`, `isAtHome` e `vehicleState` (`'charging' | 'plugged' | 'driving' | 'parked'`):
+    - **`driving`**: attivo solo se non collegata/in carica, combinando `engineStatus === 'RUNNING'`, incremento odometro (`odoKm > prevOdoKm`), spostamento GPS `>= 100 m` (`haversineMeters`) e isteresi di movimento recente (`5 min` se motore non `STOPPED` e auto non bloccata).
+    - **`isAtHome`**: `true` se Wallbox ABB connessa/in carica; altrimenti confronta la posizione GPS con `HOME_LAT` / `HOME_LON` (solo variabili d'ambiente, **nessuna coordinata hardcoded**) entro `150 m`; altrimenti `null`.
+  - Propaga `engineStatus`, `isDriving`, `vehicleState` e `isAtHome` su SSE `volvo:state_changed` e sul Pin `#57` (`src/spatial-engine.js`, con fallback `true` su SSE/Pin per retrocompatibilità e `null` su REST `/api/ev-climate/status`).
 
 ---
 
