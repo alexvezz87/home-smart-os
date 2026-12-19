@@ -16734,7 +16734,7 @@ test('TEST #359: Ingresso & Salone 3D fotorealistico, porta-finestra rientranza,
   assert.ok(builderSrc.includes('Math.sin(rotY) * sideOffsetX + Math.cos(rotY) * sideOffsetZ'), 'livingEntrance3dBuilder deve correggere la normale +Z verso l\'interno stanza');
   assert.ok(!builderSrc.includes('kitDoor'), 'livingEntrance3dBuilder non deve duplicare kitDoor (gestita da kitchen3dBuilder)');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('?v=359-ingresso-salone-3d'), 'index.html deve avere ?v=359-ingresso-salone-3d');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve avere cache-buster ?v= su home-vue.js');
 
   const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/floorplanStore.js'), 'utf8');
   assert.ok(storeSrc.includes("localStorage.getItem('fp_3d_christmas_decor') === 'true'"), 'christmasDecor3d deve essere false di default');
@@ -16742,4 +16742,19 @@ test('TEST #359: Ingresso & Salone 3D fotorealistico, porta-finestra rientranza,
   const view3dSrc = fs.readFileSync(path.join(root, 'frontend/src/views/Floorplan3DView.vue'), 'utf8');
   assert.ok(view3dSrc.includes('🎄 Natale'), 'Floorplan3DView.vue deve esporre lo switch 🎄 Natale');
   assert.ok(view3dSrc.includes('buildLivingEntrance3DScene'), 'Floorplan3DView.vue deve integrare buildLivingEntrance3DScene');
+});
+
+test('TEST #361: Restyling 3D Lampadario Giunone (Murano Rezzonico) e Divano/Pouf Velluto Blu (#361)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const builderSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/livingEntrance3dBuilder.js'), 'utf8');
+  assert.ok(builderSrc.includes('map: getVelvetTexture(),') && builderSrc.includes('color: 0xffffff,'), 'navyVelvetMat deve usare color: 0xffffff');
+  assert.ok(builderSrc.includes('map: walnutTex, color: 0xffffff'), 'walnutMat deve usare color: 0xffffff');
+  assert.ok(builderSrc.includes('LatheGeometry'), 'Lampadario Giunone deve usare LatheGeometry per fusto e coppe bobèche');
+  assert.ok(builderSrc.includes('CatmullRomCurve3') && builderSrc.includes('TubeGeometry'), 'Lampadario Giunone deve usare bracci ricurvi a S con CatmullRomCurve3 + TubeGeometry');
+  assert.ok(!builderSrc.includes('BoxGeometry(24, 2.2, 2.2)'), 'Rimosse le vecchie barrette dritte del lampadario');
+  assert.ok(builderSrc.includes('NavyVelvetSofaL'), 'Divano ad L modulare presente');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('?v=361-giunone-divano-3d'), 'index.html deve avere ?v=361-giunone-divano-3d');
 });
