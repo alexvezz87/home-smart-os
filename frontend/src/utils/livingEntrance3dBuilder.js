@@ -1672,8 +1672,8 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   const tvWashTex = getTvBiasWashTexture();
   const tvWallInnerX = (538 - 435) - 4.2 - 0.7; // 98.1 (faccia interna del rivestimento verde ottanio)
   const tvBarConfigs = [
-    { pin: pin23, zOff: -24, label: 'TV1' },
-    { pin: pin25, zOff: 24, label: 'TV2' }
+    { pin: pin23, zOff: -28, label: 'TV1' },
+    { pin: pin25, zOff: 28, label: 'TV2' }
   ];
   for (const cfg of tvBarConfigs) {
     const p = cfg.pin;
@@ -1694,7 +1694,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
     const ledMat = new THREE.MeshStandardMaterial({
       color: isOn && bri > 0 ? colHex : 0x334155,
       emissive: isOn && bri > 0 ? new THREE.Color(colHex) : new THREE.Color(0x000000),
-      emissiveIntensity: isOn && bri > 0 ? (0.35 + bri * 1.85) : 0,
+      emissiveIntensity: isOn && bri > 0 ? (0.35 + bri * 1.95) : 0,
       roughness: 0.28
     });
     addBox(group, 0.5, 16.2, 2.4, barX + 0.9, 55, barZ, ledMat, false);
@@ -1702,44 +1702,74 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
     if (isOn && bri > 0) {
       const col = new THREE.Color(colHex);
       if (tvWashTex) {
-        // Alone principale aderente al muro verde ottanio: il TV davanti ne ritaglia il centro esaltando i bordi
+        // 1. Alone principale ampio e morbidissimo sulla parete verde ottanio (spilla oltre i bordi SX/DX, sopra e sotto il TV)
         const washMat = new THREE.MeshBasicMaterial({
           map: tvWashTex,
           color: col,
           transparent: true,
-          opacity: +(0.08 + bri * 0.78).toFixed(2),
+          opacity: +(0.08 + bri * 0.72).toFixed(2),
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide
         });
-        const washW = 50 + bri * 36;
-        const washH = 46 + bri * 32;
+        const washW = 68 + bri * 58;
+        const washH = 58 + bri * 44;
         const washPlane = new THREE.Mesh(new THREE.PlaneGeometry(washW, washH), washMat);
         washPlane.rotation.y = -Math.PI / 2;
-        washPlane.position.set(tvWallInnerX - 0.12, 55, barZ);
+        washPlane.position.set(tvWallInnerX - 0.14, 58, barZ);
         tvBacklightWallGroup.add(washPlane);
 
-        // Riflesso stretto nell'intercapedine tra retro TV e muro (visibile dalle angolazioni oblique)
+        // 2. Nucleo luminoso concentrato aderente al muro lungo il bordo verticale esterno del TV (esalta il contorno nero)
+        const coreMat = new THREE.MeshBasicMaterial({
+          map: tvWashTex,
+          color: col,
+          transparent: true,
+          opacity: +(0.12 + bri * 0.62).toFixed(2),
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        const corePlane = new THREE.Mesh(new THREE.PlaneGeometry(46 + bri * 24, 44 + bri * 18), coreMat);
+        corePlane.rotation.y = -Math.PI / 2;
+        corePlane.position.set(tvWallInnerX - 0.10, 55, tvUnit.z + Math.sign(cfg.zOff) * 30);
+        tvBacklightWallGroup.add(corePlane);
+
+        // 3. Riflesso stretto nell'intercapedine tra retro TV e muro (visibile dalle angolazioni oblique)
         const rimMat = new THREE.MeshBasicMaterial({
           map: tvWashTex,
           color: col,
           transparent: true,
-          opacity: +(0.06 + bri * 0.50).toFixed(2),
+          opacity: +(0.08 + bri * 0.48).toFixed(2),
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide
         });
-        const rimPlane = new THREE.Mesh(new THREE.PlaneGeometry(42 + bri * 18, 38 + bri * 16), rimMat);
+        const rimPlane = new THREE.Mesh(new THREE.PlaneGeometry(44 + bri * 18, 42 + bri * 16), rimMat);
         rimPlane.rotation.y = -Math.PI / 2;
         rimPlane.position.set(tvUnit.x + 17.0, 55, barZ);
         tvBacklightWallGroup.add(rimPlane);
+
+        // 4. Rimbalzo morbido sul piano in noce della cassapanca sotto il bordo inferiore del TV (y = 30.25)
+        const bounceMat = new THREE.MeshBasicMaterial({
+          map: tvWashTex,
+          color: col,
+          transparent: true,
+          opacity: +(0.05 + bri * 0.36).toFixed(2),
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        const bouncePlane = new THREE.Mesh(new THREE.PlaneGeometry(24 + bri * 10, 42 + bri * 18), bounceMat);
+        bouncePlane.rotation.x = -Math.PI / 2;
+        bouncePlane.position.set(tvUnit.x + 11.5, 30.25, barZ);
+        tvBacklightWallGroup.add(bouncePlane);
       }
 
       // PointLight direzionata nell'intercapedine (decay = 0.5), scalata al dimmer reale
       const pl = new THREE.PointLight(
         col,
-        +(1.6 + bri * 9.5).toFixed(2),
-        Math.round(75 + bri * 120),
+        +(1.8 + bri * 10.5).toFixed(2),
+        Math.round(80 + bri * 130),
         0.5
       );
       pl.position.set(tvUnit.x + 17.6, 55, barZ);
