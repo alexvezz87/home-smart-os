@@ -33,7 +33,6 @@ class SecuritySystem {
       'Camera da letto': this.nestHubIp,
       Cucina: '192.168.1.104',
       Cameretta: '192.168.1.40',
-      'Nest letto': '192.168.1.95',
       ...this._parseNestIpsEnv(process.env.NEST_IPS)
     };
 

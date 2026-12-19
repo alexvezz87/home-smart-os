@@ -611,7 +611,6 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   const pin2 = pinList.find((p) => Number(p.pin) === 2 || /nest hub/i.test(p.name || '')) || null;
   const pin3 = pinList.find((p) => Number(p.pin) === 3 || /nuvoletta/i.test(p.name || '')) || null;
   const pin4 = pinList.find((p) => Number(p.pin) === 4 || /comodino alex/i.test(p.name || '')) || null;
-  const pin5 = pinList.find((p) => Number(p.pin) === 5 || /nest letto/i.test(p.name || '')) || null;
   const pin6 = pinList.find((p) => Number(p.pin) === 6 || (p.category === 'camera' && p.room === 'Camera da letto')) || null;
   const pin35 = pinList.find((p) => Number(p.pin) === 35 || (p.category === 'valve' && p.room === 'Camera da letto')) || null;
 
@@ -838,7 +837,7 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   buildSculpturalPetalLamp(262, 258, 34, pin4, group);
 
   // =========================================================================
-  // 4. PARETE SUD — CASSETTIERA TV, TAPO C200 #6, NEST MINI #5, SPECCHIO OVALE, PORTA NOCE
+  // 4. PARETE SUD — CASSETTIERA TV, TAPO C200 #6, SPECCHIO OVALE, PORTA NOCE
   // =========================================================================
   // Cassettiera Larga 3 Cassetti (x=286..388, y=288..315, h=44)
   placeBoxSvg(group, 286, 288, 388, 315, 0, 44, birchMat);
@@ -890,24 +889,6 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   tvPanel.position.y = 16;
   tvGroup.add(tvPanel);
   group.add(tvGroup);
-
-  // Google Nest Mini (Pin #5) a x=332, y=295
-  const nmPos = svgToWorld3D(332, 295);
-  const nmOnline = pin5?.online !== false;
-  const nmDisc = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.2, 4.5, 2.2, 16),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 })
-  );
-  nmDisc.position.set(nmPos.x, 45.1, nmPos.z);
-  group.add(nmDisc);
-  if (nmOnline) {
-    const nmLed = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.8, 0.8, 0.4, 8),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2 })
-    );
-    nmLed.position.set(nmPos.x, 46.3, nmPos.z);
-    group.add(nmLed);
-  }
 
   // Cofanetto scuro decorato + libro sul lato Ovest (x=296..322, y=301)
   placeBoxSvg(group, 296, 296, 310, 308, 44, 51, walnutMat);

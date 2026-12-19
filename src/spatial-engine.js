@@ -91,7 +91,7 @@ class SpatialEngine {
         y: 13.8,
         lightRadius: 20,
         lightColor: '#38bdf8',
-        nearbyPins: [1, 2, 4, 5, 6]
+        nearbyPins: [1, 2, 4, 6]
       },
       {
         pin: 4,
@@ -105,19 +105,7 @@ class SpatialEngine {
         y: 20.6,
         lightRadius: 11,
         lightColor: '#fde047',
-        nearbyPins: [5, 6, 3, 1]
-      },
-      {
-        pin: 5,
-        name: 'Nest letto',
-        room: 'Camera da letto',
-        microZone: 'lato_alex',
-        category: 'speaker',
-        vendor: 'Google Nest Mini',
-        googleName: 'Nest letto',
-        x: 33.4,
-        y: 20.6,
-        nearbyPins: [4, 6, 3]
+        nearbyPins: [6, 3, 1]
       },
       {
         pin: 6,
@@ -130,7 +118,7 @@ class SpatialEngine {
         x: 39.2,
         y: 20.6,
         baseHeadingDeg: -65, // Guarda verso Nord/Centro Camera
-        nearbyPins: [1, 2, 3, 4, 5, 8]
+        nearbyPins: [1, 2, 3, 4, 8]
       },
 
       // === BAGNO ALEX (Centro-Ovest) ===
@@ -634,7 +622,7 @@ class SpatialEngine {
         x: 30.5,
         y: 18.5,
         baseHeadingDeg: -90,
-        nearbyPins: [1, 2, 3, 5, 6]
+        nearbyPins: [1, 2, 3, 6]
       },
       {
         pin: 43,
