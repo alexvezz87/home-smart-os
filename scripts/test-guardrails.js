@@ -16664,7 +16664,7 @@ test('#351 Volvo EX30 Cockpit Unificato, Cavo Reale 1:1, Ruote 60fps & Top-Down 
   assert.ok(viewSrc.includes('ex30HoodGrad') && viewSrc.includes('#cbd5e1'), 'Top-Down EX30 deve usare finitura Vapour Grey ad alto contrasto');
 
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('/vue/home-vue.js?v=357-volvo-2b'), 'index.html deve avere ?v=357-volvo-2b');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve includere cache-buster ?v= su home-vue.js');
 });
 
 test('TEST #359: Ingresso & Salone 3D fotorealistico, porta-finestra rientranza, riallineamento Pin #43 e layer Natale (#359)', () => {
@@ -16731,6 +16731,10 @@ test('TEST #359: Ingresso & Salone 3D fotorealistico, porta-finestra rientranza,
   assert.ok(builderSrc.includes('0.5)'), 'livingEntrance3dBuilder.js deve usare decay = 0.5 per PointLight');
   assert.ok(!builderSrc.includes('requestAnimationFrame'), 'livingEntrance3dBuilder.js deve restare on-demand senza loop rAF');
   assert.ok(builderSrc.includes('ChristmasDecorLayer'), 'livingEntrance3dBuilder.js deve definire il layer opzionale ChristmasDecorLayer');
+  assert.ok(builderSrc.includes('Math.sin(rotY) * sideOffsetX + Math.cos(rotY) * sideOffsetZ'), 'livingEntrance3dBuilder deve correggere la normale +Z verso l\'interno stanza');
+  assert.ok(!builderSrc.includes('kitDoor'), 'livingEntrance3dBuilder non deve duplicare kitDoor (gestita da kitchen3dBuilder)');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('?v=359-ingresso-salone-3d'), 'index.html deve avere ?v=359-ingresso-salone-3d');
 
   const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/floorplanStore.js'), 'utf8');
   assert.ok(storeSrc.includes("localStorage.getItem('fp_3d_christmas_decor') === 'true'"), 'christmasDecor3d deve essere false di default');
