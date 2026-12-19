@@ -48,7 +48,12 @@ async function handleSmartNurseryHeat({ urgent = false, durationMin = null, sour
     const room = String(u?.room || '').toLowerCase();
     return id === 'cameretta' || room.includes('cameretta');
   });
-  const haierAvailable = Boolean(haierCam && haierCam.online !== false);
+  const haierParentPlugOff = Boolean(
+    typeof powerDeps?.ensurePoweredAndRun === 'function'
+    && typeof powerDeps?.isParentPlugOff === 'function'
+    && powerDeps.isParentPlugOff('Presa Condizionatore Cameretta')
+  );
+  const haierAvailable = Boolean(haierCam && (haierCam.online !== false || haierParentPlugOff));
 
   const dysonSt = dysonSvc?.getStatus?.() || {};
   const dysonAvailable = Boolean(dysonSt.configured || dysonSt.mqttConnected || dysonSt.online);
@@ -161,14 +166,28 @@ async function handleSmartNurseryHeat({ urgent = false, durationMin = null, sour
   let reply = '';
   if (chosen === 'haier') {
     autoOffMin = Math.max(5, Math.min(60, Math.round(Number(durationMin || 25))));
-    await haierSvc.controlUnit('cameretta', {
+    const haierCmd = {
       power: true,
       mode: 'heat',
       targetTemperature: 23,
       fanSpeed: urgent ? 'mid' : 'min',
       quiet: true,
       swing: 'vertical'
-    });
+    };
+    if (typeof powerDeps?.ensurePoweredAndRun === 'function' && (haierCam?.online === false || haierParentPlugOff)) {
+      await powerDeps.ensurePoweredAndRun({
+        targetKey: 'haier_cameretta',
+        pin: 46,
+        source,
+        isReadyFn: () => {
+          const u = (haierSvc?.getStatus?.()?.units || []).find((x) => String(x?.id || '').toLowerCase() === 'cameretta');
+          return Boolean(u?.online || u?.connected);
+        },
+        actionFn: () => haierSvc.controlUnit('cameretta', haierCmd)
+      });
+    } else {
+      await haierSvc.controlUnit('cameretta', haierCmd);
+    }
     _nurseryHeatTimer = setTimeout(() => {
       haierSvc.controlUnit('cameretta', { power: false }).catch(() => {});
       _nurseryHeatSession = null;
@@ -536,6 +555,7 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
       const outdoorOk = outdoorTemp !== null && Number.isFinite(Number(outdoorTemp)) && Number(outdoorTemp) >= switchoverC;
 
       for (const roomName of ['Salone', 'Cameretta']) {
+        if (hybridRooms.length >= 1) break;
         const z = zones.find((zoneItem) => {
           const zId = String(zoneItem?.id || '').toLowerCase();
           const zName = String(zoneItem?.name || '').toLowerCase();
@@ -565,17 +585,24 @@ async function handleComfortBoost({ intent, deltaC = null, text = '', options = 
           && loads?.dysonHeatActive !== true
           && loadOk
         ) {
-          await climateOptimizer.startHybridComfortBoost(unitId, {
-            room: roomName,
-            zoneId: z.id,
-            durationMinutes: 20,
-            targetBoschC: coldTarget,
-            totalWindowMinutes: overrideMin
-          });
-          virtualIndoorLoadW += estSaloneW;
-          virtualMainMeterW += estSaloneW;
-          hybridRooms.push(roomName);
-          hybridZoneIds.add(String(z.id));
+          try {
+            const hRes = await climateOptimizer.startHybridComfortBoost(unitId, {
+              room: roomName,
+              zoneId: z.id,
+              durationMinutes: 20,
+              targetBoschC: coldTarget,
+              totalWindowMinutes: overrideMin
+            });
+            if (hRes?.success !== false) {
+              virtualIndoorLoadW += estSaloneW;
+              virtualMainMeterW += estSaloneW;
+              hybridRooms.push(roomName);
+              hybridZoneIds.add(String(z.id));
+              break;
+            }
+          } catch (_) {
+            // Fallback pulito sul termosifone Bosch per questa stanza
+          }
         }
       }
     }

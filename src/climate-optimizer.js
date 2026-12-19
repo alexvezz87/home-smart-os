@@ -816,32 +816,50 @@ class ClimateOptimizer {
       return { shed: false, indoorLoadW, mainMeterTotalW, units: [] };
     }
 
-    const haierAc = this._resolveDep('haierAc', './haier-ac');
     const stoppedUnits = [];
+    const handedOffZones = [];
     for (const [unitId, meta] of Array.from(this.hybridManagedUnits.entries())) {
-      if (meta?.boostTimer) clearTimeout(meta.boostTimer);
-      this._internalHaierStopAt.set(unitId, nowMs);
-      try {
-        await haierAc?.controlUnit?.(unitId, { power: false });
-      } catch (_) {}
-      this.lastHybridStopAtByUnit.set(unitId, nowMs);
-      this.hybridManagedUnits.delete(unitId);
+      const isComfortBoost = meta?.source === 'comfort_boost';
+      const fin = await this._finishComfortBoostUnit(unitId, {
+        activateRelay: isComfortBoost,
+        reason: 'overload_shed',
+        nowMs
+      });
+      if (isComfortBoost) {
+        if (!fin?.relayActivated && meta?.zoneId) {
+          await this._restoreZoneToScheduledSetpoint(meta.zoneId, {
+            reason: 'overload_shed_restore',
+            nowMs,
+            force: true
+          }).catch(() => null);
+        } else if (fin?.relayActivated && meta?.zoneId) {
+          handedOffZones.push(String(meta.zoneId));
+        }
+      } else if (meta?.zoneId) {
+        await this._restoreZoneToScheduledSetpoint(meta.zoneId, {
+          reason: 'overload_shed_restore',
+          nowMs,
+          force: true
+        }).catch(() => null);
+      }
       stoppedUnits.push(unitId);
     }
 
-    eventLogger.log('haier_ac', `Stacco salva-quadro 3kW: spenti split Haier (${stoppedUnits.join(', ')}) [indoor=${indoorLoadW}W, contatore=${mainMeterTotalW}W]`, {
+    eventLogger.log('haier_ac', `Stacco salva-quadro 3kW: spenti split Haier (${stoppedUnits.join(', ')}) [indoor=${indoorLoadW}W, contatore=${mainMeterTotalW}W]${handedOffZones.length ? ` — fallback Bosch attivo su ${handedOffZones.join(', ')}` : ''}`, {
       source: 'ClimateOptimizer',
       indoorLoadW,
       mainMeterTotalW,
-      units: stoppedUnits
+      units: stoppedUnits,
+      handedOffZones
     });
     eventBus.publish('climate:hybrid_load_shed', {
       ts: nowMs,
       indoorLoadW,
       mainMeterTotalW,
-      units: stoppedUnits
+      units: stoppedUnits,
+      handedOffZones
     });
-    return { shed: true, indoorLoadW, mainMeterTotalW, units: stoppedUnits };
+    return { shed: true, indoorLoadW, mainMeterTotalW, units: stoppedUnits, handedOffZones };
   }
 
   async startHybridComfortBoost(unitId, {
@@ -1446,9 +1464,8 @@ class ClimateOptimizer {
             && (nowMs - managed.startedAt) >= minRunMs;
 
           if (mustImmediateStop) {
-            const activateRelayOnStop = isEveningCutoffBlocked
+            const activateRelayOnStop = (isEveningCutoffBlocked || isOverload)
               && managed.source === 'comfort_boost'
-              && !isOverload
               && !allAway
               && prop.badge !== 'window_pause';
             await this._finishComfortBoostUnit(unitId, {
