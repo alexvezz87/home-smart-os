@@ -42,6 +42,25 @@ function getHaloTexture() {
   return tex;
 }
 
+function getTvBiasWashTexture() {
+  const key = '__living_tv_bias_wash__';
+  if (_texCache.has(key)) return _texCache.get(key);
+  const canvas = makeCanvas(256, 256);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 128);
+  grad.addColorStop(0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.38, 'rgba(255,255,255,0.72)');
+  grad.addColorStop(0.66, 'rgba(255,255,255,0.28)');
+  grad.addColorStop(0.86, 'rgba(255,255,255,0.08)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  _texCache.set(key, tex);
+  return tex;
+}
+
 function getWalnutTexture() {
   const key = '__living_walnut_v2__';
   if (_texCache.has(key)) return _texCache.get(key);
@@ -643,7 +662,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   });
 
   // Salone Est TV — Verde Ottanio (#0a4c56)
-  addWallPanel(538, 834, 538, 1010, -4.2, 0, tealWallMat, true);
+  const tvWallPanel = addWallPanel(538, 834, 538, 1010, -4.2, 0, tealWallMat, true);
 
   // Salone Nord, Ovest, Sud, Sud-Est & Rientranza — Bianco Caldo (#f3f1eb)
   addWallPanel(235, 768, 390, 768, 0, 4.2, warmWhiteMat, false);
@@ -1646,13 +1665,88 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   // Google TV Streamer (#24) & Hue Sync Box (#49)
   addBox(group, 8, 2.4, 12, tvUnit.x - 2, 31.2, tvUnit.z + 36, whiteMat);
   addBox(group, 9, 3.0, 14, tvUnit.x - 2, 31.5, tvUnit.z + 48, blackMat);
-  // Retroilluminazione Ambilight TV 1 (#23 Nord) & TV 2 (#25 Sud)
-  if (pin23?.isOn) {
-    addPointLightWithHalo(group, tvUnit.x + 18, 55, tvUnit.z - 32, pin23.colorHex || '#a855f7', 8.5, 220, 44, 0.34);
+  // Retroilluminazione Bias Lighting TV 1 (#23 Nord) & TV 2 (#25 Sud)
+  // Barre Hue Play montate sui bracci posteriori del TV, rivolte contro la parete Est Verde Ottanio (x_face = 98.1)
+  const tvBacklightWallGroup = new THREE.Group();
+  tvBacklightWallGroup.name = 'TvBacklightWallWash';
+  const tvWashTex = getTvBiasWashTexture();
+  const tvWallInnerX = (538 - 435) - 4.2 - 0.7; // 98.1 (faccia interna del rivestimento verde ottanio)
+  const tvBarConfigs = [
+    { pin: pin23, zOff: -24, label: 'TV1' },
+    { pin: pin25, zOff: 24, label: 'TV2' }
+  ];
+  for (const cfg of tvBarConfigs) {
+    const p = cfg.pin;
+    const isOn = Boolean(p?.isOn);
+    const rawBri = p?.brightness;
+    const bri = rawBri === null || rawBri === undefined || rawBri === ''
+      ? (isOn ? 0.8 : 0)
+      : Math.max(0, Math.min(1, Number(rawBri) / 100));
+    const colHex = p?.colorHex || '#a855f7';
+    const barZ = tvUnit.z + cfg.zOff;
+    const barX = tvUnit.x + 16.3; // nello spazio stretto dietro la scocca TV (94.75 .. 98.1)
+
+    // Braccio di supporto fissato sul retro del TV
+    addBox(group, 1.4, 1.6, 8, tvUnit.x + 15.8, 55, barZ - Math.sign(cfg.zOff) * 4, darkWoodMat, false);
+    // Corpo barra Philips Hue Play orientata verso il muro (+X)
+    addBox(group, 1.6, 18, 3.2, barX, 55, barZ, blackMat, false);
+    // Diffusore LED rivolto al muro
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: isOn && bri > 0 ? colHex : 0x334155,
+      emissive: isOn && bri > 0 ? new THREE.Color(colHex) : new THREE.Color(0x000000),
+      emissiveIntensity: isOn && bri > 0 ? (0.35 + bri * 1.85) : 0,
+      roughness: 0.28
+    });
+    addBox(group, 0.5, 16.2, 2.4, barX + 0.9, 55, barZ, ledMat, false);
+
+    if (isOn && bri > 0) {
+      const col = new THREE.Color(colHex);
+      if (tvWashTex) {
+        // Alone principale aderente al muro verde ottanio: il TV davanti ne ritaglia il centro esaltando i bordi
+        const washMat = new THREE.MeshBasicMaterial({
+          map: tvWashTex,
+          color: col,
+          transparent: true,
+          opacity: +(0.08 + bri * 0.78).toFixed(2),
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        const washW = 50 + bri * 36;
+        const washH = 46 + bri * 32;
+        const washPlane = new THREE.Mesh(new THREE.PlaneGeometry(washW, washH), washMat);
+        washPlane.rotation.y = -Math.PI / 2;
+        washPlane.position.set(tvWallInnerX - 0.12, 55, barZ);
+        tvBacklightWallGroup.add(washPlane);
+
+        // Riflesso stretto nell'intercapedine tra retro TV e muro (visibile dalle angolazioni oblique)
+        const rimMat = new THREE.MeshBasicMaterial({
+          map: tvWashTex,
+          color: col,
+          transparent: true,
+          opacity: +(0.06 + bri * 0.50).toFixed(2),
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        const rimPlane = new THREE.Mesh(new THREE.PlaneGeometry(42 + bri * 18, 38 + bri * 16), rimMat);
+        rimPlane.rotation.y = -Math.PI / 2;
+        rimPlane.position.set(tvUnit.x + 17.0, 55, barZ);
+        tvBacklightWallGroup.add(rimPlane);
+      }
+
+      // PointLight direzionata nell'intercapedine (decay = 0.5), scalata al dimmer reale
+      const pl = new THREE.PointLight(
+        col,
+        +(1.6 + bri * 9.5).toFixed(2),
+        Math.round(75 + bri * 120),
+        0.5
+      );
+      pl.position.set(tvUnit.x + 17.6, 55, barZ);
+      tvBacklightWallGroup.add(pl);
+    }
   }
-  if (pin25?.isOn) {
-    addPointLightWithHalo(group, tvUnit.x + 18, 55, tvUnit.z + 32, pin25.colorHex || '#a855f7', 8.5, 220, 44, 0.34);
-  }
+  group.add(tvBacklightWallGroup);
 
   // Rientranza Sud-Est (x=538..640, y=1010..1112)
   const rugPos = svgToWorld3D(588, 1068);
@@ -2089,6 +2183,9 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
       }
       p.upperGroup.visible = !isFront;
       p.lowerCladding.scale.y = isFront ? (p.cutLowH / p.fullLowH) : 1;
+      if (p === tvWallPanel) {
+        tvBacklightWallGroup.visible = !isFront;
+      }
     }
   }
 

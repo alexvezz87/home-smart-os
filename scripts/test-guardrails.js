@@ -16785,5 +16785,18 @@ test('TEST #365: Albero di Natale 3D Fotorealistico Innevato, Fiocco Velluto, Tr
   assert.ok(builderSrc.includes('GlowingLedReindeer'), 'Renna LED scolpita GlowingLedReindeer presente');
   assert.ok(!builderSrc.includes('[21, 30, 18]'), 'Rimossi i vecchi 4 coni piatti dell\'albero');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('?v=365-albero-natale-3d'), 'index.html deve avere ?v=365-albero-natale-3d');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve avere cache-buster ?v= su home-vue.js');
+});
+
+test('TEST #367: Retroilluminazione Bias Lighting TV1/TV2 dietro al TV dimmerabile (#367)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const builderSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/livingEntrance3dBuilder.js'), 'utf8');
+  assert.ok(builderSrc.includes('getTvBiasWashTexture'), 'Texture radiale getTvBiasWashTexture presente');
+  assert.ok(builderSrc.includes('TvBacklightWallWash'), 'Gruppo TvBacklightWallWash presente');
+  assert.ok(builderSrc.includes('tvBacklightWallGroup.visible = !isFront'), 'Wash parete TV nascosto su Smart Cutaway');
+  assert.ok(!builderSrc.includes('requestAnimationFrame'), 'Zero loop requestAnimationFrame nel builder');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('?v=367-tv-bias-light'), 'index.html deve avere ?v=367-tv-bias-light');
 });
