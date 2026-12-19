@@ -16756,5 +16756,20 @@ test('TEST #361: Restyling 3D Lampadario Giunone (Murano Rezzonico) e Divano/Pou
   assert.ok(!builderSrc.includes('BoxGeometry(24, 2.2, 2.2)'), 'Rimosse le vecchie barrette dritte del lampadario');
   assert.ok(builderSrc.includes('NavyVelvetSofaL'), 'Divano ad L modulare presente');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('?v=361-giunone-divano-3d'), 'index.html deve avere ?v=361-giunone-divano-3d');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve avere cache-buster ?v= su home-vue.js');
+});
+
+test('TEST #363: Scultura 3D Tavolo Antico a Lira/Zampe di Leone e 6 Sedie Barocche (#363)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const builderSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/livingEntrance3dBuilder.js'), 'utf8');
+  assert.ok(builderSrc.includes('AntiqueCarvedDiningTable'), 'Tavolo antico presente');
+  assert.ok(builderSrc.includes('getAntiqueTableTopTexture'), 'Texture dedicata piano tavolo antico presente');
+  assert.ok(builderSrc.includes('ExtrudeGeometry'), 'Basamenti a lira e traverse schienali barocchi devono usare ExtrudeGeometry');
+  assert.ok(builderSrc.includes('darkLeatherMat') && builderSrc.includes('brassStudMat'), 'Seduta in pelle cioccolato e borchie ottone presenti');
+  assert.ok(builderSrc.includes('chairFrontLegGeom'), 'Gambe anteriori tornite LatheGeometry presenti');
+  assert.ok(builderSrc.includes('dTable.x - 80') && builderSrc.includes('dTable.x + 80'), 'Disposizione 2+2+1+1 con capotavola Ovest/Est');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('?v=363-tavolo-sedie-3d'), 'index.html deve avere ?v=363-tavolo-sedie-3d');
 });
