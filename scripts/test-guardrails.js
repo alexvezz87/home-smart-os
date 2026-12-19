@@ -16290,3 +16290,201 @@ test('#345 Sequenza Benvenuto Wi-Fi + Porta Shelly (open/close) + Telecamera Sal
   assert.ok(adminNestSrc.includes('welcomeDoorCameraWindowMs'));
   assert.ok(htmlSrc.includes('/js/admin/admin-security-nest.js?v=345-welcome-door-and-camera'));
 });
+
+test('#369 Fallback Bosch su stacco 3kW (mai a 18.5°C), max 1 split su "Ho freddo" generico e Auto-ON presa Haier Cameretta', async () => {
+  const climateOptimizer = require('../src/climate-optimizer');
+  const { ClimateOptimizer } = climateOptimizer;
+  const evClimateHub = require('../src/ev-climate-hub');
+  const haierAc = require('../src/haier-ac');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const aiGateway = require('../src/ai-gateway');
+  const eventLogger = require('../src/event-logger');
+  const { handleComfortBoost, handleSmartNurseryHeat } = require('../src/assistant');
+
+  // 1. checkHybridLoadSafety() -> comfort_boost passa a Fase 2 Bosch (21.0°C), optimizer ripristina setpoint schedulato
+  {
+    const boschCalls = [];
+    const haierCalls = [];
+    const nowMs = Date.parse('2026-12-19T12:00:00+01:00');
+    const opt = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 10,
+            flameOn: false,
+            zones: [
+              { id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: 18.5, valvePosition: 0 },
+              { id: 'zn3', name: 'Cameretta', tempActual: 19.0, tempSetpoint: 18.5, valvePosition: 0 }
+            ]
+          }
+        }),
+        setBoschZoneSetpoint: async (zoneId, temp) => {
+          boschCalls.push({ zoneId, temp });
+          return { success: true };
+        }
+      },
+      haierAc: {
+        getStatus: () => ({
+          units: [
+            { id: 'salone', room: 'Salone', online: true, isOn: true, mode: 'heat', targetTemperature: 23 },
+            { id: 'cameretta', room: 'Cameretta', online: true, isOn: true, mode: 'heat', targetTemperature: 23 }
+          ]
+        }),
+        controlUnit: async (id, patch) => {
+          haierCalls.push({ id, patch });
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 1800, plugs: [] }) }
+    });
+    opt.persistState = async () => {};
+    opt.config.shedHouseLoadAcW = 2600;
+    opt.config.acSaloneEstimatedW = 1000;
+    const origGetPresence = iliadboxClient.getPresenceState;
+    iliadboxClient.getPresenceState = () => ({ lastUpdated: nowMs, anyHome: true, alex: { status: 'home' }, cinzia: { status: 'home' } });
+
+    try {
+      // comfort_boost su salone: stacco 3kW -> spegne Haier E attiva subito staffetta Bosch 21.0°C con restoreOnExpire
+      opt.hybridManagedUnits.set('salone', {
+        unitId: 'salone',
+        zoneId: 'zn10',
+        room: 'Salone',
+        startedAt: nowMs - 4 * 60 * 1000,
+        boostStartedAtMs: nowMs - 4 * 60 * 1000,
+        totalWindowMs: 60 * 60 * 1000,
+        mode: 'heat',
+        source: 'comfort_boost',
+        targetBoschC: 21.5,
+        relayTargetC: 21.0,
+        boostTimer: null
+      });
+      // optimizer su cameretta: stacco 3kW -> spegne Haier E ripristina programma schedulato (18.5°C alle 12:00)
+      opt.hybridManagedUnits.set('cameretta', {
+        unitId: 'cameretta',
+        zoneId: 'zn3',
+        room: 'Cameretta',
+        startedAt: nowMs - 5 * 60 * 1000,
+        mode: 'heat',
+        source: 'optimizer',
+        targetBoschC: 20.0,
+        boostTimer: null
+      });
+
+      const shedRes = await opt.checkHybridLoadSafety({ nowMs });
+      assert.equal(shedRes.shed, true);
+      assert.ok(haierCalls.some((c) => c.id === 'salone' && c.patch.power === false));
+      assert.ok(haierCalls.some((c) => c.id === 'cameretta' && c.patch.power === false));
+      assert.ok(boschCalls.some((c) => c.zoneId === 'zn10' && c.temp === 21.0), 'comfort_boost deve passare subito a 21.0°C su Bosch allo stacco 3kW');
+      assert.equal(opt.isManualOverrideActive('zn10', nowMs + 1000), true);
+      assert.equal(opt.overrideMetaByZone.get('zn10')?.restoreOnExpire, true);
+      assert.deepEqual(shedRes.handedOffZones, ['zn10']);
+    } finally {
+      opt.clearManualOverrides();
+      iliadboxClient.getPresenceState = origGetPresence;
+    }
+  }
+
+  // 2. handleComfortBoost({ intent: 'cold', options: { allLivedRooms: true } }) avvia MAX 1 split (Salone)
+  {
+    const origGetUnified = evClimateHub.getUnifiedStatus;
+    const origSetBosch = evClimateHub.setBoschZoneSetpoint;
+    const origGetUnit = haierAc.getUnitStatus;
+    const origGetLoads = climateOptimizer.getElectricalLoads;
+    const origStartBoost = climateOptimizer.startHybridComfortBoost;
+    const origTimeAllowed = climateOptimizer.isHybridTimeAllowed;
+    const origValidate = aiGateway.validateHardwareAction;
+    const origLog = eventLogger.log;
+    const origRecordOverride = climateOptimizer.recordManualOverride;
+
+    const startedSplits = [];
+    const boschSets = [];
+
+    try {
+      evClimateHub.getUnifiedStatus = () => ({
+        bosch: {
+          connected: true,
+          outdoorTemp: 10,
+          zones: [
+            { id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: 20.0 },
+            { id: 'zn3', name: 'Cameretta', tempActual: 19.0, tempSetpoint: 19.5 },
+            { id: 'zn9', name: 'Cucina', tempActual: 19.0, tempSetpoint: 20.0 },
+            { id: 'zn7', name: 'Camera da letto', tempActual: 18.5, tempSetpoint: 17.5 }
+          ]
+        }
+      });
+      evClimateHub.setBoschZoneSetpoint = async (zId, val) => { boschSets.push({ zId, val }); };
+      haierAc.getUnitStatus = (id) => ({ id, online: true, isOn: false, mode: 'heat', targetTemperature: 22 });
+      climateOptimizer.getElectricalLoads = () => ({ indoorLoadW: 300, mainMeterTotalW: 300, maxBreakerWatts: 6000, dysonHeatActive: false });
+      climateOptimizer.isHybridTimeAllowed = () => true;
+      climateOptimizer.startHybridComfortBoost = async (unitId, opts) => {
+        startedSplits.push({ unitId, opts });
+        return { success: true };
+      };
+      climateOptimizer.recordManualOverride = () => {};
+      aiGateway.validateHardwareAction = async ({ value }) => ({ allowed: true, finalValue: value });
+      eventLogger.log = () => {};
+
+      const res = await handleComfortBoost({
+        intent: 'cold',
+        text: 'ho freddo',
+        options: { allLivedRooms: true, source: 'test_single_split' }
+      });
+
+      assert.equal(res.success, true);
+      assert.deepEqual(startedSplits.map((s) => s.unitId), ['salone'], 'Deve avviare solo 1 split (Salone) per evitare stacco 3kW');
+      assert.deepEqual(res.hybridRooms, ['Salone']);
+      assert.ok(boschSets.some((b) => b.zId === 'zn3'), 'Cameretta deve andare su termosifone Bosch');
+      assert.ok(boschSets.some((b) => b.zId === 'zn9'), 'Cucina deve andare su termosifone Bosch');
+      assert.ok(boschSets.some((b) => b.zId === 'zn7'), 'Camera da letto deve andare su termosifone Bosch');
+    } finally {
+      evClimateHub.getUnifiedStatus = origGetUnified;
+      evClimateHub.setBoschZoneSetpoint = origSetBosch;
+      haierAc.getUnitStatus = origGetUnit;
+      climateOptimizer.getElectricalLoads = origGetLoads;
+      climateOptimizer.startHybridComfortBoost = origStartBoost;
+      climateOptimizer.isHybridTimeAllowed = origTimeAllowed;
+      climateOptimizer.recordManualOverride = origRecordOverride;
+      aiGateway.validateHardwareAction = origValidate;
+      eventLogger.log = origLog;
+    }
+  }
+
+  // 3. handleSmartNurseryHeat() attiva Auto-ON della presa Meross per haier_cameretta (Pin 46) se spenta
+  {
+    let powerDepCall = null;
+    const haierControlCalls = [];
+    const res = await handleSmartNurseryHeat({
+      urgent: false,
+      source: 'test_nursery_autoon',
+      deps: {
+        loadShedding: { getCurrentLoads: () => ({ indoorLoadW: 300, wallboxWatts: 0, mainMeterTotalW: 300 }), config: { indoorShedW: 3300 } },
+        haierAc: {
+          getStatus: () => ({ units: [{ id: 'cameretta', room: 'Cameretta', online: false, isOn: false, currentTemperature: 19.0 }] }),
+          controlUnit: async (id, params) => {
+            haierControlCalls.push({ id, params });
+            return { success: true };
+          }
+        },
+        dysonPurifier: { getStatus: () => ({ configured: true, online: true, isOn: false, heatMode: false, temperatureC: 19.0 }) },
+        powerDependencies: {
+          isParentPlugOff: (name) => name === 'Presa Condizionatore Cameretta',
+          ensurePoweredAndRun: async (opts) => {
+            powerDepCall = opts;
+            await opts.actionFn();
+            return { ok: true };
+          }
+        },
+        eventLogger: { log: () => {} }
+      }
+    });
+    assert.equal(res.success, true);
+    assert.equal(res.chosen, 'haier');
+    assert.ok(powerDepCall, 'Deve invocare powerDeps.ensurePoweredAndRun per Haier Cameretta');
+    assert.equal(powerDepCall.targetKey, 'haier_cameretta');
+    assert.equal(powerDepCall.pin, 46);
+    assert.equal(haierControlCalls.length, 1);
+    assert.equal(haierControlCalls[0].id, 'cameretta');
+    assert.equal(haierControlCalls[0].params.power, true);
+  }
+});
