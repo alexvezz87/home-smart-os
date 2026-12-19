@@ -18,6 +18,7 @@ import {
 } from '../utils/furniture3dBuilder';
 import { buildKitchen3DScene } from '../utils/kitchen3dBuilder';
 import { buildBedroom3DScene } from '../utils/bedroom3dBuilder';
+import { buildLivingEntrance3DScene } from '../utils/livingEntrance3dBuilder';
 import { buildSunShaftsGroup, computeSolarAtmosphere } from '../utils/atmosphere3dEngine';
 
 const KITCHEN_DEFAULT_FURNITURE_IDS = new Set([
@@ -34,6 +35,28 @@ const BEDROOM_DEFAULT_FURNITURE_IDS = new Set([
   'wardrobe_master',
   'dresser_nord_camera',
   'dresser_sud_camera'
+]);
+
+const LIVING_ENTRANCE_DEFAULT_FURNITURE_IDS = new Set([
+  'console_ingresso_n',
+  'console_ingresso_e',
+  'bookshelf_nord_salone',
+  'sofa_l_salone',
+  'coffee_table_salone',
+  'pouf_salone',
+  'side_table_salone',
+  'credenza_antica_salone',
+  'vetrinetta_sw_salone',
+  'dining_table_salone',
+  'vetrina_bianca_se',
+  'cassapanca_tv_salone',
+  'bookshelf_rientranza',
+  // Legacy IDs to prevent overlap with saved layouts
+  'rug_salone',
+  'sofa_salone',
+  'tv_unit_salone',
+  'bookshelf_salone',
+  'armchair_salone'
 ]);
 
 const props = defineProps({
@@ -57,6 +80,7 @@ let raycaster = null;
 let wallsGroupRef = null;
 let kitchenSceneRef = null;
 let bedroomSceneRef = null;
+let livingEntranceSceneRef = null;
 const targetVec = new THREE.Vector3();
 
 // Camera spherical orbit state
@@ -123,7 +147,7 @@ function updateProjectedOverlays() {
       const px = (v.x * 0.5 + 0.5) * w;
       const py = (-v.y * 0.5 + 0.5) * h;
 
-      const roomPins = store.pins.filter((p) => p.room === r.id);
+      const roomPins = store.pins.filter((p) => p.room === r.id && (Number(p.pin) !== 51 || store.christmasDecor3d));
       const lights = roomPins.filter((p) => p.category === 'light' || p.category === 'chandelier');
       const activeLights = lights.filter((p) => p.isOn).length;
       const watts = roomPins.reduce((acc, p) => acc + (Number(p.powerW) || 0), 0);
@@ -153,6 +177,7 @@ function updateProjectedOverlays() {
       : store.filteredPins;
 
     for (const p of scopePins) {
+      if (Number(p.pin) === 51 && !store.christmasDecor3d) continue;
       const wp = pinPctToWorld3D(p.x, p.y);
       const v = new THREE.Vector3(wp.x, 42, wp.z).project(camera);
       if (v.z > 1) continue;
@@ -209,7 +234,7 @@ function renderOneFrame() {
       targetVec,
       store.wallMode3d,
       store.selectedRoom,
-      [kitchenSceneRef, bedroomSceneRef].filter(Boolean)
+      [kitchenSceneRef, bedroomSceneRef, livingEntranceSceneRef].filter(Boolean)
     );
   }
   renderer.render(scene, camera);
@@ -241,6 +266,7 @@ function rebuildSceneContents() {
   wallsGroupRef = null;
   kitchenSceneRef = null;
   bedroomSceneRef = null;
+  livingEntranceSceneRef = null;
   disposeObject3D(worldRoot);
   worldRoot.clear();
 
@@ -282,7 +308,11 @@ function rebuildSceneContents() {
   };
   for (const item of items) {
     if (item.room === 'Box Auto' && !showBox) continue;
-    if (KITCHEN_DEFAULT_FURNITURE_IDS.has(item.id) || BEDROOM_DEFAULT_FURNITURE_IDS.has(item.id)) continue;
+    if (
+      KITCHEN_DEFAULT_FURNITURE_IDS.has(item.id) ||
+      BEDROOM_DEFAULT_FURNITURE_IDS.has(item.id) ||
+      LIVING_ENTRANCE_DEFAULT_FURNITURE_IDS.has(item.id)
+    ) continue;
     worldRoot.add(buildFurniture3DMesh(item, ctx));
   }
 
@@ -294,6 +324,15 @@ function rebuildSceneContents() {
   bedroomSceneRef = buildBedroom3DScene(store.pins, { wallMode: store.wallMode3d, dayPhase: phase, atmosphere: atm });
   worldRoot.add(bedroomSceneRef.group);
 
+  // 3c-bis. Ingresso & Salone 3D Fotorealistico + Layer opzionale Natale (#359)
+  livingEntranceSceneRef = buildLivingEntrance3DScene(store.pins, {
+    wallMode: store.wallMode3d,
+    dayPhase: phase,
+    atmosphere: atm,
+    christmasDecor: store.christmasDecor3d
+  });
+  worldRoot.add(livingEntranceSceneRef.group);
+
   // 3d. Lame di luce solare / luce diffusa proiettate a pavimento dalle finestre (#346)
   worldRoot.add(buildSunShaftsGroup(atm));
 
@@ -303,7 +342,7 @@ function rebuildSceneContents() {
   }
 
   // 5. Luci Reali Hue / Twinkly
-  worldRoot.add(buildActiveLightsGroup(store.pins));
+  worldRoot.add(buildActiveLightsGroup(store.pins, { christmasDecor3d: store.christmasDecor3d }));
 
   scheduleRender();
 }
@@ -509,7 +548,7 @@ onMounted(() => {
 });
 
 watch(
-  () => [store.pins, store.furnitureItems, store.dayPhaseOverride, store.weatherOverride3d, store.weather, store.activeLayer],
+  () => [store.pins, store.furnitureItems, store.dayPhaseOverride, store.weatherOverride3d, store.weather, store.activeLayer, store.christmasDecor3d],
   () => rebuildSceneContents(),
   { deep: true }
 );
@@ -545,6 +584,7 @@ onBeforeUnmount(() => {
   wallsGroupRef = null;
   kitchenSceneRef = null;
   bedroomSceneRef = null;
+  livingEntranceSceneRef = null;
   if (rafId) cancelAnimationFrame(rafId);
   if (resizeObserver) resizeObserver.disconnect();
   window.removeEventListener('keydown', onKeyDown);
@@ -639,6 +679,17 @@ const showPinsBar = computed(() => !store.selectedRoom && !props.embedMode);
           :class="store.showAllPins3d ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white hover:bg-slate-800'"
         >
           📍 {{ store.showAllPins3d ? 'Nascondi Pin' : 'Mostra tutti i Pin' }}
+        </button>
+        <button
+          type="button"
+          @click="store.toggleChristmasDecor3d()"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-all border"
+          :class="store.christmasDecor3d
+            ? 'bg-emerald-600/30 border-emerald-400/70 text-emerald-100 shadow-lg shadow-emerald-950/40'
+            : 'bg-transparent border-transparent text-slate-300 hover:text-white hover:bg-slate-800'"
+          title="Attiva o disattiva l'arredamento natalizio 3D"
+        >
+          🎄 Natale
         </button>
         <button
           type="button"

@@ -14578,7 +14578,7 @@ test('#325 Camera da letto 3D Fotorealistica (Verde Ottanio/Bianco, Nuvoletta Hu
   const furn3dSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/furniture3dBuilder.js'), 'utf8');
   assert.ok(furn3dSrc.includes("'bedroom_window'") && furn3dSrc.includes("'bedroom_door'"), 'buildWalls3DGroup deve skippare bedroom_window e bedroom_door');
   assert.ok(furn3dSrc.includes('Array.isArray(roomScenes)'), 'applySmartWallCutaway deve supportare array multi-stanza roomScenes');
-  assert.ok(/\[1,\s*3,\s*4,\s*29\]/.test(furn3dSrc), 'buildActiveLightsGroup deve evitare duplicazione PointLight per Pin #1, #3, #4, #29');
+  assert.ok(/\[1,\s*3,\s*4,[^\]]*29[^\]]*\]/.test(furn3dSrc), 'buildActiveLightsGroup deve evitare duplicazione PointLight per Pin #1, #3, #4, #29');
 
   // 5. Cache-busting e bundle Vite rigenerato
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
@@ -16665,4 +16665,77 @@ test('#351 Volvo EX30 Cockpit Unificato, Cavo Reale 1:1, Ruote 60fps & Top-Down 
 
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
   assert.ok(indexHtml.includes('/vue/home-vue.js?v=357-volvo-2b'), 'index.html deve avere ?v=357-volvo-2b');
+});
+
+test('TEST #359: Ingresso & Salone 3D fotorealistico, porta-finestra rientranza, riallineamento Pin #43 e layer Natale (#359)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const se = require('../src/spatial-engine');
+
+  // 1. Pin #43 in Salone / angolo_lettura e presente nella microZone (verifica su defaultPins di fabbrica)
+  const pin43 = se.defaultPins.find((p) => Number(p.pin) === 43);
+  assert.ok(pin43, 'Pin #43 (Stampante Pantum P2500W) deve esistere');
+  assert.equal(pin43.room, 'Salone');
+  assert.equal(pin43.microZone, 'angolo_lettura');
+  assert.equal(pin43.x, 62.2);
+  assert.equal(pin43.y, 81.2);
+
+  const angoloLettura = se.microZones.find((z) => z.id === 'angolo_lettura');
+  assert.ok(angoloLettura && angoloLettura.pins.includes(43), 'microZone angolo_lettura deve includere il Pin #43');
+
+  // 2. Migrazione idempotente normalizePinsRooms() dalle vecchie coordinate legacy
+  const legacySamples = [
+    { pin: 43, oldX: 68.5, oldY: 38.5, room: 'Cameretta', newX: 62.2, newY: 81.2, newRoom: 'Salone', microZone: 'angolo_lettura' },
+    { pin: 51, oldX: 36.2, oldY: 86.5, room: 'Salone', newX: 51.2, newY: 77.5, newRoom: 'Salone' },
+    { pin: 45, oldX: 34.0, oldY: 78.0, room: 'Salone', newX: 52.6, newY: 87.2, newRoom: 'Salone' },
+    { pin: 33, oldX: 30.0, oldY: 79.2, room: 'Salone', newX: 41.0, newY: 90.5, newRoom: 'Salone' },
+    { pin: 17, oldX: 47.4, oldY: 54.4, room: 'Ingresso', newX: 49.5, newY: 50.6, newRoom: 'Ingresso' },
+    { pin: 18, oldX: 51.4, oldY: 51.5, room: 'Ingresso', newX: 52.5, newY: 50.8, newRoom: 'Ingresso' },
+    { pin: 40, oldX: 51.9, oldY: 53.5, room: 'Ingresso', newX: 50.4, newY: 50.6, newRoom: 'Ingresso' },
+    { pin: 60, oldX: 41.2, oldY: 53.5, room: 'Ingresso', newX: 39.8, newY: 53.1, newRoom: 'Ingresso' }
+  ];
+  for (const s of legacySamples) {
+    const p = se.pins.find((item) => Number(item.pin) === s.pin);
+    p.x = s.oldX;
+    p.y = s.oldY;
+    p.room = s.room;
+  }
+  const firstChanged = se.normalizePinsRooms();
+  assert.equal(firstChanged, true, 'normalizePinsRooms deve migrare le coordinate legacy');
+  for (const s of legacySamples) {
+    const p = se.pins.find((item) => Number(item.pin) === s.pin);
+    assert.equal(p.x, s.newX, `Pin #${s.pin} x migrata`);
+    assert.equal(p.y, s.newY, `Pin #${s.pin} y migrata`);
+    assert.equal(p.room, s.newRoom, `Pin #${s.pin} room migrata`);
+    if (s.microZone) assert.equal(p.microZone, s.microZone);
+  }
+  const secondChanged = se.normalizePinsRooms();
+  assert.equal(secondChanged, false, 'normalizePinsRooms deve essere idempotente');
+
+  // 3. Porta-finestra Sud nella rientranza (558..624, y=1112) in 2D, 3D e atmosphere3dEngine
+  const floorplan2d = fs.readFileSync(path.join(root, 'public/js/floorplan.js'), 'utf8');
+  assert.ok(floorplan2d.includes('L 624 1112 M 558 1112 L 538 1112'), 'floorplan.js deve aprire il varco porta-finestra 558..624');
+  assert.ok(floorplan2d.includes('x1="558" y1="1112" x2="624" y2="1112"'), 'floorplan.js deve disegnare la linea finestra 558..624');
+
+  const geomSrc = fs.readFileSync(path.join(root, 'frontend/src/constants/spatialGeometry.js'), 'utf8');
+  assert.ok(geomSrc.includes("type: 'salone_recess_door'"), 'spatialGeometry.js deve avere salone_recess_door');
+  assert.ok(geomSrc.includes("type: 'salone_window'"), 'spatialGeometry.js deve avere salone_window');
+
+  const atmSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/atmosphere3dEngine.js'), 'utf8');
+  assert.ok(atmSrc.includes("id: 'salone_recess_south'"), 'atmosphere3dEngine.js deve includere salone_recess_south');
+
+  // 4. Isolamento livingEntrance3dBuilder.js, decay = 0.5, assenza loop rAF e toggle Natale spento di default
+  const builderSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/livingEntrance3dBuilder.js'), 'utf8');
+  assert.ok(!builderSrc.includes('../../src') && !builderSrc.includes('../../public'), 'livingEntrance3dBuilder.js deve essere 100% autonomo');
+  assert.ok(builderSrc.includes('0.5)'), 'livingEntrance3dBuilder.js deve usare decay = 0.5 per PointLight');
+  assert.ok(!builderSrc.includes('requestAnimationFrame'), 'livingEntrance3dBuilder.js deve restare on-demand senza loop rAF');
+  assert.ok(builderSrc.includes('ChristmasDecorLayer'), 'livingEntrance3dBuilder.js deve definire il layer opzionale ChristmasDecorLayer');
+
+  const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/floorplanStore.js'), 'utf8');
+  assert.ok(storeSrc.includes("localStorage.getItem('fp_3d_christmas_decor') === 'true'"), 'christmasDecor3d deve essere false di default');
+
+  const view3dSrc = fs.readFileSync(path.join(root, 'frontend/src/views/Floorplan3DView.vue'), 'utf8');
+  assert.ok(view3dSrc.includes('🎄 Natale'), 'Floorplan3DView.vue deve esporre lo switch 🎄 Natale');
+  assert.ok(view3dSrc.includes('buildLivingEntrance3DScene'), 'Floorplan3DView.vue deve integrare buildLivingEntrance3DScene');
 });

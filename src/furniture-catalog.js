@@ -398,15 +398,22 @@ const DEFAULT_FURNITURE_ITEMS = [
   { id: 'walkin_rack_s', type: 'walkin_rack', label: 'Armadiatura Sud', room: 'Cabina armadio', cx: 677.5, cy: 735, width: 255, height: 34, rotation: 0, height3d: 125, zOrder: 1 },
   { id: 'bench_walkin', type: 'bench_pouf', label: 'Panca Cabina', room: 'Cabina armadio', cx: 677.5, cy: 675, width: 65, height: 30, rotation: 0, height3d: 42, zOrder: 1 },
 
+  // Ingresso
+  { id: 'console_ingresso_n', type: 'custom_box', label: 'Tavolino Ingresso', room: 'Ingresso', cx: 472, cy: 678, width: 34, height: 18, rotation: 0, height3d: 52, zOrder: 1 },
+  { id: 'console_ingresso_e', type: 'custom_box', label: 'Consolle Marmo', room: 'Ingresso', cx: 523, cy: 722, width: 22, height: 64, rotation: 0, height3d: 58, zOrder: 1 },
+
   // Salone
-  { id: 'rug_salone', type: 'rug', label: 'Tappeto Salone', room: 'Salone', cx: 352.5, cy: 882.5, width: 135, height: 135, rotation: 0, height3d: 2, zOrder: 0 },
-  { id: 'sofa_l_salone', type: 'sofa_l', label: 'Divano ad L', room: 'Salone', cx: 324.5, cy: 865, width: 161, height: 160, rotation: 0, height3d: 76, zOrder: 1 },
-  { id: 'coffee_table_salone', type: 'coffee_table', label: 'Tavolino', room: 'Salone', cx: 356, cy: 877, width: 68, height: 44, rotation: 0, height3d: 38, zOrder: 1 },
-  { id: 'sofa_salone', type: 'sofa', label: 'Divano Relax', room: 'Salone', cx: 386, cy: 974, width: 108, height: 68, rotation: 0, height3d: 76, zOrder: 1 },
-  { id: 'tv_unit_salone', type: 'tv_unit', label: 'Parete TV Ambilight', room: 'Salone', cx: 524, cy: 915.5, width: 20, height: 175, rotation: 0, height3d: 56, zOrder: 1 },
-  { id: 'pouf_salone', type: 'round_pouf', label: 'Pouf Angolo', room: 'Salone', cx: 276, cy: 1172, width: 48, height: 48, rotation: 0, height3d: 42, zOrder: 1 },
-  { id: 'bookshelf_salone', type: 'bookshelf', label: 'Libreria', room: 'Salone', cx: 588, cy: 1099, width: 92, height: 18, rotation: 0, height3d: 120, zOrder: 1 },
-  { id: 'armchair_salone', type: 'armchair', label: 'Poltrona Lettura', room: 'Salone', cx: 571, cy: 1043, width: 42, height: 42, rotation: 0, height3d: 74, zOrder: 1 },
+  { id: 'bookshelf_nord_salone', type: 'bookshelf', label: 'Libreria Nord', room: 'Salone', cx: 332, cy: 785, width: 108, height: 24, rotation: 0, height3d: 122, zOrder: 1 },
+  { id: 'sofa_l_salone', type: 'sofa_l', label: 'Divano ad L', room: 'Salone', cx: 306, cy: 896, width: 136, height: 170, rotation: 0, height3d: 72, zOrder: 1 },
+  { id: 'coffee_table_salone', type: 'coffee_table', label: 'Tavolino', room: 'Salone', cx: 356, cy: 928, width: 46, height: 46, rotation: 0, height3d: 32, zOrder: 1 },
+  { id: 'pouf_salone', type: 'round_pouf', label: 'Pouf Blu', room: 'Salone', cx: 336, cy: 992, width: 36, height: 36, rotation: 0, height3d: 32, zOrder: 1 },
+  { id: 'side_table_salone', type: 'coffee_table', label: 'Tavolino Laterale', room: 'Salone', cx: 258, cy: 998, width: 26, height: 26, rotation: 0, height3d: 40, zOrder: 1 },
+  { id: 'credenza_antica_salone', type: 'custom_box', label: 'Credenza Antica', room: 'Salone', cx: 256, cy: 1098, width: 32, height: 148, rotation: 0, height3d: 68, zOrder: 1 },
+  { id: 'vetrinetta_sw_salone', type: 'custom_box', label: 'Vetrinetta Cristallo', room: 'Salone', cx: 254, cy: 1202, width: 24, height: 24, rotation: 0, height3d: 112, zOrder: 1 },
+  { id: 'dining_table_salone', type: 'custom_box', label: 'Tavolo da Pranzo', room: 'Salone', cx: 386, cy: 1132, width: 140, height: 70, rotation: 0, height3d: 58, zOrder: 1 },
+  { id: 'vetrina_bianca_se', type: 'custom_box', label: 'Vetrina Bianca', room: 'Salone', cx: 521, cy: 1166, width: 28, height: 76, rotation: 0, height3d: 108, zOrder: 1 },
+  { id: 'cassapanca_tv_salone', type: 'tv_unit', label: 'Cassapanca TV', room: 'Salone', cx: 514, cy: 916, width: 36, height: 116, rotation: 0, height3d: 52, zOrder: 1 },
+  { id: 'bookshelf_rientranza', type: 'bookshelf', label: 'Libreria Angolo Lettura', room: 'Salone', cx: 618, cy: 1034, width: 38, height: 38, rotation: 0, height3d: 122, zOrder: 1 },
 
   // Cucina
   { id: 'kitchen_l_cucina', type: 'kitchen_l', label: 'Blocco Cucina ad L', room: 'Cucina', cx: 643, cy: 874, width: 202, height: 224, rotation: 0, height3d: 90, zOrder: 1 },

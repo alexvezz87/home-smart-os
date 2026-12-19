@@ -270,8 +270,8 @@ class SpatialEngine {
         category: 'speaker',
         vendor: 'Google Nest Mini',
         googleName: 'Nest salone',
-        x: 43.2,
-        y: 51.5,
+        x: 46.6,
+        y: 50.8,
         nearbyPins: [15, 17, 18]
       },
       {
@@ -282,9 +282,9 @@ class SpatialEngine {
         category: 'camera',
         cameraId: 'salone',
         vendor: 'TP-Link Tapo C200',
-        x: 47.4,
-        y: 54.4,
-        baseHeadingDeg: 135, // Guarda verso il Salone Sud-Ovest / Sud-Est
+        x: 49.5,
+        y: 50.6,
+        baseHeadingDeg: 175, // Guarda verso il Salone Sud
         nearbyPins: [16, 18, 19, 20, 21, 22, 27, 28]
       },
       {
@@ -296,8 +296,8 @@ class SpatialEngine {
         vendor: 'Philips Hue Color',
         supportsColor: true,
         hueNames: ['Piantana ingresso'],
-        x: 51.4,
-        y: 51.5,
+        x: 52.5,
+        y: 50.8,
         lightRadius: 13,
         lightColor: '#f59e0b',
         nearbyPins: [15, 16, 17, 22]
@@ -312,8 +312,8 @@ class SpatialEngine {
         category: 'plug',
         vendor: 'Meross Smart Plug',
         merossName: 'Ciabatta salotto',
-        x: 27.2,
-        y: 59.8,
+        x: 27.4,
+        y: 59.2,
         nearbyPins: [20, 21, 17]
       },
       {
@@ -325,8 +325,8 @@ class SpatialEngine {
         vendor: 'Philips Hue Color',
         supportsColor: true,
         hueNames: ['Piantana divano'],
-        x: 31.8,
-        y: 63.4,
+        x: 25.4,
+        y: 58.7,
         lightRadius: 15,
         lightColor: '#fb923c',
         nearbyPins: [19, 21, 26]
@@ -356,8 +356,8 @@ class SpatialEngine {
         category: 'plug',
         vendor: 'Meross Smart Plug',
         merossName: 'Presa televisione',
-        x: 50.4,
-        y: 63.4,
+        x: 51.8,
+        y: 64.2,
         nearbyPins: [23, 24, 25, 21]
       },
       {
@@ -369,8 +369,8 @@ class SpatialEngine {
         vendor: 'Philips Hue Play/TV',
         supportsColor: true,
         hueNames: ['TV 1'],
-        x: 50.4,
-        y: 67.2,
+        x: 52.4,
+        y: 66.8,
         lightRadius: 12,
         lightColor: '#a855f7',
         nearbyPins: [22, 24, 25, 21]
@@ -383,8 +383,8 @@ class SpatialEngine {
         category: 'tv',
         vendor: 'Google TV',
         googleName: 'Google TV',
-        x: 50.4,
-        y: 71.0,
+        x: 51.2,
+        y: 71.2,
         nearbyPins: [22, 23, 25, 21]
       },
       {
@@ -396,8 +396,8 @@ class SpatialEngine {
         vendor: 'Philips Hue Play/TV',
         supportsColor: true,
         hueNames: ['TV 2'],
-        x: 50.4,
-        y: 74.8,
+        x: 52.4,
+        y: 71.8,
         lightRadius: 12,
         lightColor: '#a855f7',
         nearbyPins: [24, 23, 22, 28]
@@ -413,11 +413,11 @@ class SpatialEngine {
         vendor: 'Philips Hue Color',
         supportsColor: true,
         hueNames: ['Lampada Tiffany'],
-        x: 27.6,
-        y: 87.8,
+        x: 25.8,
+        y: 86.4,
         lightRadius: 14,
         lightColor: '#f59e0b',
-        nearbyPins: [20, 21, 27]
+        nearbyPins: [33, 20, 21]
       },
       {
         pin: 27,
@@ -428,11 +428,11 @@ class SpatialEngine {
         vendor: 'Philips Hue Color',
         supportsColor: true,
         hueNames: ['Piantana Libreria', 'Piantana Vetrina'],
-        x: 61.2,
-        y: 79.8,
+        x: 60.6,
+        y: 82.0,
         lightRadius: 14,
         lightColor: '#fbbf24',
-        nearbyPins: [28, 25, 21]
+        nearbyPins: [28, 43, 51, 21]
       },
       {
         pin: 28,
@@ -444,9 +444,9 @@ class SpatialEngine {
         merossName: 'Angolo lettura',
         merossAliases: ['Angolo bar'],
         googleName: 'Angolo Lettura',
-        x: 55.6,
-        y: 78.2,
-        nearbyPins: [27, 25, 30]
+        x: 55.2,
+        y: 76.4,
+        nearbyPins: [27, 43, 51, 25]
       },
 
       // === CUCINA (Sud-Est) ===
@@ -515,9 +515,9 @@ class SpatialEngine {
         vendor: 'Bosch Radiator Thermostat',
         boschName: 'Salone',
         zoneId: 'zn10',
-        x: 30.0,
-        y: 79.2,
-        nearbyPins: [26, 21, 20]
+        x: 41.0,
+        y: 90.5,
+        nearbyPins: [45, 26, 21]
       },
       {
         pin: 34,
@@ -606,9 +606,9 @@ class SpatialEngine {
         vendor: 'Bosch Radiator Thermostat',
         boschName: 'Ingresso',
         zoneId: 'zn8',
-        x: 51.9,
-        y: 53.5,
-        nearbyPins: [16, 14]
+        x: 50.4,
+        y: 50.6,
+        nearbyPins: [17, 18, 16]
       },
       {
         pin: 41,
@@ -639,13 +639,13 @@ class SpatialEngine {
       {
         pin: 43,
         name: 'Stampante Pantum P2500W',
-        room: 'Cameretta',
-        microZone: 'studio_focus',
+        room: 'Salone',
+        microZone: 'angolo_lettura',
         category: 'printer',
         vendor: 'Pantum',
-        x: 68.5,
-        y: 38.5,
-        nearbyPins: [12, 13, 14]
+        x: 62.2,
+        y: 81.2,
+        nearbyPins: [27, 28, 51]
       },
       {
         pin: 44,
@@ -669,9 +669,9 @@ class SpatialEngine {
         isHaierAc: true,
         haierUnitId: 'salone',
         vendor: 'Haier SmartAir2',
-        x: 34.0,
-        y: 78.0,
-        nearbyPins: [33, 21, 20, 26]
+        x: 52.6,
+        y: 87.2,
+        nearbyPins: [27, 33, 21]
       },
       {
         pin: 46,
@@ -718,8 +718,8 @@ class SpatialEngine {
         category: 'tv',
         vendor: 'Philips Hue Sync Box 4K',
         syncBoxId: 'salone',
-        x: 47.4,
-        y: 71.0,
+        x: 52.2,
+        y: 70.0,
         nearbyPins: [22, 23, 24, 25]
       },
       {
@@ -730,8 +730,8 @@ class SpatialEngine {
         category: 'tv',
         vendor: 'Samsung HW-QS750F 5.1.2',
         soundbarId: 'salone',
-        x: 53.4,
-        y: 71.0,
+        x: 50.4,
+        y: 68.5,
         nearbyPins: [22, 23, 24, 25, 49]
       },
       {
@@ -743,11 +743,11 @@ class SpatialEngine {
         vendor: 'Twinkly Strings 500 RGBW',
         twinklyId: 'albero_natale',
         supportsColor: true,
-        x: 36.2,
-        y: 86.5,
+        x: 51.2,
+        y: 77.5,
         lightRadius: 18,
         lightColor: '#10b981',
-        nearbyPins: [26, 21, 20, 25]
+        nearbyPins: [28, 27, 43, 25, 21]
       },
       {
         pin: 52,
@@ -757,8 +757,8 @@ class SpatialEngine {
         category: 'tv',
         vendor: 'Samsung Smart TV (SmartThings)',
         smartthingsTvId: 'salone',
-        x: 50.4,
-        y: 69.0,
+        x: 51.8,
+        y: 68.5,
         nearbyPins: [22, 23, 24, 25, 49, 50]
       },
       {
@@ -861,8 +861,8 @@ class SpatialEngine {
         category: 'sensor',
         vendor: 'Shelly BLU Door/Window',
         shellyDoorId: 'porta_ingresso',
-        x: 41.2,
-        y: 53.5,
+        x: 39.8,
+        y: 53.1,
         nearbyPins: [16, 17, 18]
       }
     ];
@@ -879,7 +879,7 @@ class SpatialEngine {
         id: 'angolo_lettura',
         name: '📖 Isola Angolo Lettura',
         room: 'Salone',
-        pins: [27, 28, 21],
+        pins: [27, 28, 43, 21],
         description: 'Attiva la Presa Angolo Lettura (#28) e la Piantana Libreria (#27) all\'85%, spegnendo le luci forti centrali.'
       },
       {
@@ -1000,11 +1000,43 @@ class SpatialEngine {
   }
 
   /**
-   * Migra in memoria i nomi stanza di tutti i pin caricati, restituendo true se modificati.
+   * Migra in memoria i nomi stanza e le coordinate legacy di fabbrica di tutti i pin caricati, restituendo true se modificati.
    */
   normalizePinsRooms() {
+    const LEGACY_PIN_COORDS_MIGRATION = [
+      { pin: 16, oldX: 43.2, oldY: 51.5, x: 46.6, y: 50.8, room: 'Ingresso' },
+      { pin: 17, oldX: 47.4, oldY: 54.4, x: 49.5, y: 50.6, room: 'Ingresso' },
+      { pin: 40, oldX: 51.9, oldY: 53.5, x: 50.4, y: 50.6, room: 'Ingresso' },
+      { pin: 18, oldX: 51.4, oldY: 51.5, x: 52.5, y: 50.8, room: 'Ingresso' },
+      { pin: 60, oldX: 41.2, oldY: 53.5, x: 39.8, y: 53.1, room: 'Ingresso' },
+      { pin: 20, oldX: 31.8, oldY: 63.4, x: 25.4, y: 58.7, room: 'Salone' },
+      { pin: 19, oldX: 27.2, oldY: 59.8, x: 27.4, y: 59.2, room: 'Salone' },
+      { pin: 22, oldX: 50.4, oldY: 63.4, x: 51.8, y: 64.2, room: 'Salone' },
+      { pin: 23, oldX: 50.4, oldY: 67.2, x: 52.4, y: 66.8, room: 'Salone' },
+      { pin: 52, oldX: 50.4, oldY: 69.0, x: 51.8, y: 68.5, room: 'Salone' },
+      { pin: 50, oldX: 53.4, oldY: 71.0, x: 50.4, y: 68.5, room: 'Salone' },
+      { pin: 49, oldX: 47.4, oldY: 71.0, x: 52.2, y: 70.0, room: 'Salone' },
+      { pin: 24, oldX: 50.4, oldY: 71.0, x: 51.2, y: 71.2, room: 'Salone' },
+      { pin: 25, oldX: 50.4, oldY: 74.8, x: 52.4, y: 71.8, room: 'Salone' },
+      { pin: 51, oldX: 36.2, oldY: 86.5, x: 51.2, y: 77.5, room: 'Salone' },
+      { pin: 28, oldX: 55.6, oldY: 78.2, x: 55.2, y: 76.4, room: 'Salone' },
+      { pin: 43, oldX: 68.5, oldY: 38.5, x: 62.2, y: 81.2, room: 'Salone', microZone: 'angolo_lettura' },
+      { pin: 27, oldX: 61.2, oldY: 79.8, x: 60.6, y: 82.0, room: 'Salone' },
+      { pin: 45, oldX: 34.0, oldY: 78.0, x: 52.6, y: 87.2, room: 'Salone' },
+      { pin: 33, oldX: 30.0, oldY: 79.2, x: 41.0, y: 90.5, room: 'Salone' },
+      { pin: 26, oldX: 27.6, oldY: 87.8, x: 25.8, y: 86.4, room: 'Salone' }
+    ];
+
     let changed = false;
     for (const p of this.pins) {
+      const m = LEGACY_PIN_COORDS_MIGRATION.find((entry) => entry.pin === Number(p.pin));
+      if (m && Math.abs(Number(p.x) - m.oldX) < 0.35 && Math.abs(Number(p.y) - m.oldY) < 0.35) {
+        p.x = m.x;
+        p.y = m.y;
+        p.room = m.room;
+        if (m.microZone) p.microZone = m.microZone;
+        changed = true;
+      }
       const nextRoom = this.normalizeRoomName(p.room, p.x, p.y);
       if (nextRoom && nextRoom !== p.room) {
         p.room = nextRoom;
