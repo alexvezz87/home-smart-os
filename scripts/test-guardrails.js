@@ -16998,3 +16998,281 @@ test('#369 Fallback Bosch su stacco 3kW (mai a 18.5°C), max 1 split su "Ho fred
     assert.equal(haierControlCalls[0].params.power, true);
   }
 });
+
+
+// ===========================================================================
+// #344 — Centro Bollette Luce/Gas (fixture 100% sintetiche e anonime)
+// ===========================================================================
+const BILLS344_LUCE_TEXT = [
+  "SCONTRINO DELL'ENERGIA",
+  'ENERGIA ELETTRICA',
+  'Offerta: Offerta Test Luce',
+  'Periodo oggetto di fatturazione: 1 gennaio 2026 - 28 febbraio 2026',
+  'Data di emissione: 15 marzo 2026',
+  'Data di scadenza: 05/04/2026',
+  'Lettura effettiva rilevata',
+  'QUOTA PER CONSUMI 600 kWh €/kWh 60,00',
+  'QUOTA FISSA €/mese 20,00',
+  'TOTALE BOLLETTA 100,00',
+  'F1 200 kWh',
+  'F2 150 kWh',
+  'F3 250 kWh',
+  'Canone di abbonamento alla televisione 18,00'
+].join('\n');
+
+const BILLS344_GAS_TEXT = [
+  "SCONTRINO DELL'ENERGIA",
+  'GAS NATURALE',
+  'Offerta: Offerta Test Gas',
+  'Periodo oggetto di fatturazione: 1 marzo 2026 - 31 marzo 2026',
+  'Lettura stimata',
+  'Coefficiente C 1,0123',
+  'QUOTA PER CONSUMI 50 Smc €/Smc 40,00',
+  'QUOTA FISSA €/mese 5,00',
+  'TOTALE BOLLETTA 60,00'
+].join('\n');
+
+function bills344Mk(type, months, quantity, extra = {}) {
+  const keys = months.map(([y, m]) => `${y}-${m}`);
+  const last = months[months.length - 1];
+  return {
+    id: `${type}|${months[0][0]}-${months[0][1]}|${last[0]}-${last[1]}`,
+    type,
+    sortKey: last[0] * 100 + last[1],
+    periodLabel: `P ${keys.join('/')}`,
+    monthsCovered: keys,
+    offer: 'Offerta Test',
+    quantity,
+    quotaConsumiEur: quantity * 0.1,
+    fixedNetEur: 20,
+    canoneTvEur: type === 'electricity' ? 18 : 0,
+    totalBollettaEur: quantity * 0.1 + 30,
+    unitPriceNet: 0.1,
+    unitPriceGross: 0.15,
+    ...extra
+  };
+}
+
+test('Centro Bollette (#344): parseBillText Luce bimestrale (fasce, date, Drive, identità contabile) e Gas stimato', () => {
+  const sync = require('../src/dolomiti-bills-sync');
+  const luce = sync.parseBillText(BILLS344_LUCE_TEXT, { fileName: 'x.pdf', expectedType: 'electricity', driveFileId: 'abc123' });
+  assert.ok(luce);
+  assert.equal(luce.monthsCount, 2);
+  assert.equal(luce.startDate, '2026-01-01');
+  assert.equal(luce.endDate, '2026-02-28');
+  assert.equal(luce.issuedDate, '2026-03-15');
+  assert.equal(luce.dueDate, '2026-04-05');
+  assert.equal(luce.driveWebViewLink, 'https://drive.google.com/file/d/abc123/view');
+  assert.deepEqual(
+    { s: luce.bands.scheme, a: luce.bands.f1Kwh, b: luce.bands.f2Kwh, c: luce.bands.f3Kwh },
+    { s: 'trioraria', a: 200, b: 150, c: 250 }
+  );
+  assert.equal(luce.readingType, 'effettiva');
+  assert.equal(luce.totalToPayEur, 118);
+  assert.equal(+(luce.variableGrossEur + luce.fixedGrossEur + luce.canoneTvEur).toFixed(2), luce.totalToPayEur);
+
+  const gas = sync.parseBillText(BILLS344_GAS_TEXT, { fileName: 'y.pdf', expectedType: 'gas' });
+  assert.ok(gas);
+  assert.equal(gas.type, 'gas');
+  assert.equal(gas.readingType, 'stimata');
+  assert.equal(gas.correctionFactorC, 1.0123);
+  assert.equal(gas.taxesAndVatEur, 15);
+  assert.equal(gas.bands, null);
+  assert.equal(+(gas.variableGrossEur + gas.fixedGrossEur + gas.canoneTvEur).toFixed(2), gas.totalToPayEur);
+  assert.equal(sync.parseBillText('testo qualunque'), null);
+});
+
+test('Centro Bollette (#344): auto-migrazione PARSER_VERSION=2 e pause()/stop() non distruttivi', async () => {
+  const sync = require('../src/dolomiti-bills-sync');
+  const volvoTripsSync = require('../src/volvo-trips-sync');
+  assert.equal(sync.PARSER_VERSION, 2);
+
+  const origToken = volvoTripsSync._getAccessToken;
+  const saved = { data: sync.data, config: sync.config, collect: sync._collectPdfFiles, dl: sync._downloadPdfBuffer, parse: sync._parseBillPdf, save: sync._saveData };
+  let parseCalls = 0;
+  try {
+    volvoTripsSync._getAccessToken = async () => 'tok';
+    sync.config = { luceFolderId: 'folder-x', gasFolderId: '' };
+    sync._collectPdfFiles = async () => [{ id: 'f1', name: 'a.pdf', modifiedTime: 't1' }];
+    sync._downloadPdfBuffer = async () => Buffer.from('x');
+    sync._parseBillPdf = async () => { parseCalls++; return null; };
+    sync._saveData = async () => {};
+
+    sync.data = { parserVersion: 0, electricityBills: [], gasBills: [], fileVersions: { f1: 't1' }, lastSyncAt: null, lastSyncError: null };
+    await sync.syncFromDrive({ force: false });
+    assert.equal(parseCalls, 1, 'parserVersion<2 deve forzare il re-parse una tantum');
+    assert.equal(sync.data.parserVersion, 2);
+
+    await sync.syncFromDrive({ force: false });
+    assert.equal(parseCalls, 1, 'a parserVersion=2 il file invariato viene saltato');
+
+    sync._scheduler = setInterval(() => {}, 100000);
+    sync.data.electricityBills = [{ id: 'keep' }];
+    sync.pause();
+    assert.equal(sync._scheduler, null);
+    assert.equal(sync.data.electricityBills.length, 1);
+    assert.equal(sync.config.luceFolderId, 'folder-x');
+  } finally {
+    if (sync._scheduler) clearInterval(sync._scheduler);
+    sync._scheduler = null;
+    volvoTripsSync._getAccessToken = origToken;
+    sync.data = saved.data;
+    sync.config = saved.config;
+    sync._collectPdfFiles = saved.collect;
+    sync._downloadPdfBuffer = saved.dl;
+    sync._parseBillPdf = saved.parse;
+    sync._saveData = saved.save;
+  }
+});
+
+test('Centro Bollette (#344): computeBillsAnalytics — riconciliazione Luce/Gas, proiezione, YoY e pending', async () => {
+  const { computeBillsAnalytics } = require('../src/bills-analytics');
+  const elec = [
+    bills344Mk('electricity', [[2025, 1], [2025, 2]], 550),
+    bills344Mk('electricity', [[2025, 11], [2025, 12]], 1000),
+    bills344Mk('electricity', [[2026, 1], [2026, 2]], 600)
+  ];
+  const gas = [
+    bills344Mk('gas', [[2026, 2]], 40, { readingType: 'conguaglio' }),
+    bills344Mk('gas', [[2026, 3]], 50)
+  ];
+  const fakeHistory = {
+    _queryMergedDailyRange: async (start) => (
+      start === '2026-01-01'
+        ? [{ date_key: '2026-01-10', source: 'meross', device_id: 'p1', kwh: 100, include_in_house_sum: 1 }]
+        : []
+    )
+  };
+  const boschHistory = { monthly: [{ year: 2026, month: 3, gasTotal: 30 }], daily: [] };
+  const res = await computeBillsAnalytics({
+    electricityBills: elec,
+    gasBills: gas,
+    electricityHistory: fakeHistory,
+    boschHistory,
+    nowDate: new Date(2026, 4, 15)
+  });
+
+  const rec = res.reconciliation.electricity;
+  assert.equal(rec.find((r) => r.billKwh === 1000).hasPlugsTelemetry, false);
+  assert.equal(rec.find((r) => r.billKwh === 600).hasPlugsTelemetry, true);
+  assert.equal(res.projection.electricity.avgMonthlyUnmonitoredKwh, 250, 'esclusi i periodi senza telemetria prese');
+
+  const gasRec = res.reconciliation.gas;
+  const marzo = gasRec.find((r) => r.billSmc === 50);
+  assert.equal(marzo.anomalyFlag, true);
+  assert.ok(marzo.deltaPct > 20);
+  assert.ok(/Scostamento/.test(marzo.anomalyReason));
+  const feb = gasRec.find((r) => r.billSmc === 40);
+  assert.equal(feb.anomalyFlag, true);
+  assert.ok(/conguaglio/i.test(feb.anomalyReason));
+
+  assert.equal(res.projection.electricity.cycleMonths, 2);
+  assert.equal(res.projection.electricity.startDate, '2026-05-01');
+  assert.equal(res.projection.electricity.endDate, '2026-06-30');
+  assert.equal(res.projection.electricity.pendingClosedPeriods.length, 2);
+  assert.equal(res.projection.gas.yearMonth, '2026-05');
+  assert.equal(res.projection.gas.pendingClosedPeriods.length, 1);
+
+  const yoy = res.yoy.electricity;
+  assert.equal(yoy.currentYear, 2026);
+  assert.equal(yoy.previousYear, 2025);
+  assert.equal(yoy.currentYearMonthly[0].isProRata, true);
+  assert.equal(yoy.ytd.commonMonthsCount, 2);
+  assert.equal(yoy.ytd.currentQty, 600);
+  assert.equal(yoy.ytd.previousQty, 550);
+  assert.ok(res.dataSignature && res.archive.length === 5);
+});
+
+test('Centro Bollette (#344): computeThermalEconomics (Gas Bosch vs Haier) segue outdoorTempC', () => {
+  const { computeThermalEconomics } = require('../src/bills-analytics');
+  const warm = computeThermalEconomics({ electricityEurPerKwh: 0.25, gasEurPerSmc: 0.9, outdoorTempC: 12 });
+  assert.equal(warm.gasEurPerThermalKwh, +(0.9 / (10.69 * 0.95)).toFixed(4));
+  assert.equal(warm.estimatedCop, 3.6);
+  assert.equal(warm.haierEurPerThermalKwh, +(0.25 / 3.6).toFixed(4));
+  assert.equal(warm.breakevenCop, +(0.25 / warm.gasEurPerThermalKwh).toFixed(2));
+  assert.equal(warm.winner, 'haier_ac');
+  assert.equal(warm.copSensitivity.length, 3);
+  const cold = computeThermalEconomics({ electricityEurPerKwh: 0.25, gasEurPerSmc: 0.9, outdoorTempC: -3 });
+  assert.equal(cold.estimatedCop, 2.4);
+  assert.equal(cold.winner, 'bosch_gas');
+  assert.equal(computeThermalEconomics({ outdoorTempC: null }).estimatedCop, 3.2);
+});
+
+test('Centro Bollette (#344): buildBillsCsv (BOM, intestazioni, escaping, filtro type)', () => {
+  const { buildBillsCsv } = require('../src/bills-analytics');
+  const e = bills344Mk('electricity', [[2026, 1], [2026, 2]], 600, { offer: 'Offerta "X", Web' });
+  const g = bills344Mk('gas', [[2026, 3]], 50);
+  const all = buildBillsCsv({ electricityBills: [e], gasBills: [g] });
+  assert.equal(all.charCodeAt(0), 0xFEFF);
+  assert.ok(all.slice(1).startsWith('Tipo,Periodo,Mesi,Offerta,Emissione,Scadenza,Lettura,Quantità,Unità,F1_kWh'));
+  assert.ok(all.includes('"Offerta ""X"", Web"'));
+  const onlyGas = buildBillsCsv({ electricityBills: [e], gasBills: [g], type: 'gas' });
+  assert.equal(onlyGas.split('\n').length, 2);
+  assert.ok(onlyGas.includes('Gas,'));
+  assert.ok(!onlyGas.includes('Luce,'));
+});
+
+test('Centro Bollette (#344): runBillsAiAnalysis usa cache per dataSignature e rigenera con force', async () => {
+  const { runBillsAiAnalysis, __clearBillsAiMemoryCacheForTest } = require('../src/bills-analytics');
+  __clearBillsAiMemoryCacheForTest();
+  const store = new Map();
+  const db = { getSetting: async (k) => store.get(k) || null, saveSetting: async (k, v) => { store.set(k, v); } };
+  let calls = 0;
+  let lastPrompt = '';
+  const aiGateway = {
+    generateJSON: async (opts) => {
+      calls++;
+      lastPrompt = opts.prompt;
+      return { data: { headline: 'h', summary: 's', estimatedAnnualSavingsEur: 10, thermalVerdict: 'v', anomalies: [], insights: [] } };
+    }
+  };
+  const analytics = { dataSignature: 'sig-1', summary: {}, reconciliation: { electricity: [], gas: [] }, projection: {}, yoy: {}, thermalEconomics: {} };
+
+  const r1 = await runBillsAiAnalysis({ analytics, aiGateway, db });
+  assert.equal(calls, 1);
+  assert.equal(r1.dataSignature, 'sig-1');
+  assert.ok(store.has('dolomiti-bills-ai-report'));
+  assert.ok(!/sourceFile|POD|PDR/i.test(lastPrompt));
+  await runBillsAiAnalysis({ analytics, aiGateway, db });
+  assert.equal(calls, 1, 'stessa signature e !force → cache');
+  await runBillsAiAnalysis({ analytics, aiGateway, db, force: true });
+  assert.equal(calls, 2);
+  await runBillsAiAnalysis({ analytics: { ...analytics, dataSignature: 'sig-2' }, aiGateway, db });
+  assert.equal(calls, 3, 'signature cambiata → rigenera');
+  __clearBillsAiMemoryCacheForTest();
+});
+
+test('Centro Bollette (#344/#244): modulo dolomiti_bills senza tool AI, catalogo admin, route guard e vincolo Docker frontend', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const { MODULES_CATALOG } = require('../src/module-registry');
+  const mod = MODULES_CATALOG.find((m) => m.id === 'dolomiti_bills');
+  assert.ok(mod);
+  assert.deepEqual(mod.aiTools, []);
+  assert.deepEqual(mod.pins, []);
+  assert.deepEqual(mod.serviceStatusIds, []);
+
+  const catalog = fs.readFileSync(path.join(root, 'frontend/src/constants/adminSearchCatalog.js'), 'utf8');
+  const entry = catalog.slice(catalog.indexOf("id: 'dolomiti-bills'"), catalog.indexOf("id: 'volvo-ev'"));
+  for (const kw of ['riconciliazione', 'f1 f2 f3', 'proiezione', 'yoy', 'csv', 'convenienza termica', 'analisi ai gemini', 'pdf drive']) {
+    assert.ok(entry.includes(kw), `adminSearchCatalog dolomiti-bills deve includere "${kw}"`);
+  }
+
+  const routes = fs.readFileSync(path.join(root, 'src/routes/ev-climate-energy.routes.js'), 'utf8');
+  for (const ep of ['/api/energy/bills-analytics', '/api/energy/bills-ai-analysis', '/api/energy/bills-export-csv']) {
+    assert.ok(routes.includes(ep), `route ${ep} mancante`);
+  }
+  assert.ok(routes.includes("'Modulo bollette Dolomiti disattivato'"));
+
+  const comp = fs.readFileSync(path.join(root, 'frontend/src/components/BillsAnalyticsTab.vue'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+  const view = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+  for (const src of [comp, store, view]) {
+    assert.ok(!/from\s+['"]\.\.\/\.\.\/(src|public)/.test(src), 'frontend-builder: vietato importare da ../../src o ../../public');
+  }
+  assert.equal((store.match(/async loadDolomitiBills\(/g) || []).length, 1, 'energyStore: loadDolomitiBills deduplicato');
+  assert.equal((store.match(/async syncDolomitiBills\(/g) || []).length, 1, 'energyStore: syncDolomitiBills deduplicato');
+  assert.ok(view.includes('Bollette & Scadenze') && view.includes('BillsAnalyticsTab'));
+  assert.ok(fs.readFileSync(path.join(root, 'server.js'), 'utf8').split('\n').length < 400, 'server.js deve restare < 400 righe');
+});

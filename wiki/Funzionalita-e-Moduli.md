@@ -384,3 +384,17 @@ Migrata nella shell reattiva **Vue 3 + Pinia** (`frontend/src/views/AdminView.vu
 
 
 
+
+
+## 🧾 Centro Bollette Luce & Gas (`#344`)
+
+In **Consumi & Energy Intelligence** la 7ª tab è ora **`Bollette & Scadenze`** con due pillole: **`⚡🔥 Bollette Luce & Gas`** (modulo `dolomiti_bills`) e **`📅 Scadenzario Extra (Gmail)`** (badge con il numero di bollette `pending`).
+
+- **Riconciliazione Luce**: Wallbox ABB + Prese Meross/Shelly + Non Monitorato; badge *Telemetria prese non attiva* e confronto fasce `F1/F2/F3` fatturate vs misurate.
+- **Riconciliazione Gas**: `Smc` in bolletta vs `m³` Bosch CT200, alert su scostamenti `>|20%|` e su letture `Stimata`/`Conguaglio`.
+- **Scomposizione costi**: Variabile Lorda + Fissi Lordi + Canone TV (= Totale da Pagare); tooltip con Netto e Imposte/IVA; trend `€/kWh` e `€/Smc`. Toggle `Per Bolletta` / `Media Mensile`.
+- **Proiezione** della prossima bolletta (Luce bimestrale, Gas mensile) con periodi chiusi in attesa di PDF; la media *non monitorato* esclude i periodi senza telemetria prese.
+- **YoY** normalizzato (badge pro-rata, YTD sui soli mesi comuni).
+- **Convenienza Termica** Gas Bosch vs pompa di calore Haier (COP dinamico dalla temperatura esterna, COP di pareggio).
+- **Archivio PDF Drive**, **Export CSV** (UTF-8 con BOM) e **Analisi AI Gemini** on-demand, persistente e con badge *Nuovi dati disponibili*.
+- Solo visuale a schermo: nessun tool vocale (`aiTools: []`).

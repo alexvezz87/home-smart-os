@@ -255,13 +255,13 @@ export const ADMIN_SEARCH_CATALOG = [
   {
     id: 'dolomiti-bills',
     title: 'Sync Bollette Dolomiti Energia',
-    subtitle: 'Cartelle Google Drive Luce & Gas e tariffe',
+    subtitle: 'Centro Bollette Luce/Gas, riconciliazione, proiezione, YoY, convenienza termica & AI',
     tab: 'energy',
     tabLabel: 'Energia',
     moduleId: 'dolomiti_bills',
     targetSelector: '[data-admin-card="dolomiti-bills"]',
     icon: 'fa-file-invoice-dollar',
-    keywords: 'bollette dolomiti energia luce gas drive pdf fatture'
+    keywords: 'bollette dolomiti energia luce gas drive pdf fatture riconciliazione fasce f1 f2 f3 proiezione yoy csv convenienza termica analisi ai gemini pdf drive'
   },
   {
     id: 'volvo-ev',

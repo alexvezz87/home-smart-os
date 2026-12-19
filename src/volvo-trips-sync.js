@@ -465,7 +465,7 @@ class VolvoTripsSync {
       headers: { Authorization: `Bearer ${token}` },
       params: {
         q: `'${parentId}' in parents and trashed = false`,
-        fields: 'files(id,name,mimeType,modifiedTime,size)',
+        fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink)',
         pageSize: 100,
         orderBy: 'name',
         supportsAllDrives: true,

@@ -1,4 +1,4 @@
-import { defineStore } from 'pinia';
+﻿import { defineStore } from 'pinia';
 
 const MONTH_SHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
 const MONTH_LOWER = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
@@ -27,9 +27,18 @@ export const useEnergyStore = defineStore('energy', {
     thermalZoneHasHaierAc: false,
     extraBillsFilter: 'all',
     extraBills: [],
+    billsSubTab: 'dolomiti',
     dolomitiBills: null,
     dolomitiLoading: false,
     dolomitiSyncing: false,
+    billsAnalytics: null,
+    billsAnalyticsLoading: false,
+    billsAnalyticsError: null,
+    billsAiLoading: false,
+    billsNormalizeMonthly: false,
+    billsYoyMode: 'eur',
+    billsArchiveFilter: 'all',
+    billsArchiveSort: { key: 'sortKey', dir: 'desc' },
     electricityHistory: null,
     electricityTimeframe: 'day',
     electricityDate: null,
@@ -463,7 +472,7 @@ export const useEnergyStore = defineStore('energy', {
       } else if (this.activeTab === 'bills') {
         await Promise.all([
           this.loadExtraBills(this.extraBillsFilter, { silent: true }),
-          this.loadDolomitiBills({ silent: true })
+          this.loadBillsAnalytics({ force: false, silent: true })
         ]);
       }
     },
@@ -485,11 +494,76 @@ export const useEnergyStore = defineStore('energy', {
         } else if (this.activeTab === 'bills') {
           await Promise.all([
             this.loadExtraBills(this.extraBillsFilter, { silent: true }),
-            this.loadDolomitiBills({ silent: true })
+            this.loadBillsAnalytics({ force: true, silent: true })
           ]);
         }
       } finally {
         this.busyActionKey = null;
+      }
+    },
+
+    setBillsSubTab(subTab) {
+      this.billsSubTab = subTab === 'extra' ? 'extra' : 'dolomiti';
+      if (this.billsSubTab === 'dolomiti' && !this.billsAnalytics) {
+        this.loadBillsAnalytics({ force: false, silent: true });
+      }
+    },
+
+    async loadBillsAnalytics({ force = false, silent = false } = {}) {
+      if (this.billsAnalyticsLoading && !force) return;
+      this.billsAnalyticsLoading = true;
+      if (!silent) this.billsAnalyticsError = null;
+      try {
+        const res = await fetch('/api/energy/bills-analytics');
+        if (res.status === 503) {
+          this.billsAnalytics = null;
+          return;
+        }
+        const json = await res.json();
+        if (res.ok && json?.success && json.data) {
+          this.billsAnalytics = json.data;
+          this.billsAnalyticsError = null;
+        } else if (!silent) {
+          this.billsAnalyticsError = json?.error || 'Errore caricamento analisi bollette.';
+        }
+      } catch (err) {
+        if (!silent) {
+          this.billsAnalyticsError = err?.message || 'Errore di rete analisi bollette.';
+        }
+      } finally {
+        this.billsAnalyticsLoading = false;
+      }
+    },
+
+    async runBillsAiAnalysis({ force = true } = {}) {
+      if (this.billsAiLoading) return;
+      this.billsAiLoading = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/energy/bills-ai-analysis', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: Boolean(force) })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore analisi AI bollette.');
+          return;
+        }
+        if (this.billsAnalytics) {
+          this.billsAnalytics = {
+            ...this.billsAnalytics,
+            aiReport: json.data,
+            aiReportStale: false
+          };
+        }
+        const msg = 'Analisi AI bollette aggiornata!';
+        this.setFeedback('success', msg);
+        window.showToast?.(msg, 'success');
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete analisi AI.');
+      } finally {
+        this.billsAiLoading = false;
       }
     },
 
@@ -533,6 +607,7 @@ export const useEnergyStore = defineStore('energy', {
         const msg = `Bollette Dolomiti sincronizzate (${st.electricityBillsCount ?? 0} Luce, ${st.gasBillsCount ?? 0} Gas)`;
         this.setFeedback('success', msg);
         window.showToast?.(msg, 'success');
+        await this.loadBillsAnalytics({ force: true, silent: true });
       } catch (err) {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
@@ -804,53 +879,6 @@ export const useEnergyStore = defineStore('energy', {
       }
     },
 
-    async loadDolomitiBills({ silent = false } = {}) {
-      if (this.dolomitiLoading) return;
-      this.dolomitiLoading = true;
-      try {
-        const res = await fetch('/api/ev-climate/dolomiti/bills');
-        const json = await res.json();
-        if (res.ok && json?.success) {
-          this.dolomitiBills = json.data || null;
-        } else if (!silent) {
-          this.setFeedback('error', json?.error || 'Errore caricamento bollette Dolomiti Energia.');
-        }
-      } catch (err) {
-        if (!silent) {
-          this.setFeedback('error', err?.message || 'Errore di rete.');
-        }
-      } finally {
-        this.dolomitiLoading = false;
-      }
-    },
-
-    async syncDolomitiBills(force = false) {
-      if (this.dolomitiSyncing) return;
-      this.dolomitiSyncing = true;
-      this.clearFeedback();
-      try {
-        const res = await fetch('/api/ev-climate/dolomiti/bills/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ force: Boolean(force) })
-        });
-        const json = await res.json();
-        if (!res.ok || !json?.success) {
-          this.setFeedback('error', json?.error || 'Errore sincronizzazione bollette Dolomiti.');
-          return;
-        }
-        if (json.data) this.dolomitiBills = json.data;
-        const st = json.summary || json.data?.status || {};
-        const msg = `Bollette Dolomiti sincronizzate (${st.electricityBillsCount ?? 0} Luce, ${st.gasBillsCount ?? 0} Gas)`;
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
-      } catch (err) {
-        this.setFeedback('error', err?.message || 'Errore di rete.');
-      } finally {
-        this.dolomitiSyncing = false;
-      }
-    },
-
     async loadExtraBills(statusFilter = this.extraBillsFilter, { silent = false } = {}) {
       this.extraBillsFilter = statusFilter || 'all';
       try {
@@ -893,53 +921,6 @@ export const useEnergyStore = defineStore('energy', {
         this.setFeedback('error', err?.message || 'Errore di rete.');
       } finally {
         this.busyActionKey = null;
-      }
-    },
-
-    async loadDolomitiBills({ silent = false } = {}) {
-      if (this.dolomitiLoading) return;
-      this.dolomitiLoading = true;
-      try {
-        const res = await fetch('/api/ev-climate/dolomiti/bills');
-        const json = await res.json();
-        if (res.ok && json?.success) {
-          this.dolomitiBills = json.data || null;
-        } else if (!silent) {
-          this.setFeedback('error', json?.error || 'Errore caricamento bollette Dolomiti Energia.');
-        }
-      } catch (err) {
-        if (!silent) {
-          this.setFeedback('error', err?.message || 'Errore di rete.');
-        }
-      } finally {
-        this.dolomitiLoading = false;
-      }
-    },
-
-    async syncDolomitiBills(force = false) {
-      if (this.dolomitiSyncing) return;
-      this.dolomitiSyncing = true;
-      this.clearFeedback();
-      try {
-        const res = await fetch('/api/ev-climate/dolomiti/bills/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ force: Boolean(force) })
-        });
-        const json = await res.json();
-        if (!res.ok || !json?.success) {
-          this.setFeedback('error', json?.error || 'Errore sincronizzazione bollette Dolomiti.');
-          return;
-        }
-        if (json.data) this.dolomitiBills = json.data;
-        const st = json.summary || json.data?.status || {};
-        const msg = `Bollette Dolomiti sincronizzate (${st.electricityBillsCount ?? 0} Luce, ${st.gasBillsCount ?? 0} Gas)`;
-        this.setFeedback('success', msg);
-        window.showToast?.(msg, 'success');
-      } catch (err) {
-        this.setFeedback('error', err?.message || 'Errore di rete.');
-      } finally {
-        this.dolomitiSyncing = false;
       }
     },
 

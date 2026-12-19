@@ -360,3 +360,11 @@ Per abilitare lo sviluppo di nuove viste reattive senza riscritture traumatiche 
 
 
 
+
+
+## 🧾 Motore Analitico Bollette (`#344`)
+
+- **`src/bills-analytics.js`**: funzioni pure (`normalizeBillRecord`, `computeThermalEconomics`, `computeBillsAnalytics`, `buildBillsCsv`, `runBillsAiAnalysis`), dominio del modulo `dolomiti_bills`.
+- **`PARSER_VERSION = 2`** in `src/dolomiti-bills-sync.js`: se la cache ha `parserVersion < 2` il primo sync post-deploy rifà il parsing di tutti i PDF (una tantum); `parseBillText` è testabile offline. Nessun POD/PDR/codice cliente viene estratto o salvato.
+- **Chiave `kv_store`** `dolomiti-bills-ai-report`: ultimo report AI Gemini (con `dataSignature` per la staleness).
+- **Endpoint** (guard `dolomiti_bills`, 503 se disattivo): `GET /api/energy/bills-analytics`, `POST /api/energy/bills-ai-analysis`, `GET /api/energy/bills-export-csv?type=all|electricity|gas`. Invariati `/api/ev-climate/dolomiti/bills` e `.../sync`.
