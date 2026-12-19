@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, watch } from 'vue';
 import {
   Chart as ChartJS,
@@ -16,6 +16,7 @@ import {
 import { Bar, Line } from 'vue-chartjs';
 import { useEnergyStore } from '../stores/energyStore';
 import { useAdminStore } from '../stores/adminStore';
+import BillsAnalyticsTab from '../components/BillsAnalyticsTab.vue';
 
 ChartJS.register(
   CategoryScale,
@@ -60,9 +61,7 @@ const tabs = computed(() => {
   if (isModOn('bosch_climate') || isModOn('haier_ac')) {
     list.push({ id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' });
   }
-  if (isModOn('dolomiti_bills')) {
-    list.push({ id: 'bills', label: 'Scadenzario Extra', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' });
-  }
+  list.push({ id: 'bills', label: 'Bollette & Scadenze', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' });
   return list;
 });
 
@@ -567,6 +566,9 @@ const boschUnitRatio = computed(() => {
 const plugModalStats = computed(() => (
   store.plugDetailModal.data?.stats || store.plugDetailModal.data || {}
 ));
+
+const effectiveBillsSubTab = computed(() => (isModOn('dolomiti_bills') ? store.billsSubTab : 'extra'));
+const pendingExtraBillsCount = computed(() => store.extraBills.filter((b) => b.status !== 'paid').length);
 
 const billsTotalPendingEur = computed(() => (
   store.extraBills
@@ -1934,87 +1936,13 @@ function activePlugLive(plug) {
 
             <!-- 6. SCADENZARIO EXTRA & BOLLETTE DOLOMITI ENERGIA -->
             <template v-else-if="tab.id === 'bills'">
-              <div v-if="isModOn('dolomiti_bills')" class="glass-card rounded-2xl p-5 border border-amber-500/25 space-y-4">
-                <div class="flex items-center justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
-                  <div class="flex items-center gap-2.5">
-                    <i class="fa-solid fa-file-invoice-dollar text-amber-400 text-lg"></i>
-                    <div>
-                      <h3 class="text-sm font-bold text-white">Bollette Dolomiti Energia (Google Drive)</h3>
-                      <p class="text-[11px] text-slate-400">
-                        Ultimo sync:
-                        <strong class="text-slate-200">{{ store.dolomitiBills?.status?.lastSyncAt ? new Date(store.dolomitiBills.status.lastSyncAt).toLocaleString('it-IT') : 'Mai' }}</strong>
-                        <span v-if="store.dolomitiBills?.status?.lastSyncError" class="text-rose-400 ml-2">· {{ store.dolomitiBills.status.lastSyncError }}</span>
-                      </p>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <button
-                      type="button"
-                      :disabled="store.dolomitiSyncing"
-                      @click="store.syncDolomitiBills(false)"
-                      class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition disabled:opacity-60"
-                    >
-                      <i class="fa-solid mr-1.5" :class="store.dolomitiSyncing ? 'fa-circle-notch fa-spin' : 'fa-rotate'"></i>
-                      <span>{{ store.dolomitiSyncing ? 'Sync in corso...' : 'Sincronizza da Drive' }}</span>
-                    </button>
-                    <button
-                      type="button"
-                      :disabled="store.dolomitiSyncing"
-                      @click="store.syncDolomitiBills(true)"
-                      class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition disabled:opacity-60"
-                    >
-                      Forza Ri-Sync
-                    </button>
-                  </div>
-                </div>
-
-                <div v-if="store.dolomitiLoading && !store.dolomitiBills" class="text-xs text-slate-400 py-3">
-                  <i class="fa-solid fa-circle-notch fa-spin mr-1.5 text-amber-400"></i>Caricamento bollette Dolomiti...
-                </div>
-                <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between">
-                      <span class="font-bold text-amber-300">⚡ Luce ({{ store.dolomitiBills?.status?.electricityBillsCount ?? 0 }})</span>
-                      <span class="font-mono text-slate-200">{{ fmtIt(store.dolomitiBills?.status?.electricityEurPerKwh ?? 0.22, 4) }} €/kWh</span>
-                    </div>
-                    <div class="text-[11px] text-slate-400 truncate">
-                      {{ store.dolomitiBills?.status?.electricityOffer || 'Luce' }} · Ultima: {{ store.dolomitiBills?.status?.latestElectricityPeriod || '--' }}
-                    </div>
-                    <div class="space-y-1 pt-1 border-t border-slate-800/80">
-                      <div
-                        v-for="eb in (store.dolomitiBills?.electricityBills || []).slice(0, 4)"
-                        :key="eb.id"
-                        class="flex items-center justify-between gap-2 text-[11px]"
-                      >
-                        <span class="text-slate-300 truncate">{{ eb.periodLabel || eb.sourceFile }}</span>
-                        <span class="font-mono text-amber-300 shrink-0">{{ eb.totalBollettaEur != null ? fmtIt(eb.totalBollettaEur, 2) + ' €' : '--' }}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between">
-                      <span class="font-bold text-orange-300">🔥 Gas ({{ store.dolomitiBills?.status?.gasBillsCount ?? 0 }})</span>
-                      <span class="font-mono text-slate-200">{{ fmtIt(store.dolomitiBills?.status?.gasEurPerSmc ?? 0.87, 4) }} €/Smc</span>
-                    </div>
-                    <div class="text-[11px] text-slate-400 truncate">
-                      {{ store.dolomitiBills?.status?.gasOffer || 'Gas' }} · Ultima: {{ store.dolomitiBills?.status?.latestGasPeriod || '--' }}
-                    </div>
-                    <div class="space-y-1 pt-1 border-t border-slate-800/80">
-                      <div
-                        v-for="gb in (store.dolomitiBills?.gasBills || []).slice(0, 4)"
-                        :key="gb.id"
-                        class="flex items-center justify-between gap-2 text-[11px]"
-                      >
-                        <span class="text-slate-300 truncate">{{ gb.periodLabel || gb.sourceFile }}</span>
-                        <span class="font-mono text-orange-300 shrink-0">{{ gb.totalBollettaEur != null ? fmtIt(gb.totalBollettaEur, 2) + ' €' : '--' }}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button v-if="isModOn('dolomiti_bills')" type="button" @click="store.setBillsSubTab('dolomiti')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all" :class="effectiveBillsSubTab === 'dolomiti' ? 'bg-amber-500/20 text-amber-200 border-amber-400/50' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'">⚡🔥 Bollette Luce &amp; Gas</button>
+                <button type="button" @click="store.setBillsSubTab('extra')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all" :class="effectiveBillsSubTab === 'extra' ? 'bg-amber-500/20 text-amber-200 border-amber-400/50' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'">📅 Scadenzario Extra (Gmail)<span v-if="pendingExtraBillsCount > 0" class="ml-1.5 px-1.5 py-0.5 rounded-full bg-rose-500/25 text-rose-200 text-[10px] font-mono">{{ pendingExtraBillsCount }}</span></button>
               </div>
+              <BillsAnalyticsTab v-if="isModOn('dolomiti_bills') && effectiveBillsSubTab === 'dolomiti'" />
 
-              <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
+              <div v-show="effectiveBillsSubTab === 'extra'" class="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
                 <div class="flex items-center justify-between flex-wrap gap-3">
                   <div class="flex items-center gap-1.5">
                     <button

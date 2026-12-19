@@ -10,11 +10,25 @@ const CONFIG_KEY = 'dolomiti-bills-config';
 const DATA_KEY = 'dolomiti-bills-data';
 const LOCAL_CACHE_PATH = path.resolve(__dirname, '../dolomiti-bills-cache.json');
 const DAILY_SYNC_MS = 24 * 60 * 60 * 1000;
+const PARSER_VERSION = 2;
 
 const ITALIAN_MONTHS = [
   'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
   'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'
 ];
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function toIsoDate(year, monthIndex, day) {
+  const y = Number(year);
+  const m = Number(monthIndex);
+  const d = Number(day);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null;
+  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return `${y}-${pad2(m)}-${pad2(d)}`;
+}
 
 function parseItNum(val) {
   if (val === null || val === undefined || val === '') return null;
@@ -36,6 +50,107 @@ function parseItDate(str) {
   const monthIdx = ITALIAN_MONTHS.indexOf(m[2]);
   if (monthIdx === -1) return null;
   return { year: Number(m[3]), monthIndex: monthIdx + 1, day: Number(m[1]) };
+}
+
+function parseFlexibleItDate(str) {
+  const raw = String(str || '').trim();
+  if (!raw) return null;
+  const it = parseItDate(raw);
+  if (it) return toIsoDate(it.year, it.monthIndex, it.day);
+  const iso = raw.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
+  if (iso) return toIsoDate(iso[1], iso[2], iso[3]);
+  const slash = raw.match(/\b(\d{1,2})[/.](\d{1,2})[/.](20\d{2})\b/);
+  if (slash) return toIsoDate(slash[3], slash[2], slash[1]);
+  return null;
+}
+
+function extractBandsFromText(text, totalQuantity) {
+  const src = String(text || '');
+  if (!totalQuantity || totalQuantity <= 0) return null;
+
+  const findBandValue = (patterns) => {
+    for (const re of patterns) {
+      const m = src.match(re);
+      if (m && m[1]) {
+        const val = parseItNum(m[1]);
+        if (val !== null && val >= 0) return +val.toFixed(2);
+      }
+    }
+    return null;
+  };
+
+  const f1Kwh = findBandValue([
+    /\bF1\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /Fascia\s*1\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /\bF1\s*[:=\-]\s*([\d.,]+)/i
+  ]);
+  const f2Kwh = findBandValue([
+    /\bF2\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /Fascia\s*2\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /\bF2\s*[:=\-]\s*([\d.,]+)/i
+  ]);
+  const f3Kwh = findBandValue([
+    /\bF3\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /Fascia\s*3\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /\bF3\s*[:=\-]\s*([\d.,]+)/i
+  ]);
+  const f23Kwh = findBandValue([
+    /\bF23\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /\bF2\/3\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i,
+    /\bF2-3\b[\s\S]{0,60}?([\d.,]+)\s*kWh/i
+  ]);
+
+  let scheme = null;
+  let sum = 0;
+  if (f1Kwh !== null && f2Kwh !== null && f3Kwh !== null) {
+    scheme = 'trioraria';
+    sum = f1Kwh + f2Kwh + f3Kwh;
+  } else if (f1Kwh !== null && f23Kwh !== null) {
+    scheme = 'bioraria';
+    sum = f1Kwh + f23Kwh;
+  } else if (f1Kwh !== null && (f2Kwh !== null || f3Kwh !== null)) {
+    scheme = 'trioraria';
+    sum = (f1Kwh || 0) + (f2Kwh || 0) + (f3Kwh || 0);
+  } else if (/monoraria|fascia\s+unica|\bF0\b/i.test(src)) {
+    return {
+      scheme: 'monoraria',
+      f1Kwh: null,
+      f2Kwh: null,
+      f3Kwh: null,
+      f23Kwh: null
+    };
+  } else {
+    return null;
+  }
+
+  if (Math.abs(sum - totalQuantity) > totalQuantity * 0.15) {
+    return null;
+  }
+
+  return {
+    scheme,
+    f1Kwh: f1Kwh ?? 0,
+    f2Kwh: f2Kwh ?? (scheme === 'trioraria' ? 0 : null),
+    f3Kwh: f3Kwh ?? (scheme === 'trioraria' ? 0 : null),
+    f23Kwh: f23Kwh ?? (scheme === 'bioraria' ? 0 : null)
+  };
+}
+
+function detectReadingType(text) {
+  const src = String(text || '');
+  if (/\bconguaglio\b|ricalcolo\s+consumi|rettifica/i.test(src)) return 'conguaglio';
+  if (/lettura\s+stimata|\bstimata\b|\bstima\b|consumo\s+stimato/i.test(src)) return 'stimata';
+  if (/\bautolettura\b|auto-lettura|comunicata\s+dal\s+cliente/i.test(src)) return 'autolettura';
+  if (/lettura\s+effettiva|\beffettiva\b|\breale\b|rilevat[ao]/i.test(src)) return 'effettiva';
+  return 'unknown';
+}
+
+function extractCorrectionFactorC(text) {
+  const m = String(text || '').match(/Coefficiente(?:\s+di\s+conversione)?\s*C\b[^0-9]{0,20}([\d.,]+)/i);
+  if (!m) return null;
+  const val = parseItNum(m[1]);
+  if (val === null || val < 0.85 || val > 1.25) return null;
+  return +val.toFixed(6);
 }
 
 function expandMonthsRange(start, end) {
@@ -67,8 +182,9 @@ class DolomitiBillsSync {
       gasFolderId: process.env.DOLOMITI_GAS_DRIVE_FOLDER_ID || ''
     };
     this.data = {
-      electricityBills: [], // { id, periodLabel, monthsCovered, offer, quantityKwh, quotaConsumiEur, fixedNetEur, canoneTvEur, totalBollettaEur, variableGrossEur, unitPriceNet, unitPriceGross, sourceFile }
-      gasBills: [],         // { id, periodLabel, monthsCovered, offer, quantitySmc, quotaConsumiEur, fixedNetEur, totalBollettaEur, variableGrossEur, unitPriceNet, unitPriceGross, sourceFile }
+      parserVersion: 0,
+      electricityBills: [], // { id, periodLabel, monthsCovered, offer, quantity, quotaConsumiEur, fixedNetEur, fixedGrossEur, taxesAndVatEur, canoneTvEur, totalBollettaEur, totalToPayEur, variableGrossEur, unitPriceNet, unitPriceGross, sourceFile, driveFileId, driveWebViewLink, bands, readingType, issuedDate, dueDate, startDate, endDate, monthsCount }
+      gasBills: [],         // { id, periodLabel, monthsCovered, offer, quantity, quotaConsumiEur, fixedNetEur, fixedGrossEur, taxesAndVatEur, canoneTvEur, totalBollettaEur, totalToPayEur, variableGrossEur, unitPriceNet, unitPriceGross, sourceFile, driveFileId, driveWebViewLink, readingType, correctionFactorC, issuedDate, dueDate, startDate, endDate, monthsCount }
       fileVersions: {},
       lastSyncAt: null,
       lastSyncError: null
@@ -192,9 +308,8 @@ class DolomitiBillsSync {
     return Buffer.from(res.data);
   }
 
-  async _parseBillPdf(buf, fileName, expectedType) {
-    const pdf = await pdfParse(buf);
-    const text = String(pdf?.text || '');
+  parseBillText(rawText, { fileName = '', expectedType = null, driveFileId = null, driveWebViewLink = null } = {}) {
+    const text = String(rawText || '');
     if (!text.includes("SCONTRINO DELL'ENERGIA")) return null;
 
     const periodMatch = text.match(/Periodo oggetto di fatturazione:\s*([^\n]+?)\s*-\s*([^\n]+)/i);
@@ -222,6 +337,9 @@ class DolomitiBillsSync {
     const canoneMatch = text.match(/Canone di abbonamento alla televisione[^0-9]*([\d.,]+)/i);
     const offerMatch = text.match(/Offerta:\s*([^\n]+)/i);
 
+    const issuedMatch = text.match(/(?:Data\s+(?:di\s+)?emissione|Emessa\s+il|Data\s+fattura)\s*:?\s*(\d{1,2}\s+[a-zà]+\s+20\d{2}|\d{1,2}[/.]\d{1,2}[/.]20\d{2}|20\d{2}-\d{1,2}-\d{1,2})/i);
+    const dueMatch = text.match(/(?:Data\s+(?:di\s+)?scadenza|Scadenza(?:\s+pagamento)?|Entro\s+il)\s*:?\s*(\d{1,2}\s+[a-zà]+\s+20\d{2}|\d{1,2}[/.]\d{1,2}[/.]20\d{2}|20\d{2}-\d{1,2}-\d{1,2})/i);
+
     const quotaConsumiEur = parseItNum(quotaConsumiMatch?.[1]) ?? 0;
     const quotaFissaEur = parseItNum(quotaFissaMatch?.[1]) ?? 0;
     const quotaPotenzaEur = parseItNum(quotaPotenzaMatch?.[1]) ?? 0;
@@ -234,31 +352,68 @@ class DolomitiBillsSync {
     // TOTALE BOLLETTA nello Scontrino dell'Energia esclude già il Canone TV (che è sommato solo in TOTALE DA PAGARE)
     const billExCanoneEur = +totalBollettaEur.toFixed(2);
     const denomNet = quotaConsumiEur + fixedNetEur;
-    const variableGrossEur = denomNet > 0 ? +(billExCanoneEur * (quotaConsumiEur / denomNet)).toFixed(2) : quotaConsumiEur;
+    const variableGrossEur = denomNet > 0 ? +(billExCanoneEur * (quotaConsumiEur / denomNet)).toFixed(2) : +quotaConsumiEur.toFixed(2);
+    const fixedGrossEur = +(Math.max(0, billExCanoneEur - variableGrossEur)).toFixed(2);
+    const taxesAndVatEur = +(Math.max(0, billExCanoneEur - (quotaConsumiEur + fixedNetEur))).toFixed(2);
+    const cleanCanoneTv = +canoneTvEur.toFixed(2);
+    const totalToPayEur = +(billExCanoneEur + cleanCanoneTv).toFixed(2);
 
     const unitPriceNet = +(quotaConsumiEur / quantity).toFixed(4);
     const unitPriceGross = +(variableGrossEur / quantity).toFixed(4);
 
     const lastM = months[months.length - 1];
     const periodLabel = `${periodMatch[1].trim()} - ${periodMatch[2].trim()}`;
+    const startDate = toIsoDate(start.year, start.monthIndex, start.day);
+    const endDate = toIsoDate(end.year, end.monthIndex, end.day);
+    const issuedDate = issuedMatch ? parseFlexibleItDate(issuedMatch[1]) : null;
+    const dueDate = dueMatch ? parseFlexibleItDate(dueMatch[1]) : null;
+    const resolvedDriveId = driveFileId || null;
+    const resolvedDriveUrl = driveWebViewLink || (resolvedDriveId ? `https://drive.google.com/file/d/${resolvedDriveId}/view` : null);
+    const bands = isGas ? null : extractBandsFromText(text, quantity);
+    const readingType = detectReadingType(text);
+    const correctionFactorC = isGas ? extractCorrectionFactorC(text) : null;
 
+    // Sicurezza: nessun POD, PDR, codice cliente, CF o indirizzo estratto o memorizzato
     return {
       id: `${isGas ? 'gas' : 'luce'}|${start.year}-${start.monthIndex}|${end.year}-${end.monthIndex}`,
       type: isGas ? 'gas' : 'electricity',
       sortKey: lastM.year * 100 + lastM.monthIndex,
       periodLabel,
       monthsCovered: months.map((m) => m.key),
+      monthsCount: months.length,
+      startDate,
+      endDate,
+      issuedDate,
+      dueDate,
       offer: offerMatch ? offerMatch[1].trim() : 'Dolomiti Energia',
       quantity: +quantity.toFixed(2),
       quotaConsumiEur: +quotaConsumiEur.toFixed(2),
       fixedNetEur,
-      canoneTvEur: +canoneTvEur.toFixed(2),
-      totalBollettaEur: +totalBollettaEur.toFixed(2),
+      fixedGrossEur,
+      taxesAndVatEur,
+      canoneTvEur: cleanCanoneTv,
+      totalBollettaEur: billExCanoneEur,
+      totalToPayEur,
       variableGrossEur,
       unitPriceNet,
       unitPriceGross,
+      bands,
+      readingType,
+      correctionFactorC,
+      driveFileId: resolvedDriveId,
+      driveWebViewLink: resolvedDriveUrl,
       sourceFile: fileName
     };
+  }
+
+  async _parseBillPdf(buf, fileName, expectedType, fileMeta = {}) {
+    const pdf = await pdfParse(buf);
+    return this.parseBillText(String(pdf?.text || ''), {
+      fileName,
+      expectedType,
+      driveFileId: fileMeta?.driveFileId || null,
+      driveWebViewLink: fileMeta?.driveWebViewLink || null
+    });
   }
 
   async syncFromDrive({ force = false } = {}) {
@@ -271,15 +426,16 @@ class DolomitiBillsSync {
 
     this._syncing = true;
     try {
+      const effectiveForce = Boolean(force) || Number(this.data.parserVersion || 0) < PARSER_VERSION;
       const token = await volvoTripsSync._getAccessToken();
-      const fileVersions = force ? {} : { ...(this.data.fileVersions || {}) };
+      const fileVersions = effectiveForce ? {} : { ...(this.data.fileVersions || {}) };
 
       const luceMap = new Map();
-      if (!force && Array.isArray(this.data.electricityBills)) {
+      if (!effectiveForce && Array.isArray(this.data.electricityBills)) {
         for (const b of this.data.electricityBills) luceMap.set(b.id, b);
       }
       const gasMap = new Map();
-      if (!force && Array.isArray(this.data.gasBills)) {
+      if (!effectiveForce && Array.isArray(this.data.gasBills)) {
         for (const b of this.data.gasBills) gasMap.set(b.id, b);
       }
 
@@ -290,13 +446,16 @@ class DolomitiBillsSync {
         if (!folderId) return;
         const files = await this._collectPdfFiles(folderId, token);
         for (const f of files) {
-          if (fileVersions[f.id] === f.modifiedTime && !force) {
+          if (fileVersions[f.id] === f.modifiedTime && !effectiveForce) {
             filesSkipped++;
             continue;
           }
           try {
             const buf = await this._downloadPdfBuffer(f.id, token);
-            const parsed = await this._parseBillPdf(buf, f.name, type);
+            const parsed = await this._parseBillPdf(buf, f.name, type, {
+              driveFileId: f.id || null,
+              driveWebViewLink: f.webViewLink || null
+            });
             if (parsed) {
               targetMap.set(parsed.id, parsed);
             }
@@ -315,6 +474,7 @@ class DolomitiBillsSync {
       const gasBills = Array.from(gasMap.values()).sort((a, b) => b.sortKey - a.sortKey);
 
       this.data = {
+        parserVersion: PARSER_VERSION,
         electricityBills,
         gasBills,
         fileVersions,
@@ -438,7 +598,7 @@ class DolomitiBillsSync {
 
   getFullData() {
     return {
-      status: this.getStatus(),
+      status: { ...this.getStatus(), parserVersion: Number(this.data.parserVersion || 0) },
       electricityBills: this.data.electricityBills || [],
       gasBills: this.data.gasBills || []
     };
@@ -446,3 +606,5 @@ class DolomitiBillsSync {
 }
 
 module.exports = new DolomitiBillsSync();
+module.exports.PARSER_VERSION = PARSER_VERSION;
+module.exports.parseFlexibleItDate = parseFlexibleItDate;

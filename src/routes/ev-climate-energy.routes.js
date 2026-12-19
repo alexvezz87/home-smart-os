@@ -1,6 +1,12 @@
 const path = require('path');
 const fs = require('fs');
 const tripsGeoService = require('../trips-geo-service');
+const {
+  computeBillsAnalytics,
+  buildBillsCsv,
+  getCachedBillsAiAnalysis,
+  runBillsAiAnalysis
+} = require('../bills-analytics');
 
 /**
  * Route protette per Garage EV (Wallbox ABB Terra AC + Volvo EX30),
@@ -239,6 +245,90 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
       res.json({ success: true, ...result, data: services.dolomitiBillsSync.getFullData() });
     } catch (error) {
       res.status(400).json({ success: false, error: error.message });
+    }
+  });
+
+  // Centro Bollette & Analisi Ufficiale Luce/Gas (#344)
+  const buildBillsAnalyticsPayload = async () => {
+    const billsData = services.dolomitiBillsSync?.getFullData?.() || { electricityBills: [], gasBills: [] };
+    let boschHistory = services.evClimateHub?.getUnifiedStatus?.()?.bosch?.energyHistory || null;
+    if ((!boschHistory || !Array.isArray(boschHistory.monthly) || boschHistory.monthly.length === 0)
+      && services.evClimateHub && typeof services.evClimateHub.fetchBoschFullEnergyHistory === 'function') {
+      boschHistory = await services.evClimateHub.fetchBoschFullEnergyHistory(false).catch(() => boschHistory || {});
+    }
+    const thermalReport = (services.thermalAnalytics && typeof services.thermalAnalytics.getSummary === 'function')
+      ? await services.thermalAnalytics.getSummary({ days: 7 }).catch(() => null)
+      : null;
+    const aiReport = await getCachedBillsAiAnalysis(db);
+    const analytics = await computeBillsAnalytics({
+      electricityBills: billsData.electricityBills || [],
+      gasBills: billsData.gasBills || [],
+      electricityHistory: services.electricityHistory || null,
+      wallboxSync: services.wallboxSync || null,
+      boschHistory: boschHistory || {},
+      thermalAnalytics: thermalReport,
+      merossEnergy: services.merossEnergy || null,
+      evClimateHub: services.evClimateHub || null,
+      aiReport
+    });
+    return { analytics, thermalReport, billsData };
+  };
+
+  app.get('/api/energy/bills-analytics', async (req, res) => {
+    if (!isModEnabled('dolomiti_bills')) {
+      return res.status(503).json({ success: false, error: 'Modulo bollette Dolomiti disattivato' });
+    }
+    try {
+      const { analytics, billsData } = await buildBillsAnalyticsPayload();
+      res.json({
+        success: true,
+        data: {
+          ...analytics,
+          syncStatus: billsData.status || services.dolomitiBillsSync?.getStatus?.() || null
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/energy/bills-ai-analysis', async (req, res) => {
+    if (!isModEnabled('dolomiti_bills')) {
+      return res.status(503).json({ success: false, error: 'Modulo bollette Dolomiti disattivato' });
+    }
+    try {
+      const { force } = req.body || {};
+      const { analytics, thermalReport } = await buildBillsAnalyticsPayload();
+      const aiReport = await runBillsAiAnalysis({
+        analytics,
+        thermalReport,
+        aiGateway: services.aiGateway || null,
+        db,
+        force: Boolean(force)
+      });
+      res.json({ success: true, data: aiReport });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/energy/bills-export-csv', async (req, res) => {
+    if (!isModEnabled('dolomiti_bills')) {
+      return res.status(503).json({ success: false, error: 'Modulo bollette Dolomiti disattivato' });
+    }
+    try {
+      const type = String(req.query.type || 'all');
+      const billsData = services.dolomitiBillsSync?.getFullData?.() || { electricityBills: [], gasBills: [] };
+      const csv = buildBillsCsv({
+        electricityBills: billsData.electricityBills || [],
+        gasBills: billsData.gasBills || [],
+        type
+      });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="bollette-dolomiti-luce-gas.csv"');
+      res.send(csv);
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
     }
   });
 
