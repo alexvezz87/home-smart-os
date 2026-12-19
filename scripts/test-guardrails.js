@@ -16771,5 +16771,19 @@ test('TEST #363: Scultura 3D Tavolo Antico a Lira/Zampe di Leone e 6 Sedie Baroc
   assert.ok(builderSrc.includes('chairFrontLegGeom'), 'Gambe anteriori tornite LatheGeometry presenti');
   assert.ok(builderSrc.includes('dTable.x - 80') && builderSrc.includes('dTable.x + 80'), 'Disposizione 2+2+1+1 con capotavola Ovest/Est');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('?v=363-tavolo-sedie-3d'), 'index.html deve avere ?v=363-tavolo-sedie-3d');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve avere cache-buster ?v= su home-vue.js');
+});
+
+test('TEST #365: Albero di Natale 3D Fotorealistico Innevato, Fiocco Velluto, Trenino & Renna LED (#365)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const builderSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/livingEntrance3dBuilder.js'), 'utf8');
+  assert.ok(builderSrc.includes('getFlockedPineTexture'), 'Texture aghi innevati getFlockedPineTexture presente');
+  assert.ok(builderSrc.includes('FlockedChristmasTree'), 'Chioma organica FlockedChristmasTree presente');
+  assert.ok(builderSrc.includes('VelvetTopperBow'), 'Fiocco velluto VelvetTopperBow presente');
+  assert.ok(builderSrc.includes('GlowingLedReindeer'), 'Renna LED scolpita GlowingLedReindeer presente');
+  assert.ok(!builderSrc.includes('[21, 30, 18]'), 'Rimossi i vecchi 4 coni piatti dell\'albero');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('?v=365-albero-natale-3d'), 'index.html deve avere ?v=365-albero-natale-3d');
 });

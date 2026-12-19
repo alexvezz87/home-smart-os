@@ -95,6 +95,45 @@ function getAntiqueTableTopTexture() {
   return finalizeTexture(canvas, key, 1, 1, false);
 }
 
+function getFlockedPineTexture() {
+  const key = '__living_flocked_pine__';
+  if (_texCache.has(key)) return _texCache.get(key);
+  const canvas = makeCanvas(256, 256);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  // Base verde bosco fitto
+  ctx.fillStyle = '#0b3d2c';
+  ctx.fillRect(0, 0, 256, 256);
+  // Trama densa di aghi di abete
+  for (let i = 0; i < 650; i++) {
+    const x = (i * 53) % 256;
+    const y = (i * 97) % 256;
+    const ang = ((i * 37) % 314) / 100;
+    const len = 10 + (i % 9);
+    ctx.strokeStyle = i % 3 === 0 ? '#14532d' : i % 3 === 1 ? '#0f4733' : '#1b5e43';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+  // Generosa nevicatura a fiocchi morbidi sulle punte (~55% copertura sfumata)
+  for (let i = 0; i < 240; i++) {
+    const cx = (i * 71 + 19) % 256;
+    const cy = (i * 43 + 11) % 256;
+    const r = 8 + (i % 16);
+    const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
+    grad.addColorStop(0, i % 2 === 0 ? 'rgba(255,255,255,0.92)' : 'rgba(238,244,248,0.88)');
+    grad.addColorStop(0.6, 'rgba(238,244,248,0.48)');
+    grad.addColorStop(1, 'rgba(238,244,248,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return finalizeTexture(canvas, key, 2, 2, true);
+}
+
 function getVelvetTexture() {
   const key = '__living_velvet_v2__';
   if (_texCache.has(key)) return _texCache.get(key);
@@ -1682,102 +1721,320 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
     const christmasGroup = new THREE.Group();
     christmasGroup.name = 'ChristmasDecorLayer';
 
-    // Albero di Natale innevato Twinkly (#51, cx=512, cy=1036)
+    // Albero di Natale innevato fotorealistico Twinkly (#51, cx=512, cy=1036, h=104)
     const treePos = svgToWorld3D(512, 1036);
     const treeG = new THREE.Group();
+    treeG.name = 'FlockedChristmasTree';
     treeG.position.set(treePos.x, 0, treePos.z);
 
-    // Gonna soffice bianca a terra
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(20, 22, 1.6, 18), whiteMat);
-    skirt.position.y = 0.8;
-    treeG.add(skirt);
-
     const pineMat = new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.88 });
+    const innerCoreMat = new THREE.MeshStandardMaterial({ color: 0x062e22, roughness: 0.94 });
+    const flockedPineMat = new THREE.MeshStandardMaterial({
+      map: getFlockedPineTexture(),
+      color: 0xffffff,
+      roughness: 0.90
+    });
     const snowMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92 });
     const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.15 });
-    const tiers = [
-      [21, 30, 18],
-      [17, 26, 40],
-      [13, 22, 60],
-      [8.5, 18, 78]
-    ];
-    for (const [r, h, y] of tiers) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 14), pineMat);
-      cone.position.y = y;
-      cone.castShadow = true;
-      treeG.add(cone);
-      const snowCap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.72, h * 0.42, 14), snowMat);
-      snowCap.position.y = y + h * 0.28;
-      treeG.add(snowCap);
+    const velvetBowMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.72, metalness: 0.06 });
+    const crimsonGlossMat = new THREE.MeshStandardMaterial({ color: 0xbe123c, metalness: 0.72, roughness: 0.16 });
+    const goldGlossMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.85, roughness: 0.18 });
+    const champagneMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, metalness: 0.78, roughness: 0.22 });
+
+    // Gonna soffice bianca a terra con corona di ciuffi ondulati
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(20, 23, 1.8, 22), snowMat);
+    skirt.position.y = 0.9;
+    treeG.add(skirt);
+    for (let s = 0; s < 14; s++) {
+      const sa = (s / 14) * Math.PI * 2;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(4.2, 8, 6), snowMat);
+      puff.scale.set(1.25, 0.35, 1.0);
+      puff.position.set(Math.cos(sa) * 19.5, 1.1, Math.sin(sa) * 19.5);
+      treeG.add(puff);
     }
-    // Palline rosse e dorate sempre visibili
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 5;
-      const y = 16 + i * 3.6;
-      const rad = 18.5 * (1 - i / 22);
+
+    // Tronco centrale in legno scuro + nucleo interno scuro discreto
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.8, 96, 10), darkWoodMat);
+    trunk.position.y = 48;
+    treeG.add(trunk);
+    const core = new THREE.Mesh(new THREE.ConeGeometry(11.5, 86, 12), innerCoreMat);
+    core.position.y = 50;
+    treeG.add(core);
+
+    // 11 palchi sfalsati (y=11..95) di rami radiali spioventi e piumati (~90 rami reali)
+    const branchGeom = new THREE.ConeGeometry(3.4, 1, 7);
+    branchGeom.rotateX(Math.PI / 2);
+    branchGeom.translate(0, 0, 0.5);
+    const twigGeom = new THREE.ConeGeometry(2.1, 1, 6);
+    twigGeom.rotateX(Math.PI / 2);
+    twigGeom.translate(0, 0, 0.5);
+
+    const numTiers = 11;
+    let seedIdx = 0;
+    for (let t = 0; t < numTiers; t++) {
+      const progress = t / (numTiers - 1);
+      const yBase = 11 + progress * 84;
+      const branchLen = 22.5 * (1 - progress * 0.72) + 2.2;
+      const branchCount = Math.round(11 - progress * 6);
+      const baseAngle = t * 2.39996; // Golden angle sfalsato
+
+      for (let b = 0; b < branchCount; b++) {
+        seedIdx += 1;
+        const jitter = ((seedIdx * 37) % 100 - 50) * 0.004;
+        const angle = baseAngle + (b / branchCount) * Math.PI * 2 + jitter;
+        const droop = 0.28 + (1 - progress) * 0.22 + ((seedIdx * 17) % 10) * 0.012;
+        const lenScale = branchLen * (0.9 + ((seedIdx * 23) % 10) * 0.024);
+
+        const bHolder = new THREE.Group();
+        bHolder.position.set(0, yBase + ((seedIdx % 3) - 1) * 0.8, 0);
+        bHolder.rotation.y = angle;
+        bHolder.rotation.x = droop;
+
+        // Ramo principale innevato
+        const mainB = new THREE.Mesh(branchGeom, flockedPineMat);
+        mainB.scale.set(1.0 + (1 - progress) * 0.65, 0.52, lenScale);
+        mainB.castShadow = t < 5;
+        bHolder.add(mainB);
+
+        // 2 sotto-rametti laterali inclinati a V
+        for (const side of [-1, 1]) {
+          const twig = new THREE.Mesh(twigGeom, flockedPineMat);
+          twig.position.set(side * 1.4, 0.2, lenScale * 0.34);
+          twig.rotation.y = side * 0.56;
+          twig.scale.set(0.88, 0.45, lenScale * 0.58);
+          bHolder.add(twig);
+        }
+
+        // Ciuffo di neve soffice in punta
+        const tipSnow = new THREE.Mesh(new THREE.SphereGeometry(1.55 + (1 - progress) * 0.9, 6, 5), snowMat);
+        tipSnow.scale.set(1.2, 0.45, 1.5);
+        tipSnow.position.set(0, 0.55, lenScale * 0.86);
+        bHolder.add(tipSnow);
+
+        treeG.add(bHolder);
+      }
+    }
+
+    // Grande Fiocco in Velluto Rosso scolpito in cima (VelvetTopperBow)
+    const bowGroup = new THREE.Group();
+    bowGroup.name = 'VelvetTopperBow';
+    bowGroup.position.set(0, 99.5, 0);
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(2.8, 12, 10), velvetBowMat);
+    knot.scale.set(1.15, 0.95, 0.9);
+    bowGroup.add(knot);
+    for (const side of [-1, 1]) {
+      const loop = new THREE.Mesh(new THREE.TorusGeometry(4.4, 1.55, 10, 18), velvetBowMat);
+      loop.position.set(side * 5.0, 1.2, 0.4);
+      loop.scale.set(1.15, 0.78, 0.65);
+      loop.rotation.z = side * -0.28;
+      bowGroup.add(loop);
+      const ribbonCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 1.2, -0.5, 1.2),
+        new THREE.Vector3(side * 4.5, -7.0, 3.2),
+        new THREE.Vector3(side * 6.8, -14.5, 4.6),
+        new THREE.Vector3(side * 5.6, -21.0, 5.2)
+      ]);
+      const ribbon = new THREE.Mesh(new THREE.TubeGeometry(ribbonCurve, 12, 1.05, 6, false), velvetBowMat);
+      ribbon.scale.set(1.3, 1.0, 0.42);
+      bowGroup.add(ribbon);
+    }
+    treeG.add(bowGroup);
+
+    // 48 Palline natalizie metallizzate lucide
+    const ballMats = [crimsonGlossMat, goldGlossMat, champagneMat];
+    for (let i = 0; i < 48; i++) {
+      const p = i / 47;
+      const a = i * 2.39996 + 0.5;
+      const y = 13 + p * 79;
+      const rad = (21.5 * (1 - p * 0.74) + 1.8) * (0.86 + (i % 3) * 0.08);
       const ball = new THREE.Mesh(
-        new THREE.SphereGeometry(1.65, 8, 8),
-        i % 2 === 0 ? redMat : goldMat
+        new THREE.SphereGeometry(1.3 + (i % 4) * 0.28, 10, 8),
+        ballMats[i % ballMats.length]
       );
       ball.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
       treeG.add(ball);
     }
-    // Fiocco rosso in cima
-    addBox(treeG, 10, 6, 4, 0, 92, 0, redMat, false);
-    // Binario nero sospeso + trenino rosso
-    const track = new THREE.Mesh(new THREE.TorusGeometry(18, 0.7, 8, 24), blackMat);
-    track.rotation.x = Math.PI / 2;
-    track.position.y = 32;
-    treeG.add(track);
-    addBox(treeG, 6, 4, 3.5, 18, 34, 0, redMat, false);
-    // Pacchi regalo alla base
-    addBox(treeG, 8, 7, 8, -12, 3.5, 10, redMat);
-    addBox(treeG, 7, 6, 7, 10, 3, 12, goldMat);
-    addBox(treeG, 6, 9, 6, -4, 4.5, -14, new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
 
-    // Renna luminosa dorata sagomata (4 zampe, corpo, collo, testa, corna)
-    const deer = new THREE.Group();
-    deer.position.set(treePos.x - 26, 0, treePos.z + 8);
-    const deerMat = new THREE.MeshStandardMaterial({
-      color: 0xfde047,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.75,
-      roughness: 0.25,
-      metalness: 0.65
-    });
-    for (const dx of [-2.4, 2.4]) {
-      for (const dz of [-4.5, 4.5]) {
-        addBox(deer, 1.3, 10, 1.3, dx, 5, dz, deerMat, false);
-      }
+    // Binario circolare sospeso con traversine e trenino natalizio multi-vagone (y=64)
+    const trainGroup = new THREE.Group();
+    trainGroup.position.y = 64;
+    const innerRail = new THREE.Mesh(new THREE.TorusGeometry(15.5, 0.42, 6, 36), blackMat);
+    innerRail.rotation.x = Math.PI / 2;
+    trainGroup.add(innerRail);
+    const outerRail = new THREE.Mesh(new THREE.TorusGeometry(17.5, 0.42, 6, 36), blackMat);
+    outerRail.rotation.x = Math.PI / 2;
+    trainGroup.add(outerRail);
+    for (let k = 0; k < 24; k++) {
+      const ta = (k / 24) * Math.PI * 2;
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.35, 0.7), blackMat);
+      tie.position.set(Math.cos(ta) * 16.5, -0.25, Math.sin(ta) * 16.5);
+      tie.rotation.y = -ta;
+      trainGroup.add(tie);
     }
-    addBox(deer, 6.2, 5.2, 12, 0, 11.5, 0, deerMat, false);
-    addBox(deer, 2.6, 8, 2.8, 0, 16.5, -5.2, deerMat, false);
-    addBox(deer, 3.4, 3.2, 5.2, 0, 20.5, -7.2, deerMat, false);
-    addBox(deer, 0.8, 6.5, 0.8, -1.8, 24.5, -6.2, deerMat, false);
-    addBox(deer, 0.8, 6.5, 0.8, 1.8, 24.5, -6.2, deerMat, false);
+    for (let s = 0; s < 4; s++) {
+      const sa = (s / 4) * Math.PI * 2;
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.45, 0.45), blackMat);
+      strut.position.set(Math.cos(sa) * 7.75, -0.3, Math.sin(sa) * 7.75);
+      strut.rotation.y = -sa;
+      trainGroup.add(strut);
+    }
+    // Locomotiva a vapore rossa e nera + 2 vagoncini festivi
+    const locoAngle = 0.2;
+    const loco = new THREE.Group();
+    loco.position.set(Math.cos(locoAngle) * 16.5, 1.8, Math.sin(locoAngle) * 16.5);
+    loco.rotation.y = -locoAngle;
+    const boiler = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 4.4, 10), blackMat);
+    boiler.position.set(0, 0.4, 1.4);
+    boiler.rotation.x = Math.PI / 2;
+    loco.add(boiler);
+    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.45, 2.2, 8), goldGlossMat);
+    chimney.position.set(0, 2.1, 2.8);
+    loco.add(chimney);
+    addBox(loco, 3.2, 3.4, 3.2, 0, 1.1, -1.5, redMat, false);
+    addBox(loco, 1.1, 1.1, 0.5, 0, 0.8, 3.7, champagneMat, false);
+    trainGroup.add(loco);
+    for (const [vOff, vCol] of [[-0.38, goldGlossMat], [-0.74, redMat]]) {
+      const va = locoAngle + vOff;
+      const car = new THREE.Group();
+      car.position.set(Math.cos(va) * 16.5, 1.6, Math.sin(va) * 16.5);
+      car.rotation.y = -va;
+      addBox(car, 3.0, 2.2, 4.6, 0, 0.5, 0, vCol, false);
+      trainGroup.add(car);
+    }
+    treeG.add(trainGroup);
+
+    // 5 Pacchi regalo con nastri incrociati e fiocchetto + 2 shopper alla base
+    const giftSpecs = [
+      [-13, 12, 8.5, 6.5, 8.0, redMat, goldGlossMat],
+      [11, 13, 7.5, 5.5, 7.5, goldGlossMat, redMat],
+      [-5, -14, 7.0, 8.0, 7.0, new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.4 }), champagneMat],
+      [14, -8, 6.5, 5.0, 6.5, new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4 }), goldGlossMat],
+      [-16, -6, 6.0, 5.2, 6.0, velvetBowMat, goldGlossMat]
+    ];
+    for (const [gx, gz, gw, gh, gd, gMat, rMat] of giftSpecs) {
+      const gift = new THREE.Group();
+      gift.position.set(gx, 0, gz);
+      addBox(gift, gw, gh, gd, 0, gh / 2, 0, gMat);
+      addBox(gift, gw + 0.35, gh + 0.35, 1.0, 0, gh / 2, 0, rMat, false);
+      addBox(gift, 1.0, gh + 0.35, gd + 0.35, 0, gh / 2, 0, rMat, false);
+      const topBow = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 6), rMat);
+      topBow.position.y = gh + 0.7;
+      gift.add(topBow);
+      treeG.add(gift);
+    }
+    for (const [sx, sz, sMat] of [[3, 19, redMat], [-19, 4, new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.6 })]]) {
+      const bag = new THREE.Group();
+      bag.position.set(sx, 0, sz);
+      addBox(bag, 5.2, 7.5, 2.8, 0, 3.75, 0, sMat);
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.25, 6, 12, Math.PI), goldGlossMat);
+      handle.position.y = 7.5;
+      bag.add(handle);
+      treeG.add(bag);
+    }
+
+    // Renna luminosa dorata a LED scolpita (GlowingLedReindeer) su tappetino pelliccia bianca
+    const deer = new THREE.Group();
+    deer.name = 'GlowingLedReindeer';
+    deer.position.set(treePos.x - 25, 0, treePos.z + 10);
+    const deerMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.55,
+      roughness: 0.22,
+      metalness: 0.55
+    });
+    const deerRug = new THREE.Mesh(new THREE.CylinderGeometry(9, 10, 0.9, 16), snowMat);
+    deerRug.scale.set(1.0, 1.0, 1.45);
+    deerRug.position.y = 0.45;
+    deer.add(deerRug);
+    // 4 zampe snelle affusolate
+    for (const [lx, lz, rx] of [[-2.3, -4.4, -0.06], [2.3, -4.4, -0.06], [-2.3, 4.4, 0.08], [2.3, 4.4, 0.08]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.45, 11.5, 8), deerMat);
+      leg.position.set(lx, 5.8, lz);
+      leg.rotation.x = rx;
+      deer.add(leg);
+    }
+    // Corpo armonioso raccordato
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 2.7, 11.5, 12), deerMat);
+    torso.rotation.x = Math.PI / 2;
+    torso.position.set(0, 11.6, 0);
+    deer.add(torso);
+    for (const cz of [-5.2, 5.2]) {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(2.85, 10, 8), deerMat);
+      cap.position.set(0, 11.6, cz);
+      deer.add(cap);
+    }
+    // Collo slanciato ricurvo (TubeGeometry) + testa e muso scolpiti
+    const neckCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 12.6, -4.2),
+      new THREE.Vector3(0, 17.5, -5.8),
+      new THREE.Vector3(0, 21.8, -6.2)
+    ]);
+    const neckTube = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 10, 1.65, 8, false), deerMat);
+    deer.add(neckTube);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(2.15, 10, 8), deerMat);
+    head.scale.set(0.9, 0.85, 1.45);
+    head.position.set(0, 22.4, -7.8);
+    deer.add(head);
+    // Orecchie e corna ramificate (TubeGeometry)
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.65, 2.4, 6), deerMat);
+      ear.position.set(side * 1.45, 23.6, -6.2);
+      ear.rotation.z = side * -0.5;
+      deer.add(ear);
+      const antlerMain = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.9, 23.8, -6.4),
+        new THREE.Vector3(side * 2.4, 27.0, -5.8),
+        new THREE.Vector3(side * 3.8, 30.2, -5.4)
+      ]);
+      deer.add(new THREE.Mesh(new THREE.TubeGeometry(antlerMain, 8, 0.34, 6, false), deerMat));
+      const antlerBranch = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 2.1, 26.4, -5.9),
+        new THREE.Vector3(side * 1.4, 28.8, -6.8)
+      ]);
+      deer.add(new THREE.Mesh(new THREE.TubeGeometry(antlerBranch, 6, 0.25, 5, false), deerMat));
+    }
+    const deerHaloTex = getHaloTexture();
+    if (deerHaloTex) {
+      const dSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: deerHaloTex,
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.32,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      dSprite.scale.set(34, 34, 1);
+      dSprite.position.set(0, 14, -2);
+      deer.add(dSprite);
+    }
     christmasGroup.add(deer);
 
-    // Lucine LED Twinkly (#51) — obbedisce a pin51.isOn quando il pin è presente
+    // ~72 Micro-LED Twinkly RGBW (#51) — obbedisce a pin51.isOn quando il pin è presente
     const treeOn = pin51 ? Boolean(pin51.isOn) : true;
     if (treeOn) {
       const tCol = pin51?.colorHex || '#10b981';
-      const ledColors = [tCol, '#fde047', '#ef4444', '#38bdf8'];
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 6;
-        const y = 14 + i * 4.5;
-        const rad = 19 * (1 - i / 19);
+      const ledColors = ['#e879f9', '#fef3c7', '#fbbf24', tCol, '#f472b6'];
+      for (let i = 0; i < 72; i++) {
+        const p = i / 71;
+        const a = i * 2.15 + 0.3;
+        const y = 12 + p * 82;
+        const rad = 22.8 * (1 - p * 0.75) + 1.6;
+        const ledCol = ledColors[i % ledColors.length];
         const led = new THREE.Mesh(
-          new THREE.SphereGeometry(1.1, 6, 6),
+          new THREE.SphereGeometry(0.68, 6, 6),
           new THREE.MeshStandardMaterial({
-            color: ledColors[i % ledColors.length],
-            emissive: ledColors[i % ledColors.length],
-            emissiveIntensity: 1.8
+            color: ledCol,
+            emissive: ledCol,
+            emissiveIntensity: 2.2
           })
         );
         led.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
         treeG.add(led);
       }
-      addPointLightWithHalo(christmasGroup, treePos.x, 54, treePos.z, '#fde68a', 12, 280, 62, 0.36);
+      addPointLightWithHalo(christmasGroup, treePos.x, 56, treePos.z, '#fde68a', 13, 280, 68, 0.38);
     }
     christmasGroup.add(treeG);
 
