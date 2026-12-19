@@ -117,12 +117,13 @@ export function buildRoomFloorMesh(roomDef, dayPhase = 'evening', isSelected = f
 
   const isKitchen = roomDef.id === 'Cucina';
   const isBedroom = roomDef.id === 'Camera da letto';
+  const isDiagTile = isBedroom || roomDef.id === 'Ingresso' || roomDef.id === 'Salone' || roomDef.id === 'Corridoio';
   const tex = isKitchen
     ? createKitchenDiagonalTileTexture(dayPhase)
-    : isBedroom
+    : isDiagTile
       ? createBedroomDiagonalTileTexture(dayPhase)
       : createFloorTexture(roomDef.floorType, dayPhase);
-  const baseFloorColor = (isKitchen || isBedroom)
+  const baseFloorColor = (isKitchen || isDiagTile)
     ? (isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#ffffff'))
     : (isSelected ? new THREE.Color('#dbeafe') : isDimmed ? new THREE.Color('#64748b') : new THREE.Color('#cbd5e1'));
   if (atmosphere && !isDimmed) {
@@ -214,7 +215,15 @@ export function buildWalls3DGroup(showBoxAuto = true, opts = {}) {
 
   for (const op of OPENINGS_3D) {
     if (op.type === 'garage_door' && !showBoxAuto) continue;
-    if (op.type === 'balcony_door' || op.type === 'kitchen_door' || op.type === 'bedroom_window' || op.type === 'bedroom_door') continue;
+    if (
+      op.type === 'balcony_door' ||
+      op.type === 'kitchen_door' ||
+      op.type === 'bedroom_window' ||
+      op.type === 'bedroom_door' ||
+      op.type === 'salone_window' ||
+      op.type === 'salone_recess_door' ||
+      op.type === 'entrance_door'
+    ) continue;
     const p1 = svgToWorld3D(op.x1, op.y1);
     const p2 = svgToWorld3D(op.x2, op.y2);
     const dx = p2.x - p1.x;
@@ -392,7 +401,7 @@ export function applySmartWallCutaway(
     west: !(ux < -0.22)
   };
   for (const s of scenes) {
-    s?.updateWallCutaway?.(sidesVisibility, 'smart');
+    s?.updateWallCutaway?.(sidesVisibility, 'smart', { isForeground, focusRoomId });
   }
 }
 
@@ -681,13 +690,14 @@ export function buildBoxAutoShowroomGroup(pins = []) {
   return group;
 }
 
-export function buildActiveLightsGroup(pins = []) {
+export function buildActiveLightsGroup(pins = [], opts = {}) {
   const group = new THREE.Group();
   const glowTex = createRadialGlowTexture();
   let pointLightsCount = 0;
 
   for (const p of pins) {
     if (!p.isOn || (p.category !== 'light' && p.category !== 'chandelier')) continue;
+    if (Number(p.pin) === 51 && !opts?.christmasDecor3d) continue;
     const pos = svgToWorld3D(Number(p.x) * 10, Number(p.y) * 13.37);
     const hex = p.colorHex || p.lightColor || '#fde047';
     const bri = Math.max(0.15, Math.min(1, (Number(p.brightness) || 80) / 100));
@@ -706,7 +716,10 @@ export function buildActiveLightsGroup(pins = []) {
     disc.position.set(pos.x, 1.8, pos.z);
     group.add(disc);
 
-    const isCustomRoomLight = p.chandelierId === 'cucina' || [1, 3, 4, 29].includes(Number(p.pin));
+    const isCustomRoomLight =
+      p.chandelierId === 'cucina' ||
+      p.chandelierId === 'giunone' ||
+      [1, 3, 4, 18, 20, 21, 23, 25, 26, 27, 29, 51].includes(Number(p.pin));
     if (!isCustomRoomLight && pointLightsCount < 16) {
       const isChand = p.category === 'chandelier';
       const pl = new THREE.PointLight(

@@ -199,7 +199,7 @@ const ARCHITECTURAL_ROOMS = [
     label: 'INGRESSO',
     subLabel: 'Porta Blindata & Accoglienza · 4.5 m²',
     icon: 'fa-door-open',
-    floorType: 'parquet',
+    floorType: 'tile',
     path: 'M 390 665 L 538 665 L 538 768 L 390 768 Z',
     labelX: 464,
     labelY: 742,
@@ -212,7 +212,7 @@ const ARCHITECTURAL_ROOMS = [
     label: 'SALONE',
     subLabel: 'Divano, Cinema TV & Libreria · 28.5 m²',
     icon: 'fa-couch',
-    floorType: 'parquet',
+    floorType: 'tile',
     path: 'M 235 768 L 538 768 L 538 1010 L 640 1010 L 640 1112 L 538 1112 L 538 1222 L 235 1222 Z',
     labelX: 386,
     labelY: 1085,
@@ -2090,7 +2090,7 @@ class FloorplanEngine {
           <path d="M 235 768 L 390 768" />
           <path d="M 235 768 L 235 1222 L 748 1222 L 748 758" />
           <path d="M 538 835 L 538 1010 L 648 1010 M 734 1010 L 748 1010" />
-          <path d="M 640 1010 L 640 1112 L 538 1112 L 538 1222" />
+          <path d="M 640 1010 L 640 1112 L 624 1112 M 558 1112 L 538 1112 L 538 1222" />
         </g>
         <g stroke="${wallFill}" stroke-width="4" stroke-linecap="square" fill="none">
           <path d="M 240 55 L 735 55 L 735 455 L 815 455 L 815 758 L 748 758 L 748 1222 L 235 1222 L 235 768 L 390 768 L 390 492 L 240 492 Z" />
@@ -2113,6 +2113,7 @@ class FloorplanEngine {
           <line x1="750" y1="455" x2="800" y2="455" />
           <line x1="648" y1="1010" x2="734" y2="1010" />
           <line x1="335" y1="1222" x2="485" y2="1222" />
+          <line x1="558" y1="1112" x2="624" y2="1112" />
         </g>
         <g stroke="${doorCol}" stroke-width="1.8" fill="none" opacity="0.85">
           <line x1="462" y1="320" x2="462" y2="265" stroke-width="2.5" />

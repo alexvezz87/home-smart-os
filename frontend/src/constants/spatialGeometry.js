@@ -100,7 +100,7 @@ export const ROOMS_3D_DEFS = [
   {
     id: 'Ingresso',
     shortLabel: 'Ingresso',
-    floorType: 'parquet',
+    floorType: 'tile',
     interactive: true,
     isPertinence: false,
     vertices: [[390, 665], [538, 665], [538, 768], [390, 768]],
@@ -110,7 +110,7 @@ export const ROOMS_3D_DEFS = [
   {
     id: 'Salone',
     shortLabel: 'Salone',
-    floorType: 'parquet',
+    floorType: 'tile',
     interactive: true,
     isPertinence: false,
     vertices: [[235, 768], [538, 768], [538, 1010], [640, 1010], [640, 1112], [538, 1112], [538, 1222], [235, 1222]],
@@ -189,7 +189,8 @@ export const WALL_SEGMENTS_3D = [
   { x1: 538, y1: 1010, x2: 648, y2: 1010, kind: 'interior', height: 138, lowHeight: 44 },
   { x1: 734, y1: 1010, x2: 748, y2: 1010, kind: 'interior', height: 138, lowHeight: 44 },
   { x1: 640, y1: 1010, x2: 640, y2: 1112, kind: 'interior', height: 138, lowHeight: 44 },
-  { x1: 538, y1: 1112, x2: 640, y2: 1112, kind: 'interior', height: 138, lowHeight: 44 },
+  { x1: 538, y1: 1112, x2: 558, y2: 1112, kind: 'exterior', height: 138, lowHeight: 44 },
+  { x1: 624, y1: 1112, x2: 640, y2: 1112, kind: 'exterior', height: 138, lowHeight: 44 },
   { x1: 538, y1: 1112, x2: 538, y2: 1222, kind: 'interior', height: 138, lowHeight: 44 },
 
   // Pertinenza Box Auto (staccata ad Ovest)
@@ -208,7 +209,8 @@ export const OPENINGS_3D = [
   { x1: 750, y1: 455, x2: 800, y2: 455, type: 'window' },
   { x1: 648, y1: 1010, x2: 734, y2: 1010, type: 'balcony_door' },
   { x1: 538, y1: 766, x2: 538, y2: 834, type: 'kitchen_door' },
-  { x1: 335, y1: 1222, x2: 485, y2: 1222, type: 'window' },
+  { x1: 335, y1: 1222, x2: 485, y2: 1222, type: 'salone_window' },
+  { x1: 558, y1: 1112, x2: 624, y2: 1112, type: 'salone_recess_door' },
   { x1: 390, y1: 680, x2: 390, y2: 738, type: 'entrance_door' },
   { x1: 72, y1: 755, x2: 188, y2: 755, type: 'garage_door' }
 ];

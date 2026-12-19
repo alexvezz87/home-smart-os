@@ -25,6 +25,7 @@ const INTERIOR_BLIND_ROOMS = new Set([
 
 const WINDOW_SHAFT_DEFS = [
   { id: 'salone_south', x1: 335, x2: 485, y: 1222, outX: 0, outZ: 1, maxDepth: 140, minX: 240, maxX: 534 },
+  { id: 'salone_recess_south', x1: 558, x2: 624, y: 1112, outX: 0, outZ: 1, maxDepth: 88, minX: 542, maxX: 636 },
   { id: 'cucina_south', x1: 648, x2: 734, y: 1010, outX: 0, outZ: 1, maxDepth: 120, minX: 542, maxX: 744 },
   { id: 'bedroom_north_w', x1: 274, x2: 338, y: 55, outX: 0, outZ: -1, maxDepth: 90, minX: 246, maxX: 522 },
   { id: 'bedroom_north_e', x1: 418, x2: 482, y: 55, outX: 0, outZ: -1, maxDepth: 90, minX: 246, maxX: 522 },

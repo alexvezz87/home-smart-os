@@ -81,6 +81,7 @@ export const useFloorplanStore = defineStore('floorplan', {
     weatherOverride3d: (typeof localStorage !== 'undefined' && ['live', 'clear', 'cloudy', 'rain'].includes(localStorage.getItem('fp_3d_weather_override')))
       ? localStorage.getItem('fp_3d_weather_override')
       : 'live',
+    christmasDecor3d: (typeof localStorage !== 'undefined' && localStorage.getItem('fp_3d_christmas_decor') === 'true'),
     pins: [],
     furnitureItems: [],
     hueScenes: { all: [], byRoom: {} }
@@ -502,6 +503,18 @@ export const useFloorplanStore = defineStore('floorplan', {
       if (typeof window !== 'undefined') {
         window.roomOff?.(roomName || this.selectedRoom);
       }
+    },
+
+    setChristmasDecor3d(enabled) {
+      const next = Boolean(enabled);
+      this.christmasDecor3d = next;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('fp_3d_christmas_decor', next ? 'true' : 'false');
+      }
+    },
+
+    toggleChristmasDecor3d() {
+      this.setChristmasDecor3d(!this.christmasDecor3d);
     }
   }
 });
