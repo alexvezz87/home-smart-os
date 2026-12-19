@@ -65,6 +65,36 @@ function getWalnutTexture() {
   return finalizeTexture(canvas, key, 1, 1, true);
 }
 
+function getAntiqueTableTopTexture() {
+  const key = '__living_antique_table_top__';
+  if (_texCache.has(key)) return _texCache.get(key);
+  const canvas = makeCanvas(256, 128);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#683f22';
+  ctx.fillRect(0, 0, 256, 128);
+  for (let y = 0; y < 128; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? 'rgba(130, 82, 46, 0.30)' : 'rgba(65, 36, 18, 0.28)';
+    ctx.fillRect(0, y, 256, 2);
+  }
+  ctx.strokeStyle = 'rgba(148, 96, 54, 0.20)';
+  ctx.lineWidth = 1.1;
+  for (let i = 8; i < 128; i += 14) {
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.bezierCurveTo(85, i + 4, 170, i - 4, 256, i + 1);
+    ctx.stroke();
+  }
+  // Bordura perimetrale intarsiata scura
+  ctx.strokeStyle = '#3d2211';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, 246, 118);
+  ctx.strokeStyle = 'rgba(176, 137, 76, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(11, 11, 234, 106);
+  return finalizeTexture(canvas, key, 1, 1, false);
+}
+
 function getVelvetTexture() {
   const key = '__living_velvet_v2__';
   if (_texCache.has(key)) return _texCache.get(key);
@@ -1070,26 +1100,225 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
     addBox(group, 6.2, 34, 7, radSal.x - 32 + i * 8, 24, radSal.z, whiteMat);
   }
 
-  // Tavolo antico rettangolare in noce con piano in cristallo (y=39, libero!) + 6 sedie con 4 gambe sottili
+  // Tavolo antico rettangolare in noce intagliato a lira/zampe di leone con cristallo + 6 sedie barocche (2+2+1+1)
   const dTable = svgToWorld3D(386, 1132);
-  addBox(group, 140, 2.2, 70, dTable.x, 39.8, dTable.z, clearGlassMat);
-  addBox(group, 142, 2.2, 72, dTable.x, 38.0, dTable.z, walnutMat);
-  addBox(group, 14, 37, 44, dTable.x - 42, 18.5, dTable.z, walnutMat);
-  addBox(group, 14, 37, 44, dTable.x + 42, 18.5, dTable.z, walnutMat);
-  for (const cxOff of [-44, 0, 44]) {
-    for (const czOff of [-44, 44]) {
-      const ch = new THREE.Group();
-      ch.position.set(dTable.x + cxOff, 0, dTable.z + czOff);
-      addBox(ch, 20, 3.2, 20, 0, 22, 0, walnutMat);
-      for (const lx of [-8, 8]) {
-        for (const lz of [-8, 8]) {
-          addBox(ch, 2.4, 22, 2.4, lx, 11, lz, darkWoodMat);
-        }
+  const tableGroup = new THREE.Group();
+  tableGroup.name = 'AntiqueCarvedDiningTable';
+  tableGroup.position.set(dTable.x, 0, dTable.z);
+
+  const tableTopMat = new THREE.MeshStandardMaterial({
+    map: getAntiqueTableTopTexture(),
+    color: 0xffffff,
+    roughness: 0.42,
+    metalness: 0.04
+  });
+  const tableGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xdff6ff,
+    roughness: 0.05,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.24
+  });
+  const tableGlassEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x6ee7b7,
+    roughness: 0.15,
+    transparent: true,
+    opacity: 0.45
+  });
+  const darkLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2419,
+    roughness: 0.44,
+    metalness: 0.08
+  });
+  const brassStudMat = new THREE.MeshStandardMaterial({
+    color: 0xb0894c,
+    roughness: 0.35,
+    metalness: 0.78
+  });
+
+  // Grembiule sottopiano (apron), piano massello intarsiato e lastra in cristallo con filo verde-acqua
+  addBox(tableGroup, 124, 4.4, 54, 0, 34.4, 0, walnutMat);
+  addBox(tableGroup, 140, 2.6, 70, 0, 37.8, 0, tableTopMat);
+  addBox(tableGroup, 141, 1.1, 71, 0, 39.7, 0, tableGlassMat, false);
+  // Filo perimetrale effetto bordo vetro
+  addBox(tableGroup, 141.4, 0.7, 0.6, 0, 39.7, -35.5, tableGlassEdgeMat, false);
+  addBox(tableGroup, 141.4, 0.7, 0.6, 0, 39.7, 35.5, tableGlassEdgeMat, false);
+  addBox(tableGroup, 0.6, 0.7, 71.4, -70.5, 39.7, 0, tableGlassEdgeMat, false);
+  addBox(tableGroup, 0.6, 0.7, 71.4, 70.5, 39.7, 0, tableGlassEdgeMat, false);
+
+  // Forma a doppia voluta a lira barocca per i 2 basamenti (ExtrudeGeometry)
+  const lyreShape = new THREE.Shape();
+  lyreShape.moveTo(-21, 0);
+  lyreShape.bezierCurveTo(-24, 8, -10, 12, -14, 21);
+  lyreShape.bezierCurveTo(-18, 26, -12, 28, -9, 28);
+  lyreShape.lineTo(9, 28);
+  lyreShape.bezierCurveTo(12, 28, 18, 26, 14, 21);
+  lyreShape.bezierCurveTo(10, 12, 24, 8, 21, 0);
+  lyreShape.closePath();
+  const lyreGeom = new THREE.ExtrudeGeometry(lyreShape, {
+    depth: 9.5,
+    bevelEnabled: true,
+    bevelThickness: 0.9,
+    bevelSize: 0.7,
+    bevelSegments: 2
+  });
+  lyreGeom.center();
+
+  for (const px of [-40, 40]) {
+    const ped = new THREE.Group();
+    ped.position.set(px, 0, 0);
+    // Slitta inferiore sagomata lungo Z
+    addBox(ped, 11, 4.0, 56, 0, 4.8, 0, walnutMat);
+    // 2 Zampe di leone scolpite (avanti e dietro)
+    for (const pz of [-26.5, 26.5]) {
+      const claw = new THREE.Mesh(new THREE.SphereGeometry(3.4, 10, 8), darkWoodMat);
+      claw.scale.set(1.25, 0.75, 1.45);
+      claw.position.set(0, 2.2, pz);
+      ped.add(claw);
+      // 3 artigli scanalati
+      for (const tx of [-2.0, 0, 2.0]) {
+        const toe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.6, 2.4), walnutMat);
+        toe.position.set(tx, 1.1, pz + (pz > 0 ? 2.8 : -2.8));
+        ped.add(toe);
       }
-      addBox(ch, 18, 25, 2.8, 0, 34.5, czOff < 0 ? -9 : 9, walnutMat);
-      group.add(ch);
     }
+    // Corpo centrale a lira barocca ruotato per svilupparsi lungo Z
+    const lyreMesh = new THREE.Mesh(lyreGeom, walnutMat);
+    lyreMesh.rotation.y = Math.PI / 2;
+    lyreMesh.position.y = 20.5;
+    lyreMesh.castShadow = true;
+    lyreMesh.receiveShadow = true;
+    ped.add(lyreMesh);
+    // Medaglione/intaglio centrale in rilievo su entrambi i fianchi
+    for (const sideX of [-5.8, 5.8]) {
+      const med = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.4, 1.6, 12), darkWoodMat);
+      med.rotation.z = Math.PI / 2;
+      med.position.set(sideX, 20.5, 0);
+      ped.add(med);
+    }
+    tableGroup.add(ped);
   }
+  // Traversa centrale inferiore sagomata (stretcher beam) con 2 rosoni intagliati
+  addBox(tableGroup, 82, 4.2, 6.5, 0, 9.5, 0, walnutMat);
+  for (const rz of [-3.6, 3.6]) {
+    const ros = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 1.2, 12), darkWoodMat);
+    ros.rotation.x = Math.PI / 2;
+    ros.position.set(0, 9.5, rz);
+    tableGroup.add(ros);
+  }
+  group.add(tableGroup);
+
+  // Geometrie condivise per le 6 sedie barocche intagliate
+  const chairFrontLegProfile = [
+    new THREE.Vector2(0.8, 0),
+    new THREE.Vector2(1.25, 2.2),
+    new THREE.Vector2(0.9, 5.0),
+    new THREE.Vector2(1.35, 8.2),
+    new THREE.Vector2(0.95, 11.4),
+    new THREE.Vector2(1.45, 15.2),
+    new THREE.Vector2(1.15, 18.8),
+    new THREE.Vector2(1.35, 21.0)
+  ];
+  const chairFrontLegGeom = new THREE.LatheGeometry(chairFrontLegProfile, 12);
+
+  // Cimasa superiore barocca ondulata a volute (ExtrudeGeometry)
+  const crestShape = new THREE.Shape();
+  crestShape.moveTo(-8.8, 0);
+  crestShape.bezierCurveTo(-6.2, 2.6, -3.2, 0.8, 0, 4.2);
+  crestShape.bezierCurveTo(3.2, 0.8, 6.2, 2.6, 8.8, 0);
+  crestShape.lineTo(8.8, -4.2);
+  crestShape.bezierCurveTo(5.6, -2.2, 2.8, -5.0, 0, -2.8);
+  crestShape.bezierCurveTo(-2.8, -5.0, -5.6, -2.2, -8.8, -4.2);
+  crestShape.closePath();
+  const crestGeom = new THREE.ExtrudeGeometry(crestShape, {
+    depth: 1.8,
+    bevelEnabled: true,
+    bevelThickness: 0.35,
+    bevelSize: 0.25,
+    bevelSegments: 2
+  });
+  crestGeom.center();
+
+  // Fascia inferiore sagomata dello schienale
+  const lowerSplatShape = new THREE.Shape();
+  lowerSplatShape.moveTo(-8.8, 0);
+  lowerSplatShape.bezierCurveTo(-4.8, 1.8, 4.8, 1.8, 8.8, 0);
+  lowerSplatShape.lineTo(8.8, -3.6);
+  lowerSplatShape.bezierCurveTo(4.6, -1.8, -4.6, -1.8, -8.8, -3.6);
+  lowerSplatShape.closePath();
+  const lowerSplatGeom = new THREE.ExtrudeGeometry(lowerSplatShape, {
+    depth: 1.5,
+    bevelEnabled: true,
+    bevelThickness: 0.25,
+    bevelSize: 0.2,
+    bevelSegments: 1
+  });
+  lowerSplatGeom.center();
+
+  function buildAntiqueCarvedChair(cx, cz, rotY) {
+    const ch = new THREE.Group();
+    ch.position.set(cx, 0, cz);
+    ch.rotation.y = rotY;
+
+    // 2 gambe anteriori tornite (z = +8.2)
+    for (const lx of [-8.2, 8.2]) {
+      const fLeg = new THREE.Mesh(chairFrontLegGeom, walnutMat);
+      fLeg.position.set(lx, 0, 8.2);
+      fLeg.castShadow = true;
+      ch.add(fLeg);
+    }
+    // 2 gambe posteriori continue fino alla cima dello schienale (z = -8.6)
+    for (const lx of [-8.5, 8.5]) {
+      addBox(ch, 2.3, 52, 2.5, lx, 26, -8.6, walnutMat);
+      // Pinnacolo/ricciolo scolpito in cima
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(1.45, 8, 8), darkWoodMat);
+      finial.scale.set(1.0, 1.4, 1.0);
+      finial.position.set(lx, 53.0, -8.6);
+      ch.add(finial);
+    }
+    // Traverse inferiori di rinforzo (H-stretcher, y=7)
+    addBox(ch, 1.5, 1.5, 17, -8.2, 7, 0, darkWoodMat, false);
+    addBox(ch, 1.5, 1.5, 17, 8.2, 7, 0, darkWoodMat, false);
+    addBox(ch, 16.5, 1.6, 1.8, 0, 7, 0, walnutMat, false);
+    addBox(ch, 16.5, 1.5, 1.5, 0, 7, 8.2, darkWoodMat, false);
+
+    // Fascia legno sotto seduta + seduta imbottita bombata in pelle cioccolato
+    addBox(ch, 19.8, 2.4, 19.8, 0, 20.6, 0, walnutMat);
+    addBox(ch, 19.5, 2.6, 19.5, 0, 22.8, 0, darkLeatherMat);
+    addBox(ch, 16.5, 1.0, 16.5, 0, 24.3, 0, darkLeatherMat, false);
+
+    // Borchie in ottone antico lungo bordo anteriore e lati
+    for (let i = -3; i <= 3; i++) {
+      const stud = new THREE.Mesh(new THREE.SphereGeometry(0.42, 6, 6), brassStudMat);
+      stud.position.set(i * 2.5, 22.6, 9.8);
+      ch.add(stud);
+    }
+    for (const sx of [-9.8, 9.8]) {
+      for (let i = -2; i <= 2; i++) {
+        const stud = new THREE.Mesh(new THREE.SphereGeometry(0.42, 6, 6), brassStudMat);
+        stud.position.set(sx, 22.6, i * 3.1);
+        ch.add(stud);
+      }
+    }
+
+    // Schienale alto aperto a 2 traverse barocche sagomate (z = -8.6)
+    const lowerBar = new THREE.Mesh(lowerSplatGeom, walnutMat);
+    lowerBar.position.set(0, 34.0, -8.6);
+    ch.add(lowerBar);
+    const upperCrest = new THREE.Mesh(crestGeom, walnutMat);
+    upperCrest.position.set(0, 47.0, -8.6);
+    ch.add(upperCrest);
+
+    group.add(ch);
+  }
+
+  // Disposizione reale: 2 Nord + 2 Sud + 1 Capotavola Ovest + 1 Capotavola Est
+  buildAntiqueCarvedChair(dTable.x - 28, dTable.z - 44, 0);
+  buildAntiqueCarvedChair(dTable.x + 28, dTable.z - 44, 0);
+  buildAntiqueCarvedChair(dTable.x - 28, dTable.z + 44, Math.PI);
+  buildAntiqueCarvedChair(dTable.x + 28, dTable.z + 44, Math.PI);
+  buildAntiqueCarvedChair(dTable.x - 80, dTable.z, Math.PI / 2);
+  buildAntiqueCarvedChair(dTable.x + 80, dTable.z, -Math.PI / 2);
 
   // Vetrina bianca Sud-Est a 2 colonne (h=108, cassettoni inferiori maniglie oro, vani a giorno, ante vetro con libri)
   const vetSE = svgToWorld3D(521, 1166);
