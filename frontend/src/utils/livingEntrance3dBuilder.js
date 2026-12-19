@@ -43,18 +43,18 @@ function getHaloTexture() {
 }
 
 function getWalnutTexture() {
-  const key = '__living_walnut__';
+  const key = '__living_walnut_v2__';
   if (_texCache.has(key)) return _texCache.get(key);
   const canvas = makeCanvas(128, 256);
   if (!canvas) return null;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#3b2416';
+  ctx.fillStyle = '#6b4226';
   ctx.fillRect(0, 0, 128, 256);
   for (let x = 0; x < 128; x += 4) {
-    ctx.fillStyle = x % 8 === 0 ? 'rgba(84, 52, 30, 0.35)' : 'rgba(28, 15, 9, 0.30)';
+    ctx.fillStyle = x % 8 === 0 ? 'rgba(125, 80, 48, 0.36)' : 'rgba(82, 48, 24, 0.34)';
     ctx.fillRect(x, 0, 3, 256);
   }
-  ctx.strokeStyle = 'rgba(110, 68, 38, 0.22)';
+  ctx.strokeStyle = 'rgba(148, 98, 58, 0.24)';
   ctx.lineWidth = 1.2;
   for (let i = 10; i < 128; i += 18) {
     ctx.beginPath();
@@ -66,15 +66,25 @@ function getWalnutTexture() {
 }
 
 function getVelvetTexture() {
-  const key = '__living_velvet__';
+  const key = '__living_velvet_v2__';
   if (_texCache.has(key)) return _texCache.get(key);
   const canvas = makeCanvas(128, 128);
   if (!canvas) return null;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#172554';
+  ctx.fillStyle = '#243e73';
   ctx.fillRect(0, 0, 128, 128);
+  // Sfumature morbide del pelo di velluto blu navy reale
+  for (let i = 0; i < 24; i++) {
+    const cx = (i * 47) % 128;
+    const cy = (i * 71) % 128;
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 28);
+    grad.addColorStop(0, i % 2 === 0 ? 'rgba(49, 81, 143, 0.34)' : 'rgba(29, 51, 95, 0.32)');
+    grad.addColorStop(1, 'rgba(36, 62, 115, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
   for (let y = 0; y < 128; y += 2) {
-    ctx.fillStyle = y % 4 === 0 ? 'rgba(59, 130, 246, 0.08)' : 'rgba(15, 23, 42, 0.14)';
+    ctx.fillStyle = y % 4 === 0 ? 'rgba(110, 148, 214, 0.08)' : 'rgba(19, 36, 71, 0.10)';
     ctx.fillRect(0, y, 128, 1);
   }
   return finalizeTexture(canvas, key, 2, 2, true);
@@ -418,7 +428,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   const tealWallMat = new THREE.MeshStandardMaterial({ color: 0x0a4c56, roughness: 0.86 });
   const warmWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf3f1eb, roughness: 0.88 });
   const walnutTex = getWalnutTexture();
-  const walnutMat = new THREE.MeshStandardMaterial({ map: walnutTex, color: 0x5c3a21, roughness: 0.58 });
+  const walnutMat = new THREE.MeshStandardMaterial({ map: walnutTex, color: 0xffffff, roughness: 0.56 });
   const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x2a1a12, roughness: 0.62 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 });
   const pvcMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35 });
@@ -427,7 +437,18 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.32, metalness: 0.78 });
   const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x453226, roughness: 0.48, metalness: 0.45 });
   const ivyMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.86 });
-  const navyVelvetMat = new THREE.MeshStandardMaterial({ map: getVelvetTexture(), color: 0x172554, roughness: 0.92 });
+  const navyVelvetMat = new THREE.MeshStandardMaterial({
+    map: getVelvetTexture(),
+    color: 0xffffff,
+    roughness: 0.80,
+    metalness: 0.04,
+    emissive: 0x0b1730,
+    emissiveIntensity: 0.16
+  });
+  const navySeamMat = new THREE.MeshStandardMaterial({
+    color: 0x132447,
+    roughness: 0.90
+  });
   const glassMat = new THREE.MeshStandardMaterial({
     color: atm?.windowGlassColor ?? 0xbae6fd,
     emissive: atm?.windowGlassEmissive ?? 0x0284c7,
@@ -883,13 +904,81 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
     280
   );
 
-  // Divano ad L velluto blu navy (proporzioni seduta h=22, schienale h=44)
+  // Divano ad L modulare in velluto blu navy (piedini cromati, cuscini bombati, schienali + poggiatesta distinti)
   const sofaW = svgToWorld3D(275, 899);
-  addBox(group, 66, 22, 166, sofaW.x, 11, sofaW.z, navyVelvetMat);
-  addBox(group, 14, 44, 166, sofaW.x - 26, 22, sofaW.z, navyVelvetMat);
   const sofaN = svgToWorld3D(308, 839);
-  addBox(group, 132, 22, 62, sofaN.x, 11, sofaN.z, navyVelvetMat);
-  addBox(group, 132, 44, 14, sofaN.x, 22, sofaN.z - 24, navyVelvetMat);
+  const sofaGroup = new THREE.Group();
+  sofaGroup.name = 'NavyVelvetSofaL';
+
+  // Scocca inferiore ala Ovest (3 posti + angolo) e penisola Nord
+  addBox(sofaGroup, 64, 8, 164, sofaW.x, 7.5, sofaW.z, navySeamMat);
+  addBox(sofaGroup, 130, 8, 60, sofaN.x, 7.5, sofaN.z, navySeamMat);
+
+  // Piedini cromati sottili agli angoli
+  const footPositions = [
+    [sofaW.x - 29, sofaW.z + 79],
+    [sofaW.x + 29, sofaW.z + 79],
+    [sofaW.x - 29, sofaW.z - 79],
+    [sofaN.x + 62, sofaN.z - 27],
+    [sofaN.x + 62, sofaN.z + 27]
+  ];
+  for (const [fx, fz] of footPositions) {
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.1, 3.5, 10), silverMat);
+    foot.position.set(fx, 1.75, fz);
+    sofaGroup.add(foot);
+  }
+
+  // Bracciolo Sud imbottito arrotondato
+  addBox(sofaGroup, 64, 22, 13, sofaW.x, 14.5, sofaW.z + 75.5, navyVelvetMat);
+  const armRoll = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 64, 14), navyVelvetMat);
+  armRoll.rotation.z = Math.PI / 2;
+  armRoll.position.set(sofaW.x, 25.5, sofaW.z + 75.5);
+  sofaGroup.add(armRoll);
+
+  // Cuscini seduta individuali bombati lungo parete Ovest (3 moduli + angolo)
+  const westSeatZs = [sofaW.z + 49, sofaW.z + 9, sofaW.z - 31];
+  for (const sz of westSeatZs) {
+    addBox(sofaGroup, 49, 10, 38, sofaW.x + 6.5, 16.5, sz, navyVelvetMat);
+    addBox(sofaGroup, 45, 2.2, 34, sofaW.x + 6.5, 21.8, sz, navyVelvetMat, false);
+    // Cucitura leggera
+    addBox(sofaGroup, 44, 0.5, 0.8, sofaW.x + 6.5, 23.0, sz, navySeamMat, false);
+  }
+  // Modulo angolare + 2 moduli ampi penisola Nord
+  addBox(sofaGroup, 50, 10, 44, sofaN.x - 28, 16.5, sofaN.z + 6, navyVelvetMat);
+  addBox(sofaGroup, 46, 2.2, 40, sofaN.x - 28, 21.8, sofaN.z + 6, navyVelvetMat, false);
+  for (const sx of [sofaN.x + 11, sofaN.x + 48]) {
+    addBox(sofaGroup, 35.5, 10, 48, sx, 16.5, sofaN.z + 6, navyVelvetMat);
+    addBox(sofaGroup, 32.5, 2.2, 44, sx, 21.8, sofaN.z + 6, navyVelvetMat, false);
+    addBox(sofaGroup, 0.8, 0.5, 42, sx, 23.0, sofaN.z + 6, navySeamMat, false);
+  }
+
+  // Schienali individuali inclinati + poggiatesta reclinabili distinti (parete Ovest)
+  for (const bz of [...westSeatZs, sofaW.z - 64]) {
+    const back = new THREE.Mesh(new THREE.BoxGeometry(13, 19, 36.5), navyVelvetMat);
+    back.position.set(sofaW.x - 23.5, 22, bz);
+    back.rotation.z = 0.08;
+    back.castShadow = true;
+    sofaGroup.add(back);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(9.5, 8.5, 34), navyVelvetMat);
+    head.position.set(sofaW.x - 25.5, 36.5, bz);
+    head.rotation.z = 0.16;
+    head.castShadow = true;
+    sofaGroup.add(head);
+  }
+  // Schienali individuali inclinati + poggiatesta reclinabili distinti (penisola Nord)
+  for (const bx of [sofaN.x + 11, sofaN.x + 48]) {
+    const back = new THREE.Mesh(new THREE.BoxGeometry(34.5, 19, 13), navyVelvetMat);
+    back.position.set(bx, 22, sofaN.z - 22.5);
+    back.rotation.x = -0.08;
+    back.castShadow = true;
+    sofaGroup.add(back);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(32, 8.5, 9.5), navyVelvetMat);
+    head.position.set(bx, 36.5, sofaN.z - 24.5);
+    head.rotation.x = -0.16;
+    head.castShadow = true;
+    sofaGroup.add(head);
+  }
+  group.add(sofaGroup);
 
   // Tavolino rotondo marmo/vetro nero mosaico
   const cTable = svgToWorld3D(356, 928);
@@ -902,12 +991,28 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   addBox(group, 32, 25, 2.8, cTable.x, 12.5, cTable.z, blackMat);
   addBox(group, 2.8, 25, 32, cTable.x, 12.5, cTable.z, blackMat);
 
-  // Pouf rotondo blu navy
+  // Pouf rotondo/ovale in velluto blu navy con bordo superiore arrotondato e piedini bassi
   const pouf = svgToWorld3D(336, 992);
-  const poufMesh = new THREE.Mesh(new THREE.CylinderGeometry(18, 17, 24, 20), navyVelvetMat);
-  poufMesh.position.set(pouf.x, 12, pouf.z);
-  poufMesh.castShadow = true;
-  group.add(poufMesh);
+  const poufGroup = new THREE.Group();
+  poufGroup.position.set(pouf.x, 0, pouf.z);
+  const poufBody = new THREE.Mesh(new THREE.CylinderGeometry(18, 17, 20, 24), navyVelvetMat);
+  poufBody.position.y = 12;
+  poufBody.castShadow = true;
+  poufGroup.add(poufBody);
+  const poufRim = new THREE.Mesh(new THREE.TorusGeometry(15.2, 3.0, 12, 28), navyVelvetMat);
+  poufRim.rotation.x = Math.PI / 2;
+  poufRim.position.y = 21.5;
+  poufGroup.add(poufRim);
+  const poufCap = new THREE.Mesh(new THREE.CylinderGeometry(15.5, 16.5, 3.0, 24), navyVelvetMat);
+  poufCap.position.y = 22.8;
+  poufGroup.add(poufCap);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const pf = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.0, 2.2, 8), silverMat);
+    pf.position.set(Math.cos(a) * 12, 1.1, Math.sin(a) * 12);
+    poufGroup.add(pf);
+  }
+  group.add(poufGroup);
 
   // Tavolino piccolo tondo nero 2 ripiani
   const sTable = svgToWorld3D(258, 998);
@@ -1016,51 +1121,221 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
   vt2.position.set(vetSE.x, 116, vetSE.z + 18);
   group.add(vt2);
 
-  // Centro Soffitto — Lampadario Giunone (Pin #21, Murano Rezzonico 6 Luci)
+  // Centro Soffitto — Lampadario Giunone (Pin #21, Murano Rezzonico a 6 Bracci)
   const giuPos = svgToWorld3D(386, 965);
   const giu = new THREE.Group();
+  giu.name = 'GiunoneMuranoRezzonico';
   giu.position.set(giuPos.x, 0, giuPos.z);
-  const milkyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.05 });
-  const smokeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.3 });
-  const chain = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 24, 8), silverMat);
-  chain.position.y = 125;
-  giu.add(chain);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(5, 7, 26, 12), milkyMat);
-  stem.position.y = 104;
-  giu.add(stem);
+
   const bulbsMeta = Array.isArray(pin21?.hueBulbs) ? pin21.hueBulbs : [];
   let litCount = 0;
   let briSum = 0;
   const giuColor = pin21?.colorHex || '#fde047';
+  const bulbStates = [];
   for (let i = 0; i < 6; i++) {
-    const angle = (i / 6) * Math.PI * 2;
-    const armX = Math.cos(angle) * 24;
-    const armZ = Math.sin(angle) * 24;
     const bMeta = bulbsMeta[i];
     const bOn = bMeta ? Boolean(bMeta.isOn) : Boolean(pin21?.isOn);
     const bCol = bMeta?.colorHex || giuColor;
+    const bBri = Math.max(0.2, Math.min(1, (Number(bMeta?.brightness ?? pin21?.brightness) || 85) / 100));
     if (bOn) {
       litCount += 1;
-      briSum += Math.max(0.2, Math.min(1, (Number(bMeta?.brightness ?? pin21?.brightness) || 85) / 100));
+      briSum += bBri;
     }
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(24, 2.2, 2.2), milkyMat);
-    arm.position.set(armX / 2, 100, armZ / 2);
-    arm.rotation.y = -angle;
-    giu.add(arm);
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 2.2, 4, 10), smokeMat);
-    cup.position.set(armX, 102, armZ);
-    giu.add(cup);
+    bulbStates.push({ bOn, bCol, bBri });
+  }
+
+  const milkyMat = new THREE.MeshStandardMaterial({
+    color: 0xfaf8f2,
+    roughness: 0.18,
+    metalness: 0.06,
+    emissive: litCount > 0 ? new THREE.Color(giuColor) : new THREE.Color(0x000000),
+    emissiveIntensity: litCount > 0 ? 0.22 : 0
+  });
+  const smokeGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x2b323c,
+    roughness: 0.22,
+    metalness: 0.35
+  });
+
+  // Rosone a soffitto con bordino fumé e astina cromata corta
+  const canopyCup = new THREE.Mesh(
+    new THREE.SphereGeometry(5.6, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+    milkyMat
+  );
+  canopyCup.position.y = 136.8;
+  giu.add(canopyCup);
+  const canopyRim = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.7, 8, 20), smokeGlassMat);
+  canopyRim.rotation.x = Math.PI / 2;
+  canopyRim.position.y = 136.6;
+  giu.add(canopyRim);
+  const stemRod = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 7.5, 10), silverMat);
+  stemRod.position.y = 130.5;
+  giu.add(stemRod);
+
+  // Fusto centrale tornito Rezzonico (LatheGeometry, y=85..128)
+  const stemProfile = [
+    new THREE.Vector2(0.4, 85.0),
+    new THREE.Vector2(2.6, 87.2),
+    new THREE.Vector2(4.4, 89.6),
+    new THREE.Vector2(2.2, 92.2),
+    new THREE.Vector2(5.4, 94.8),
+    new THREE.Vector2(7.8, 99.5),
+    new THREE.Vector2(6.8, 103.5),
+    new THREE.Vector2(3.6, 106.5),
+    new THREE.Vector2(2.6, 111.5),
+    new THREE.Vector2(4.2, 116.5),
+    new THREE.Vector2(2.4, 121.5),
+    new THREE.Vector2(4.8, 124.8),
+    new THREE.Vector2(3.6, 127.0),
+    new THREE.Vector2(0.8, 128.0)
+  ];
+  const stemLathe = new THREE.Mesh(new THREE.LatheGeometry(stemProfile, 22), milkyMat);
+  giu.add(stemLathe);
+
+  // Corona superiore a punte fumé (8 punte inclinate)
+  for (let c = 0; c < 8; c++) {
+    const ca = (c / 8) * Math.PI * 2;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(1.15, 3.8, 6), smokeGlassMat);
+    tip.position.set(Math.cos(ca) * 4.7, 127.3, Math.sin(ca) * 4.7);
+    tip.rotation.z = -Math.cos(ca) * 0.45;
+    tip.rotation.x = Math.sin(ca) * 0.45;
+    giu.add(tip);
+  }
+  // Collari smerlati fumé su coppa centrale e nodo inferiore
+  for (const [ry, rr, rt] of [[103.8, 7.1, 0.75], [95.0, 5.6, 0.65], [89.6, 4.6, 0.65]]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, rt, 8, 22), smokeGlassMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = ry;
+    giu.add(ring);
+  }
+  // Campanella pendente centrale inferiore
+  const centerDrop = new THREE.Mesh(new THREE.ConeGeometry(2.1, 4.8, 10), smokeGlassMat);
+  centerDrop.position.y = 82.6;
+  giu.add(centerDrop);
+
+  // Profilo condiviso delle 6 coppe bianche bobèche (LatheGeometry)
+  const bobecheProfile = [
+    new THREE.Vector2(1.5, 0),
+    new THREE.Vector2(2.6, 0.6),
+    new THREE.Vector2(4.4, 2.2),
+    new THREE.Vector2(5.9, 4.4),
+    new THREE.Vector2(6.2, 6.0),
+    new THREE.Vector2(5.6, 6.2),
+    new THREE.Vector2(4.8, 4.6),
+    new THREE.Vector2(2.2, 1.4),
+    new THREE.Vector2(0.8, 1.0)
+  ];
+  const bobecheGeom = new THREE.LatheGeometry(bobecheProfile, 18);
+
+  // 6 Bracci ricurvi a S in vetro lattimo + bossole/campanelle fumé + bobèche + lampadine a oliva
+  for (let i = 0; i < 6; i++) {
+    const angle = (i / 6) * Math.PI * 2;
+    const armHolder = new THREE.Group();
+    armHolder.rotation.y = -angle;
+
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(4.5, 99.0, 0),
+      new THREE.Vector3(12.0, 93.5, 0),
+      new THREE.Vector3(19.5, 96.0, 0),
+      new THREE.Vector3(23.0, 104.0, 0)
+    ]);
+    const armTube = new THREE.Mesh(new THREE.TubeGeometry(armCurve, 16, 1.45, 8, false), milkyMat);
+    armHolder.add(armTube);
+
+    // 3 anellini bossole fumé lungo il braccio
+    for (const t of [0.22, 0.52, 0.80]) {
+      const pt = armCurve.getPoint(t);
+      const tang = armCurve.getTangent(t);
+      const boss = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.38, 6, 12), smokeGlassMat);
+      boss.position.copy(pt);
+      boss.rotation.y = Math.PI / 2;
+      boss.rotation.x = Math.atan2(tang.y, tang.x) * 0.4;
+      armHolder.add(boss);
+    }
+
+    // 2 campanelle pendenti fumé sotto la curva
+    const drop1 = new THREE.Mesh(new THREE.ConeGeometry(1.25, 3.2, 8), smokeGlassMat);
+    drop1.position.set(12.5, 89.5, 0);
+    armHolder.add(drop1);
+    const drop2 = new THREE.Mesh(new THREE.ConeGeometry(1.15, 2.8, 8), smokeGlassMat);
+    drop2.position.set(19.6, 92.0, 0);
+    armHolder.add(drop2);
+
+    const { bOn, bCol, bBri } = bulbStates[i];
+    const bobMat = new THREE.MeshStandardMaterial({
+      color: 0xfaf8f2,
+      roughness: 0.16,
+      metalness: 0.05,
+      emissive: bOn ? new THREE.Color(bCol) : new THREE.Color(0x000000),
+      emissiveIntensity: bOn ? (0.28 + bBri * 0.25) : 0
+    });
+    const bob = new THREE.Mesh(bobecheGeom, bobMat);
+    bob.position.set(23.0, 104.0, 0);
+    armHolder.add(bob);
+
+    // Bordo superiore smerlato fumé + anello inferiore fumé della coppa
+    const bobTopRim = new THREE.Mesh(new THREE.TorusGeometry(6.1, 0.55, 8, 20), smokeGlassMat);
+    bobTopRim.rotation.x = Math.PI / 2;
+    bobTopRim.position.set(23.0, 110.1, 0);
+    armHolder.add(bobTopRim);
+    const bobLowRim = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.42, 6, 14), smokeGlassMat);
+    bobLowRim.rotation.x = Math.PI / 2;
+    bobLowRim.position.set(23.0, 104.3, 0);
+    armHolder.add(bobLowRim);
+
+    // Lampadina a oliva/fiamma verticale
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(2.6, 10, 8),
+      new THREE.SphereGeometry(2.0, 12, 10),
       new THREE.MeshStandardMaterial({
-        color: bOn ? bCol : 0xe2e8f0,
+        color: bOn ? bCol : 0xf1f5f9,
         emissive: bOn ? bCol : 0x000000,
-        emissiveIntensity: bOn ? 1.8 : 0
+        emissiveIntensity: bOn ? (1.6 + bBri * 0.8) : 0,
+        roughness: 0.2
       })
     );
-    bulb.position.set(armX, 106, armZ);
-    giu.add(bulb);
+    bulb.scale.set(0.85, 1.9, 0.85);
+    bulb.position.set(23.0, 112.5, 0);
+    armHolder.add(bulb);
+
+    giu.add(armHolder);
+
+    // Stelo superiore tra i bracci con foglia d'acanto o rosetta floreale fumé
+    const decoHolder = new THREE.Group();
+    decoHolder.rotation.y = -(angle + Math.PI / 6);
+    const stemCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(2.8, 106.0, 0),
+      new THREE.Vector3(9.0, 112.0, 0),
+      new THREE.Vector3(13.5, 119.5, 0)
+    ]);
+    const decoStem = new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 10, 0.55, 6, false), milkyMat);
+    decoHolder.add(decoStem);
+    if (i % 2 === 0) {
+      // Foglia d'acanto arcuata in vetro fumé
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(3.2, 8, 6), smokeGlassMat);
+      leaf.scale.set(1.5, 0.45, 0.85);
+      leaf.position.set(14.5, 120.5, 0);
+      leaf.rotation.z = -0.5;
+      decoHolder.add(leaf);
+    } else {
+      // Rosetta floreale a 5 petali fumé
+      for (let p = 0; p < 5; p++) {
+        const pa = (p / 5) * Math.PI * 2;
+        const pet = new THREE.Mesh(new THREE.SphereGeometry(1.15, 7, 6), smokeGlassMat);
+        pet.scale.set(1.2, 0.4, 0.9);
+        pet.position.set(13.8 + Math.cos(pa) * 1.4, 120.2 + Math.sin(pa) * 1.2, Math.sin(pa) * 0.5);
+        decoHolder.add(pet);
+      }
+    }
+    if (i % 2 === 0) {
+      // 3 foglie d'acanto ricadenti attorno alla coppa centrale
+      const lowLeaf = new THREE.Mesh(new THREE.ConeGeometry(1.8, 7.5, 7), smokeGlassMat);
+      lowLeaf.position.set(8.8, 98.0, 0);
+      lowLeaf.rotation.z = -0.55;
+      decoHolder.add(lowLeaf);
+    }
+    giu.add(decoHolder);
   }
+
   if (litCount > 0) {
     const avgBri = briSum / litCount;
     const factor = litCount / 6;
