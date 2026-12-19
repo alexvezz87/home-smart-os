@@ -1710,7 +1710,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
           opacity: +(0.08 + bri * 0.72).toFixed(2),
           blending: THREE.AdditiveBlending,
           depthWrite: false,
-          side: THREE.DoubleSide
+          side: THREE.FrontSide
         });
         const washW = 68 + bri * 58;
         const washH = 58 + bri * 44;
@@ -1727,7 +1727,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
           opacity: +(0.12 + bri * 0.62).toFixed(2),
           blending: THREE.AdditiveBlending,
           depthWrite: false,
-          side: THREE.DoubleSide
+          side: THREE.FrontSide
         });
         const corePlane = new THREE.Mesh(new THREE.PlaneGeometry(46 + bri * 24, 44 + bri * 18), coreMat);
         corePlane.rotation.y = -Math.PI / 2;
@@ -1742,7 +1742,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
           opacity: +(0.08 + bri * 0.48).toFixed(2),
           blending: THREE.AdditiveBlending,
           depthWrite: false,
-          side: THREE.DoubleSide
+          side: THREE.FrontSide
         });
         const rimPlane = new THREE.Mesh(new THREE.PlaneGeometry(44 + bri * 18, 42 + bri * 16), rimMat);
         rimPlane.rotation.y = -Math.PI / 2;
@@ -1757,7 +1757,7 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
           opacity: +(0.05 + bri * 0.36).toFixed(2),
           blending: THREE.AdditiveBlending,
           depthWrite: false,
-          side: THREE.DoubleSide
+          side: THREE.FrontSide
         });
         const bouncePlane = new THREE.Mesh(new THREE.PlaneGeometry(24 + bri * 10, 42 + bri * 18), bounceMat);
         bouncePlane.rotation.x = -Math.PI / 2;
@@ -1765,15 +1765,19 @@ export function buildLivingEntrance3DScene(pins = [], opts = {}) {
         tvBacklightWallGroup.add(bouncePlane);
       }
 
-      // PointLight direzionata nell'intercapedine (decay = 0.5), scalata al dimmer reale
-      const pl = new THREE.PointLight(
+      // SpotLight puntata esclusivamente verso il Salone (-X): zero bleed matematico attraverso il muro verso la Cucina
+      const spot = new THREE.SpotLight(
         col,
-        +(1.8 + bri * 10.5).toFixed(2),
-        Math.round(80 + bri * 130),
+        +(2.2 + bri * 11.0).toFixed(2),
+        Math.round(75 + bri * 125),
+        Math.PI / 2.3,
+        0.9,
         0.5
       );
-      pl.position.set(tvUnit.x + 17.6, 55, barZ);
-      tvBacklightWallGroup.add(pl);
+      spot.position.set(tvUnit.x + 17.6, 55, barZ);
+      spot.target.position.set(tvUnit.x - 90, 42, barZ);
+      tvBacklightWallGroup.add(spot);
+      tvBacklightWallGroup.add(spot.target);
     }
   }
   group.add(tvBacklightWallGroup);

@@ -16796,9 +16796,11 @@ test('TEST #367: Retroilluminazione Bias Lighting TV1/TV2 dietro al TV dimmerabi
   assert.ok(builderSrc.includes('getTvBiasWashTexture'), 'Texture radiale getTvBiasWashTexture presente');
   assert.ok(builderSrc.includes('TvBacklightWallWash'), 'Gruppo TvBacklightWallWash presente');
   assert.ok(builderSrc.includes('tvBacklightWallGroup.visible = !isFront'), 'Wash parete TV nascosto su Smart Cutaway');
+  assert.ok(builderSrc.includes('new THREE.SpotLight('), 'Luci TV devono usare SpotLight direzionate (-X) anti-bleed verso la Cucina (#371)');
+  assert.ok(builderSrc.includes('side: THREE.FrontSide'), 'Plane bias lighting TV devono usare FrontSide (#371)');
   assert.ok(!builderSrc.includes('requestAnimationFrame'), 'Zero loop requestAnimationFrame nel builder');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('?v=367-tv-bias-light'), 'index.html deve avere ?v=367-tv-bias-light');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve avere cache-buster ?v= su home-vue.js');
 });
 
 test('#369 Fallback Bosch su stacco 3kW (mai a 18.5°C), max 1 split su "Ho freddo" generico e Auto-ON presa Haier Cameretta', async () => {
