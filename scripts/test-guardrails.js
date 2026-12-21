@@ -17505,3 +17505,55 @@ test('#375 LoadShedding: auto-ripristino Shelly 15s con margine 300W e cap anti-
   assert.equal(cappaOn, false, 'non deve riaccendere oltre il limite anti-loop');
   assert.ok(alerts.some((a) => a.dedupKey === 'load-shedding-shelly-restore-cap-shelly_cappa_cucina'));
 });
+
+test('#379 ABB Wallbox persiste lastSetCurrentLimitA senza sovrascrittura da REST adjustCurrent', async () => {
+  const abbProvider = require('../src/providers/abb-wallbox.provider');
+  let saveCalls = 0;
+  let lastWsCmd = null;
+
+  const ctx = {
+    config: { abb: { email: 'user.test@example.com', password: 'secret', lastSetCurrentLimitA: null } },
+    wallboxState: { connected: true, ratedCurrentA: 32, currentLimitA: 32 },
+    async saveConfig() { saveCalls++; },
+    async _abbSendWsFrame(cmd, bodyBuf) {
+      lastWsCmd = { cmd, body: Array.from(bodyBuf) };
+      return { ok: true, code: 0 };
+    },
+    async _abbGet(apiPath) {
+      if (apiPath === '/api/v2/devices') {
+        return [{ id: 1, deviceNumber: 'TACW11000000TEST' }];
+      }
+      if (apiPath === '/api/v2/devices/1') {
+        return {
+          id: 1,
+          ratedCurrent: 32,
+          elecPower: 7400,
+          online: 1,
+          ports: [{
+            status: 9,
+            adjustCurrent: 32,
+            detail: JSON.stringify({ power: 0, current: 0, voltage: 22430, duration: 100, elecQuantity: 28000, currentOffered: 2800 })
+          }]
+        };
+      }
+      return { data: [] };
+    },
+    _publishWallboxState() {},
+    syncAbbChargerSync: abbProvider.syncAbbChargerSync,
+    controlWallbox: abbProvider.controlWallbox
+  };
+
+  // 1. Prima di qualsiasi set_current, fallback su cloudAdjustCurrentA (32A)
+  await ctx.syncAbbChargerSync();
+  assert.equal(ctx.wallboxState.currentLimitA, 32);
+  assert.equal(ctx.wallboxState.cloudAdjustCurrentA, 32);
+  assert.equal(ctx.wallboxState.connectorStatusLabel, 'Sospesa / Carica completata (Cavo collegato)');
+
+  // 2. set_current(24) persiste lastSetCurrentLimitA=24 e non viene sovrascritto da REST adjustCurrent=32
+  await ctx.controlWallbox('set_current', 24);
+  assert.deepEqual(lastWsCmd, { cmd: 0xC0, body: [0, 24] });
+  assert.equal(saveCalls, 1);
+  assert.equal(ctx.config.abb.lastSetCurrentLimitA, 24);
+  assert.equal(ctx.wallboxState.currentLimitA, 24);
+  assert.equal(ctx.wallboxState.cloudAdjustCurrentA, 32);
+});

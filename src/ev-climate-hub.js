@@ -47,7 +47,8 @@ class EvClimateHub {
         email: process.env.ABB_CHARGERSYNC_EMAIL || '',
         password: process.env.ABB_CHARGERSYNC_PASSWORD || '',
         maxHomeBreakerW: 6000,
-        autoLoadBalance: true
+        autoLoadBalance: true,
+        lastSetCurrentLimitA: null
       },
       volvo: {
         vin: process.env.VOLVO_VIN || '',
@@ -94,7 +95,9 @@ class EvClimateHub {
       connectorStatusLabel: null,
       isConnected: false,
       isCharging: false,
-      currentLimitA: null,
+      currentLimitA: Number(this.config.abb.lastSetCurrentLimitA) > 0 ? Number(this.config.abb.lastSetCurrentLimitA) : null,
+      cloudAdjustCurrentA: null,
+      currentOfferedA: null,
       powerW: null,
       voltageV: null,
       currentA: null,
