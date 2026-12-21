@@ -16210,7 +16210,7 @@ test('#343 Ripristino Sezione & Pulsante Sync Bollette Dolomiti Energia (Admin +
   assert.ok(!adminEvSrc.includes('if(window.energyManager){ switchArea(\'energy\'); }'));
   assert.ok(storeSrc.includes('loadDolomitiBills(') && storeSrc.includes('syncDolomitiBills('));
   assert.ok(viewSrc.includes('Bollette Dolomiti Energia (Google Drive)') && viewSrc.includes('store.syncDolomitiBills('));
-  assert.ok(htmlSrc.includes('/js/admin/admin-devices-ev.js?v=343-dolomiti-sync'));
+  assert.match(htmlSrc, /\/js\/admin\/admin-devices-ev\.js\?v=\d+-[a-z0-9-]+/);
   assert.match(htmlSrc, /\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/);
 });
 
@@ -17285,9 +17285,7 @@ test('#375 ABB WebSocket URL preserva @ in chiaro ed effettua 1 solo retry con f
   assert.ok(!url.includes('%40'), `email non deve contenere %40: ${url}`);
   assert.ok(url.includes(`t=${encodeURIComponent('sid/with+chars')}`), `sid deve restare URL-encoded: ${url}`);
 
-  // Mock require('ws') in cache + stub temporaneo des-ecb per test offline su OpenSSL 3
-  const crypto = require('crypto');
-  const origCreateCipheriv = crypto.createCipheriv;
+  // Mock require('ws') in cache (crittografia reale des-ede3-ecb su OpenSSL 3)
   const wsResolved = require.resolve('ws');
   const origWsModule = require.cache[wsResolved];
   const abbResolved = require.resolve('../src/providers/abb-wallbox.provider');
@@ -17327,16 +17325,6 @@ test('#375 ABB WebSocket URL preserva @ in chiaro ed effettua 1 solo retry con f
   }
 
   try {
-    crypto.createCipheriv = (alg, key, iv) => {
-      if (String(alg).toLowerCase() === 'des-ecb') {
-        return {
-          setAutoPadding() {},
-          update(buf) { return Buffer.from(buf); },
-          final() { return Buffer.alloc(0); }
-        };
-      }
-      return origCreateCipheriv.call(crypto, alg, key, iv);
-    };
     require.cache[wsResolved] = { id: wsResolved, filename: wsResolved, loaded: true, exports: MockWebSocket };
     delete require.cache[abbResolved];
     const patchedAbb = require('../src/providers/abb-wallbox.provider');
@@ -17363,7 +17351,6 @@ test('#375 ABB WebSocket URL preserva @ in chiaro ed effettua 1 solo retry con f
     assert.ok(seenUrls[0].includes('e=user.test@example.com') && !seenUrls[0].includes('%40'));
     assert.ok(seenUrls[1].includes('t=fresh-sid-2'));
   } finally {
-    crypto.createCipheriv = origCreateCipheriv;
     if (origWsModule) require.cache[wsResolved] = origWsModule;
     delete require.cache[abbResolved];
     if (origAbbModule) require.cache[abbResolved] = origAbbModule;

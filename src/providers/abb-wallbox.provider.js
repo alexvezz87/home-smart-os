@@ -19,11 +19,13 @@ const CMD_IDENTITY = 0xFE;
 const CMD_POWER_CONTROL = 0xC0;
 
 /**
- * Crittografia DES-ECB-PKCS5 con chiave 'ucserver' per il frame di identità WebSocket ABB ChargeDot
+ * Crittografia DES-ECB-PKCS5 con chiave 'ucserver' per il frame di identità WebSocket ABB ChargeDot.
+ * Usa 'des-ede3-ecb' con chiave 24-byte K||K||K (matematicamente identica a DES-ECB singolo) per compatibilità nativa con OpenSSL 3 / Node 20+.
  */
 function abbDesEcbEncrypt(dataBuf) {
-  const key = Buffer.from('ucserver', 'utf8');
-  const cipher = crypto.createCipheriv('des-ecb', key, null);
+  const k8 = Buffer.from('ucserver', 'utf8');
+  const k24 = Buffer.concat([k8, k8, k8]);
+  const cipher = crypto.createCipheriv('des-ede3-ecb', k24, null);
   cipher.setAutoPadding(true);
   return Buffer.concat([cipher.update(dataBuf), cipher.final()]);
 }
@@ -348,58 +350,62 @@ module.exports = {
       });
 
       ws.on('message', (rawMsg) => {
-        const text = rawMsg.toString('utf8');
-        if (stage === 'await_login' && text.includes('"login"')) {
-          let loginJson = null;
-          try { loginJson = JSON.parse(text); } catch (_) {}
-          const loginCode = loginJson?.data?.code ?? loginJson?.code;
-          const loginMsg = loginJson?.data?.msg ?? loginJson?.msg ?? loginJson?.message ?? '';
-          const loginOk = loginCode !== undefined
-            ? Number(loginCode) === 0
-            : text.replace(/\s+/g, '').includes('"code":0');
+        try {
+          const text = rawMsg.toString('utf8');
+          if (stage === 'await_login' && text.includes('"login"')) {
+            let loginJson = null;
+            try { loginJson = JSON.parse(text); } catch (_) {}
+            const loginCode = loginJson?.data?.code ?? loginJson?.code;
+            const loginMsg = loginJson?.data?.msg ?? loginJson?.msg ?? loginJson?.message ?? '';
+            const loginOk = loginCode !== undefined
+              ? Number(loginCode) === 0
+              : text.replace(/\s+/g, '').includes('"code":0');
 
-          if (loginOk) {
-            stage = 'await_identity';
-            sendRemoteControl(abbBuildIdentityFrame(devNum, uid));
-          } else {
-            const detail = [
-              loginCode !== undefined ? `code=${loginCode}` : null,
-              loginMsg ? `msg=${loginMsg}` : null
-            ].filter(Boolean).join(', ');
-            const err = new Error(`WebSocket ChargerSync login rifiutato${detail ? ` (${detail})` : ''}`);
-            err.isLoginRejected = true;
-            if (loginCode !== undefined) err.loginCode = loginCode;
-            if (loginMsg) err.loginMsg = loginMsg;
-            finishReject(err);
-          }
-          return;
-        }
-
-        let j = null;
-        try { j = JSON.parse(text); } catch (_) { return; }
-        if (j?.method !== 'remote_control') return;
-        const hexRaw = j?.data?.raw || '';
-
-        if (stage === 'await_identity') {
-          if (!hexRaw || hexRaw.length < 100) {
-            finishReject(new Error('Handshake identità WebSocket ABB fallito'));
+            if (loginOk) {
+              stage = 'await_identity';
+              sendRemoteControl(abbBuildIdentityFrame(devNum, uid));
+            } else {
+              const detail = [
+                loginCode !== undefined ? `code=${loginCode}` : null,
+                loginMsg ? `msg=${loginMsg}` : null
+              ].filter(Boolean).join(', ');
+              const err = new Error(`WebSocket ChargerSync login rifiutato${detail ? ` (${detail})` : ''}`);
+              err.isLoginRejected = true;
+              if (loginCode !== undefined) err.loginCode = loginCode;
+              if (loginMsg) err.loginMsg = loginMsg;
+              finishReject(err);
+            }
             return;
           }
-          const tokenHex = hexRaw.slice(32).slice(52, 68);
-          const tokenBuf = Buffer.from(tokenHex, 'hex');
-          stage = 'await_cmd';
-          sendRemoteControl(abbWrapFrame(cmd, bodyBuf, tokenBuf));
-        } else if (stage === 'await_cmd') {
-          if (!hexRaw || hexRaw.length < 6) {
-            finishReject(new Error('Nessuna risposta al comando dalla Wallbox ABB'));
-            return;
+
+          let j = null;
+          try { j = JSON.parse(text); } catch (_) { return; }
+          if (j?.method !== 'remote_control') return;
+          const hexRaw = j?.data?.raw || '';
+
+          if (stage === 'await_identity') {
+            if (!hexRaw || hexRaw.length < 100) {
+              finishReject(new Error('Handshake identità WebSocket ABB fallito'));
+              return;
+            }
+            const tokenHex = hexRaw.slice(32).slice(52, 68);
+            const tokenBuf = Buffer.from(tokenHex, 'hex');
+            stage = 'await_cmd';
+            sendRemoteControl(abbWrapFrame(cmd, bodyBuf, tokenBuf));
+          } else if (stage === 'await_cmd') {
+            if (!hexRaw || hexRaw.length < 6) {
+              finishReject(new Error('Nessuna risposta al comando dalla Wallbox ABB'));
+              return;
+            }
+            const code = parseInt(hexRaw.slice(4, 6), 16);
+            if (code === 0) {
+              finishResolve({ ok: true, code });
+            } else {
+              finishReject(new Error(`Wallbox ABB ha rifiutato il comando (codice ${code})`));
+            }
           }
-          const code = parseInt(hexRaw.slice(4, 6), 16);
-          if (code === 0) {
-            finishResolve({ ok: true, code });
-          } else {
-            finishReject(new Error(`Wallbox ABB ha rifiutato il comando (codice ${code})`));
-          }
+        } catch (err) {
+          finishReject(err);
         }
       });
     });
