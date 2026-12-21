@@ -296,6 +296,14 @@ Object.assign(window.AdminManager.prototype, {
             <input id="ls-cfg-nest-end-h" type="number" min="0" max="23" value="20" class="w-14 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-center" />
             <span class="text-slate-500">(notte silenzioso)</span>
           </div>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input id="ls-cfg-shelly-autorestore" type="checkbox" checked class="rounded border-slate-600 bg-slate-950" />
+            <span>Auto-ripristino Shelly</span>
+          </label>
+          <div class="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span>Attesa ripristino Shelly (s):</span>
+            <input id="ls-cfg-shelly-restore-s" type="number" min="5" max="300" value="15" class="w-16 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-emerald-300 font-mono text-center" />
+          </div>
         </div>
 
         <div class="rounded-xl bg-slate-900/60 border border-cyan-500/20 p-3.5 space-y-2.5 text-xs">
@@ -1515,11 +1523,17 @@ window.loadLoadSheddingPanel = async function() {
     setChk('ls-cfg-wb-proactive', cfg.wallboxProactiveBalance !== false);
     setVal('ls-cfg-wb-max-a', cfg.wallboxMaxAmps ?? 26);
     setVal('ls-cfg-wb-restore-s', cfg.wallboxRestoreHoldSeconds ?? 150);
+    setChk('ls-cfg-shelly-autorestore', cfg.shellyAutoRestoreEnabled !== false);
+    setVal('ls-cfg-shelly-restore-s', cfg.shellyAutoRestoreSeconds ?? 15);
 
     const wbBadge = document.getElementById('ls-wb-balance-badge');
     if (wbBadge) {
       const wb = st.wallboxBalance || {};
-      if (wb.pausedByShedding) {
+      const wbErr = st.wallboxError || {};
+      if (wbErr.consecutiveErrors > 0 && wbErr.backoffUntilMs > Date.now()) {
+        wbBadge.textContent = 'Cloud ABB in backoff';
+        wbBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-rose-500/40';
+      } else if (wb.pausedByShedding) {
         wbBadge.textContent = 'In pausa per casa';
         wbBadge.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30';
       } else if (wb.throttled && wb.appliedAmps) {
@@ -1576,6 +1590,8 @@ window.saveLoadSheddingConfig = async function() {
     wallboxProactiveBalance: chk('ls-cfg-wb-proactive'),
     wallboxMaxAmps: num('ls-cfg-wb-max-a', 26),
     wallboxRestoreHoldSeconds: num('ls-cfg-wb-restore-s', 150),
+    shellyAutoRestoreEnabled: chk('ls-cfg-shelly-autorestore'),
+    shellyAutoRestoreSeconds: num('ls-cfg-shelly-restore-s', 15),
     priorityList: window._lsStateCache?.config?.priorityList
   };
   try {

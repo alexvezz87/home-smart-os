@@ -57,7 +57,14 @@ function abbBuildIdentityFrame(deviceNumber, userId) {
   return abbWrapFrame(CMD_IDENTITY, body);
 }
 
+function buildAbbWsLoginUrl(sid, email) {
+  const encodedSid = encodeURIComponent(String(sid ?? ''));
+  const encodedEmail = encodeURIComponent(String(email ?? '')).replace(/%40/g, '@');
+  return `wss://${ABB_WS_HOST}:${ABB_WS_PORT}/ws/login?t=${encodedSid}&v=1&e=${encodedEmail}`;
+}
+
 module.exports = {
+  buildAbbWsLoginUrl,
   async _abbGetToken(force = false) {
     const { email, password } = this.config.abb;
     if (!email || !password) {
@@ -237,7 +244,8 @@ module.exports = {
         lastError: null
       };
 
-      const wbSig = `${this.wallboxState.status}:${Math.round(this.wallboxState.powerW || 0)}:${this.wallboxState.charging}`;
+      const powerBucket = Math.round((this.wallboxState.powerW || 0) / 200) * 200;
+      const wbSig = `${this.wallboxState.status}:${powerBucket}:${this.wallboxState.isCharging}`;
       if (this._lastLoggedWallboxSig !== wbSig) {
         this._lastLoggedWallboxSig = wbSig;
         eventLogger.log('abb_wallbox', `✅ Sincronizzata Wallbox ABB Terra AC (${devNum}) da Cloud ChargerSync`);
@@ -270,31 +278,54 @@ module.exports = {
 
   /**
    * Invia comandi binari reali sul WebSocket ChargeDot (wss://abb.api.chargedot.com:18971/ws/login)
+   * con 1 retry automatico su rifiuto login (forzando refresh token OAuth + sessionId).
    */
   async _abbSendWsFrame(cmd, bodyBuf) {
     if (!this.wallboxState.connected || !this.wallboxState.deviceNumber) {
       throw new Error('Wallbox ABB non connessa al cloud ChargerSync.');
     }
 
-    const me = await this._abbGet('/api/v2/users/me');
-    const sid = me.sessionId;
-    const email = me.authen || this.config.abb.email;
-    const uid = me.id;
-    const devNum = this.wallboxState.deviceNumber;
-
-    const wsUrl = `wss://${ABB_WS_HOST}:${ABB_WS_PORT}/ws/login?t=${encodeURIComponent(sid)}&v=1&e=${encodeURIComponent(email)}`;
-
-    return new Promise((resolve, reject) => {
+    const sendOnce = (wsUrl, devNum, uid) => new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl, {
         headers: { 'User-Agent': ABB_UA },
         handshakeTimeout: 10000
       });
 
       let stage = 'await_login';
-      const timeout = setTimeout(() => {
+      let settled = false;
+      let timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        timeout = null;
         try { ws.close(); } catch (_) {}
         reject(new Error('Timeout WebSocket ABB ChargerSync (12s)'));
       }, 12000);
+      if (typeof timeout.unref === 'function') {
+        timeout.unref();
+      }
+
+      const clearTimer = () => {
+        if (timeout) {
+          clearTimeout(timeout);
+          timeout = null;
+        }
+      };
+
+      const finishReject = (err) => {
+        clearTimer();
+        if (settled) return;
+        settled = true;
+        try { ws.close(); } catch (_) {}
+        reject(err);
+      };
+
+      const finishResolve = (val) => {
+        clearTimer();
+        if (settled) return;
+        settled = true;
+        try { ws.close(); } catch (_) {}
+        resolve(val);
+      };
 
       const sendRemoteControl = (frameBuf) => {
         ws.send(JSON.stringify({
@@ -305,20 +336,41 @@ module.exports = {
       };
 
       ws.on('error', (err) => {
-        clearTimeout(timeout);
-        reject(err);
+        finishReject(err);
+      });
+
+      ws.on('close', () => {
+        clearTimer();
+        if (!settled) {
+          settled = true;
+          reject(new Error('WebSocket ChargerSync chiuso prima della risposta'));
+        }
       });
 
       ws.on('message', (rawMsg) => {
         const text = rawMsg.toString('utf8');
         if (stage === 'await_login' && text.includes('"login"')) {
-          if (text.replace(/\s+/g, '').includes('"code":0')) {
+          let loginJson = null;
+          try { loginJson = JSON.parse(text); } catch (_) {}
+          const loginCode = loginJson?.data?.code ?? loginJson?.code;
+          const loginMsg = loginJson?.data?.msg ?? loginJson?.msg ?? loginJson?.message ?? '';
+          const loginOk = loginCode !== undefined
+            ? Number(loginCode) === 0
+            : text.replace(/\s+/g, '').includes('"code":0');
+
+          if (loginOk) {
             stage = 'await_identity';
             sendRemoteControl(abbBuildIdentityFrame(devNum, uid));
           } else {
-            clearTimeout(timeout);
-            ws.close();
-            reject(new Error('WebSocket ChargerSync login rifiutato'));
+            const detail = [
+              loginCode !== undefined ? `code=${loginCode}` : null,
+              loginMsg ? `msg=${loginMsg}` : null
+            ].filter(Boolean).join(', ');
+            const err = new Error(`WebSocket ChargerSync login rifiutato${detail ? ` (${detail})` : ''}`);
+            err.isLoginRejected = true;
+            if (loginCode !== undefined) err.loginCode = loginCode;
+            if (loginMsg) err.loginMsg = loginMsg;
+            finishReject(err);
           }
           return;
         }
@@ -330,9 +382,7 @@ module.exports = {
 
         if (stage === 'await_identity') {
           if (!hexRaw || hexRaw.length < 100) {
-            clearTimeout(timeout);
-            ws.close();
-            reject(new Error('Handshake identità WebSocket ABB fallito'));
+            finishReject(new Error('Handshake identità WebSocket ABB fallito'));
             return;
           }
           const tokenHex = hexRaw.slice(32).slice(52, 68);
@@ -340,21 +390,40 @@ module.exports = {
           stage = 'await_cmd';
           sendRemoteControl(abbWrapFrame(cmd, bodyBuf, tokenBuf));
         } else if (stage === 'await_cmd') {
-          clearTimeout(timeout);
-          ws.close();
           if (!hexRaw || hexRaw.length < 6) {
-            reject(new Error('Nessuna risposta al comando dalla Wallbox ABB'));
+            finishReject(new Error('Nessuna risposta al comando dalla Wallbox ABB'));
             return;
           }
           const code = parseInt(hexRaw.slice(4, 6), 16);
           if (code === 0) {
-            resolve({ ok: true, code });
+            finishResolve({ ok: true, code });
           } else {
-            reject(new Error(`Wallbox ABB ha rifiutato il comando (codice ${code})`));
+            finishReject(new Error(`Wallbox ABB ha rifiutato il comando (codice ${code})`));
           }
         }
       });
     });
+
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const forceToken = attempt > 0;
+      const me = await this._abbGet('/api/v2/users/me', forceToken);
+      const sid = me.sessionId;
+      const email = me.authen || this.config.abb.email;
+      const uid = me.id;
+      const devNum = this.wallboxState.deviceNumber;
+      const wsUrl = buildAbbWsLoginUrl(sid, email);
+      try {
+        return await sendOnce(wsUrl, devNum, uid);
+      } catch (err) {
+        lastErr = err;
+        if (err?.isLoginRejected && attempt === 0) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
   },
 
   async controlWallbox(action, value = null) {
