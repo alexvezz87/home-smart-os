@@ -114,6 +114,12 @@
       - `MerossEnergyService` mantiene una finestra di grazia `turnOffGraceMs` (`25s`, `recentTurnOffAt`) e forza `powerW = 0` / `currentA = 0` ogni volta che `isOn === false` o il relè risulta spento (`getSystemAllData`), escludendo le prese OFF da `getIntelligenceSummary()`, `_computeTotalPowerW()` e `checkMeterGuard()`.
       - `LoadSheddingService` azzera `overloadSinceAt` dopo ogni stacco (richiedendo una nuova finestra completa `cooldown + persistenza`), applica un credito temporaneo `pendingShedCredits` (`45s` TTL → stato `settling_after_shed`) contro telemetria stantia, esegue `nestCaster.speak()` in modo non bloccante e seleziona il taglio minimo con `_orderEligibleForMinimumShed()`.
 
+16. **WebSocket ABB ChargerSync `"login rifiutato"` e protezione carichi domestici (`#375`)**:
+    - Il server WebSocket ChargeDot (`wss://abb.api.chargedot.com:18971/ws/login`) richiede il carattere `@` in chiaro nel parametro query `e=` (non `%40`).
+    - `buildAbbWsLoginUrl(sid, email)` in `src/providers/abb-wallbox.provider.js` codifica `sid` mantenendo `@` non codificato in `e=`, e `_abbSendWsFrame` effettua **1 solo retry automatico** forzando un nuovo token OAuth + `sessionId` (`forceToken = true`) se il login WS risponde con `code !== 0`.
+    - Se la Wallbox resta irraggiungibile o in backoff (`30s → 60s → 120s → 240s → 300s`, badge Admin `Cloud ABB in backoff`), il `LoadSheddingService` **non stacca mai dispositivi di casa** su sforamenti del solo contatore `6 kW` (`wallbox_unreachable_house_protected`) e invia una notifica `critical` deduplicata ogni `5m`.
+    - In caso di stacco reale di una presa **Shelly Gen3** per sovraccarico interno, l'auto-ripristino riaccende la presa dopo `15s` continui entro i margini di sicurezza (`-300 W`), pubblicando `energy:shelly_restored`, con protezione anti-loop (`max 3 tentativi / 15 min`).
+
 
 
 

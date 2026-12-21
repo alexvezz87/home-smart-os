@@ -8,6 +8,8 @@ const POLL_INTERVAL_MS = 5000;
 const WARNING_COOLDOWN_MS = 120000;
 const SAME_DEVICE_COOLDOWN_MS = 60000;
 const WALLBOX_COORD_COOLDOWN_MS = 20000;
+const WALLBOX_UNREACHABLE_ALERT_COOLDOWN_MS = 300000;
+const SHELLY_RESTORE_WINDOW_MS = 15 * 60 * 1000;
 const PENDING_SHED_CREDIT_TTL_MS = 45000;
 const MARGINAL_LOAD_MAX_W = 300;
 
@@ -43,6 +45,10 @@ const DEFAULT_CONFIG = {
   wallboxSafetyMarginW: 300,
   wallboxRestoreHoldSeconds: 150,
   wallboxStepCooldownSeconds: 25,
+  shellyAutoRestoreEnabled: true,
+  shellyAutoRestoreSeconds: 15,
+  shellyAutoRestoreMarginW: 300,
+  shellyAutoRestoreMaxAttempts: 3,
   cooldownBetweenShedsSeconds: 20,
   compressorLockMinutes: 5,
   minDevicePowerW: 80,
@@ -93,6 +99,15 @@ class LoadSheddingService {
       headroomSinceAt: null,
       lastAction: null
     };
+    this.wallboxErrorState = {
+      consecutiveErrors: 0,
+      backoffUntilMs: 0,
+      lastError: null,
+      lastErrorAt: null,
+      lastUnreachableAlertAt: 0
+    };
+    this.pendingShellyRestores = new Map();
+    this.shellyRestoreAttempts = new Map();
     this.lastEvaluation = null;
   }
 
@@ -237,6 +252,10 @@ class LoadSheddingService {
       wallboxSafetyMarginW: clampNum(src.wallboxSafetyMarginW, cur.wallboxSafetyMarginW ?? DEFAULT_CONFIG.wallboxSafetyMarginW, 0, 1500),
       wallboxRestoreHoldSeconds: clampNum(src.wallboxRestoreHoldSeconds, cur.wallboxRestoreHoldSeconds ?? DEFAULT_CONFIG.wallboxRestoreHoldSeconds, 15, 900),
       wallboxStepCooldownSeconds: clampNum(src.wallboxStepCooldownSeconds, cur.wallboxStepCooldownSeconds ?? DEFAULT_CONFIG.wallboxStepCooldownSeconds, 5, 120),
+      shellyAutoRestoreEnabled: src.shellyAutoRestoreEnabled !== undefined ? Boolean(src.shellyAutoRestoreEnabled) : (cur.shellyAutoRestoreEnabled !== false),
+      shellyAutoRestoreSeconds: clampNum(src.shellyAutoRestoreSeconds, cur.shellyAutoRestoreSeconds ?? DEFAULT_CONFIG.shellyAutoRestoreSeconds, 5, 300),
+      shellyAutoRestoreMarginW: clampNum(src.shellyAutoRestoreMarginW, cur.shellyAutoRestoreMarginW ?? DEFAULT_CONFIG.shellyAutoRestoreMarginW, 100, 1000),
+      shellyAutoRestoreMaxAttempts: clampNum(src.shellyAutoRestoreMaxAttempts, cur.shellyAutoRestoreMaxAttempts ?? DEFAULT_CONFIG.shellyAutoRestoreMaxAttempts, 1, 5),
       cooldownBetweenShedsSeconds: clampNum(src.cooldownBetweenShedsSeconds, cur.cooldownBetweenShedsSeconds ?? DEFAULT_CONFIG.cooldownBetweenShedsSeconds, 5, 300),
       compressorLockMinutes: clampNum(src.compressorLockMinutes, cur.compressorLockMinutes ?? DEFAULT_CONFIG.compressorLockMinutes, 1, 30),
       minDevicePowerW: clampNum(src.minDevicePowerW, cur.minDevicePowerW ?? DEFAULT_CONFIG.minDevicePowerW, 10, 1000),
@@ -572,9 +591,29 @@ class LoadSheddingService {
     } catch (_) {}
   }
 
+  _recordWallboxSuccess() {
+    this.wallboxErrorState.consecutiveErrors = 0;
+    this.wallboxErrorState.backoffUntilMs = 0;
+    this.wallboxErrorState.lastError = null;
+  }
+
+  _recordWallboxError(err, nowMs = Date.now()) {
+    const nextCount = (this.wallboxErrorState.consecutiveErrors || 0) + 1;
+    const backoffMs = Math.min(300000, 30000 * (2 ** (nextCount - 1)));
+    const msg = err?.message || String(err || 'Errore sconosciuto');
+    this.wallboxErrorState.consecutiveErrors = nextCount;
+    this.wallboxErrorState.backoffUntilMs = nowMs + backoffMs;
+    this.wallboxErrorState.lastError = msg;
+    this.wallboxErrorState.lastErrorAt = nowMs;
+    console.warn(`⚠️ [LoadShedding] Errore Wallbox ABB (${msg}), retry tra ${Math.round(backoffMs / 1000)}s`);
+  }
+
   async _coordinateWallbox(loads, nowMs) {
     const evClimateHub = this._dep('evClimateHub');
     if (!evClimateHub || typeof evClimateHub.controlWallbox !== 'function') return false;
+    if (nowMs < (this.wallboxErrorState.backoffUntilMs || 0)) {
+      return false;
+    }
     if (this.lastWallboxCoordAt && (nowMs - this.lastWallboxCoordAt) < WALLBOX_COORD_COOLDOWN_MS) {
       return false;
     }
@@ -583,12 +622,114 @@ class LoadSheddingService {
     const targetAmps = Math.floor(availableW / 230);
     this.lastWallboxCoordAt = nowMs;
 
-    if (targetAmps >= 6) {
-      await evClimateHub.controlWallbox('set_current', targetAmps);
-    } else {
-      await evClimateHub.controlWallbox('stop');
+    try {
+      if (targetAmps >= 6) {
+        await evClimateHub.controlWallbox('set_current', targetAmps);
+      } else {
+        await evClimateHub.controlWallbox('stop');
+      }
+      this._recordWallboxSuccess();
+      return true;
+    } catch (err) {
+      this._recordWallboxError(err, nowMs);
+      return false;
     }
-    return true;
+  }
+
+  async _evaluateShellyAutoRestore(loads, effectiveIndoorLoadW, effectiveMainMeterTotalW, nowMs) {
+    if (!this.pendingShellyRestores || this.pendingShellyRestores.size === 0) return null;
+    const shellyEnergy = this._dep('shellyEnergy');
+    if (!shellyEnergy || typeof shellyEnergy.setSwitch !== 'function') return null;
+
+    const notifier = this._dep('notifier');
+    const list = this.getEffectivePriorityList();
+    const marginW = this.config.shellyAutoRestoreMarginW ?? 300;
+    const holdMs = (this.config.shellyAutoRestoreSeconds ?? 15) * 1000;
+    const maxAttempts = this.config.shellyAutoRestoreMaxAttempts ?? 3;
+
+    for (const item of Array.from(this.pendingShellyRestores.values())) {
+      const entry = list.find((e) => e.id === item.deviceId) || {
+        id: item.deviceId,
+        kind: 'shelly',
+        shellyId: item.shellyId,
+        name: item.deviceName
+      };
+      const st = this.resolveCandidateState(entry);
+      if (st.isOn === true) {
+        this.pendingShellyRestores.delete(item.deviceId);
+        continue;
+      }
+
+      const rawAttempts = this.shellyRestoreAttempts.get(item.deviceId) || [];
+      const attempts = rawAttempts.filter((ts) => (nowMs - ts) < SHELLY_RESTORE_WINDOW_MS);
+      this.shellyRestoreAttempts.set(item.deviceId, attempts);
+      if (attempts.length >= maxAttempts) {
+        this.pendingShellyRestores.delete(item.deviceId);
+        if (typeof notifier?.send === 'function') {
+          await notifier.send({
+            level: 'warning',
+            category: 'energy',
+            title: `Auto-ripristino Shelly sospeso: ${item.deviceName}`,
+            message: `Raggiunto il limite di ${maxAttempts} ripristini in 15 minuti per ${item.deviceName}. Auto-ripristino sospeso per evitare loop.`,
+            dedupKey: `load-shedding-shelly-restore-cap-${item.deviceId}`
+          }).catch(() => {});
+        }
+        continue;
+      }
+
+      const projectedIndoorW = effectiveIndoorLoadW + (Number(item.powerW) || 0);
+      const projectedMainW = effectiveMainMeterTotalW + (Number(item.powerW) || 0);
+      const safe = projectedIndoorW <= (this.config.indoorShedW - marginW)
+        && projectedMainW <= (this.config.mainBreakerShedW - marginW);
+
+      if (!safe) {
+        item.safeSinceAt = null;
+        continue;
+      }
+
+      if (!item.safeSinceAt) {
+        item.safeSinceAt = nowMs;
+      }
+
+      if ((nowMs - item.safeSinceAt) >= holdMs) {
+        try {
+          await shellyEnergy.setSwitch(item.shellyId, true);
+        } catch (err) {
+          console.warn(`⚠️ [LoadShedding] Errore ripristino Shelly "${item.deviceName}":`, err.message);
+          continue;
+        }
+        this.pendingShellyRestores.delete(item.deviceId);
+        attempts.push(nowMs);
+        this.shellyRestoreAttempts.set(item.deviceId, attempts);
+        const evt = {
+          deviceId: item.deviceId,
+          shellyId: item.shellyId,
+          deviceName: item.deviceName,
+          powerW: item.powerW,
+          indoorLoadW: effectiveIndoorLoadW,
+          mainMeterTotalW: effectiveMainMeterTotalW,
+          timestamp: new Date(nowMs).toISOString()
+        };
+        this.eventBus?.publish?.('energy:shelly_restored', evt, { source: 'load-shedding' });
+        if (typeof notifier?.send === 'function') {
+          await notifier.send({
+            level: 'info',
+            category: 'energy',
+            title: `Ripristino Automatico Shelly: ${item.deviceName}`,
+            message: `Carico stabile entro i margini di sicurezza: riattivata ${item.deviceName} (${Math.round(item.powerW || 0)} W).`,
+            dedupKey: `load-shedding-shelly-restored-${item.deviceId}`
+          }).catch(() => {});
+        }
+        return {
+          action: 'shelly_auto_restored',
+          deviceId: item.deviceId,
+          deviceName: item.deviceName,
+          loads
+        };
+      }
+    }
+
+    return null;
   }
 
   async _verifyPendingDysonShed(nowMs) {
@@ -635,6 +776,9 @@ class LoadSheddingService {
     if (!evClimateHub || typeof evClimateHub.controlWallbox !== 'function' || !wb || wb.connected === false || wb.autoLoadBalance === false) {
       return null;
     }
+    if (nowMs < (this.wallboxErrorState.backoffUntilMs || 0)) {
+      return null;
+    }
 
     const voltageV = (Number(wb.voltageV) >= 200 && Number(wb.voltageV) <= 255) ? Number(wb.voltageV) : 230;
     const phases = Number(wb.phases) === 3 ? 3 : 1;
@@ -662,7 +806,13 @@ class LoadSheddingService {
         if (!lastAdjustAt || (nowMs - lastAdjustAt) >= effectiveCooldownMs) {
           const originalAmps = this.wallboxBalanceState.originalAmps || Math.min(maxAllowedAmps, currentAmps);
           if (desiredAmps >= minAmps) {
-            await evClimateHub.controlWallbox('set_current', desiredAmps);
+            try {
+              await evClimateHub.controlWallbox('set_current', desiredAmps);
+              this._recordWallboxSuccess();
+            } catch (err) {
+              this._recordWallboxError(err, nowMs);
+              return null;
+            }
             this.wallboxBalanceState = {
               throttled: true,
               pausedByShedding: false,
@@ -685,7 +835,13 @@ class LoadSheddingService {
               return { action: 'wallbox_throttled', fromAmps: currentAmps, toAmps: desiredAmps, targetBudgetW, loads };
             }
           } else {
-            await evClimateHub.controlWallbox('stop');
+            try {
+              await evClimateHub.controlWallbox('stop');
+              this._recordWallboxSuccess();
+            } catch (err) {
+              this._recordWallboxError(err, nowMs);
+              return null;
+            }
             this.wallboxBalanceState = {
               throttled: true,
               pausedByShedding: true,
@@ -747,11 +903,17 @@ class LoadSheddingService {
         }
         const holdMs = (this.config.wallboxRestoreHoldSeconds || 150) * 1000;
         if ((nowMs - this.wallboxBalanceState.headroomSinceAt) >= holdMs && (!lastAdjustAt || (nowMs - lastAdjustAt) >= stepCooldownMs)) {
-          if (this.wallboxBalanceState.pausedByShedding) {
-            await evClimateHub.controlWallbox('set_current', restoreTargetAmps);
-            await evClimateHub.controlWallbox('start');
-          } else {
-            await evClimateHub.controlWallbox('set_current', restoreTargetAmps);
+          try {
+            if (this.wallboxBalanceState.pausedByShedding) {
+              await evClimateHub.controlWallbox('set_current', restoreTargetAmps);
+              await evClimateHub.controlWallbox('start');
+            } else {
+              await evClimateHub.controlWallbox('set_current', restoreTargetAmps);
+            }
+            this._recordWallboxSuccess();
+          } catch (err) {
+            this._recordWallboxError(err, nowMs);
+            return null;
           }
           const fullyRestored = restoreTargetAmps >= (this.wallboxBalanceState.originalAmps || maxAllowedAmps);
           this.wallboxBalanceState.pausedByShedding = false;
@@ -837,6 +999,13 @@ class LoadSheddingService {
 
       if (!indoorOver && !mainOver) {
         this.overloadSinceAt = null;
+        if (!forceDryRun && !this.config.dryRun && this.config.shellyAutoRestoreEnabled !== false) {
+          const restoreRes = await this._evaluateShellyAutoRestore(loads, effectiveIndoorLoadW, effectiveMainMeterTotalW, nowMs);
+          if (restoreRes) {
+            this.lastEvaluation = { ...restoreRes, at: new Date(nowMs).toISOString() };
+            return restoreRes;
+          }
+        }
         if (effectiveIndoorLoadW >= this.config.indoorWarningW) {
           if (!this.lastWarningAt || (nowMs - this.lastWarningAt) >= WARNING_COOLDOWN_MS) {
             this.lastWarningAt = nowMs;
@@ -887,7 +1056,8 @@ class LoadSheddingService {
         return res;
       }
 
-      // Se sfora solo il contatore 6 kW con Wallbox in carica, coordina prima Wallbox
+      // Priorità assoluta Casa -> Wallbox: se sfora solo il contatore 6 kW con Wallbox in carica,
+      // coordina prima la Wallbox e NON staccare mai dispositivi domestici se è irraggiungibile.
       if (!forceDryRun && mainOver && !indoorOver && wallboxWatts > 0) {
         const coordinated = await this._coordinateWallbox(loads, nowMs).catch(() => false);
         if (coordinated) {
@@ -895,6 +1065,25 @@ class LoadSheddingService {
           this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
           return res;
         }
+        if (!this.wallboxErrorState.lastUnreachableAlertAt || (nowMs - this.wallboxErrorState.lastUnreachableAlertAt) >= WALLBOX_UNREACHABLE_ALERT_COOLDOWN_MS) {
+          this.wallboxErrorState.lastUnreachableAlertAt = nowMs;
+          if (typeof notifier?.send === 'function') {
+            await notifier.send({
+              level: 'critical',
+              category: 'energy',
+              title: 'Wallbox ABB non raggiungibile',
+              message: `Contatore generale a ${effectiveMainMeterTotalW} W >= ${this.config.mainBreakerShedW} W (casa ${effectiveIndoorLoadW} W): nessun dispositivo domestico spento. Riduci o ferma la ricarica da app ABB/Volvo.`,
+              dedupKey: 'load-shedding-wallbox-unreachable'
+            }).catch(() => {});
+          }
+        }
+        const res = {
+          action: 'wallbox_unreachable_house_protected',
+          loads,
+          error: this.wallboxErrorState.lastError
+        };
+        this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        return res;
       }
 
       // Seleziona i candidati validi in lista priorità (in ordine)
@@ -1001,6 +1190,16 @@ class LoadSheddingService {
         shedAt: nowMs,
         prevIndoorLoadW: indoorLoadW
       });
+      if (chosen.kind === 'shelly' && this.config.shellyAutoRestoreEnabled !== false) {
+        this.pendingShellyRestores.set(chosen.id, {
+          deviceId: chosen.id,
+          shellyId: chosen.shellyId || chosen.id,
+          deviceName: chosen.name,
+          powerW: chosenState.powerW,
+          shedAt: nowMs,
+          safeSinceAt: null
+        });
+      }
 
       const canSpeakNow = this.config.announceOnNest !== false && this.isWithinNestActiveHours(nowMs);
       const nestSkippedReason = (this.config.announceOnNest !== false && !this.isWithinNestActiveHours(nowMs))
@@ -1112,6 +1311,8 @@ class LoadSheddingService {
       pendingShedCredits,
       compressorLocks: lockEntries,
       wallboxBalance: { ...this.wallboxBalanceState },
+      wallboxError: { ...this.wallboxErrorState },
+      pendingShellyRestores: Array.from(this.pendingShellyRestores.values()),
       pendingDysonVerification: this.pendingDysonVerification
         ? {
             retried: this.pendingDysonVerification.retried,

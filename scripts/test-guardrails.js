@@ -16210,7 +16210,7 @@ test('#343 Ripristino Sezione & Pulsante Sync Bollette Dolomiti Energia (Admin +
   assert.ok(!adminEvSrc.includes('if(window.energyManager){ switchArea(\'energy\'); }'));
   assert.ok(storeSrc.includes('loadDolomitiBills(') && storeSrc.includes('syncDolomitiBills('));
   assert.ok(viewSrc.includes('Bollette Dolomiti Energia (Google Drive)') && viewSrc.includes('store.syncDolomitiBills('));
-  assert.ok(htmlSrc.includes('/js/admin/admin-devices-ev.js?v=343-dolomiti-sync'));
+  assert.match(htmlSrc, /\/js\/admin\/admin-devices-ev\.js\?v=\d+-[a-z0-9-]+/);
   assert.match(htmlSrc, /\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/);
 });
 
@@ -17275,4 +17275,232 @@ test('Centro Bollette (#344/#244): modulo dolomiti_bills senza tool AI, catalogo
   assert.equal((store.match(/async syncDolomitiBills\(/g) || []).length, 1, 'energyStore: syncDolomitiBills deduplicato');
   assert.ok(view.includes('Bollette & Scadenze') && view.includes('BillsAnalyticsTab'));
   assert.ok(fs.readFileSync(path.join(root, 'server.js'), 'utf8').split('\n').length < 400, 'server.js deve restare < 400 righe');
+});
+
+test('#375 ABB WebSocket URL preserva @ in chiaro ed effettua 1 solo retry con forceToken=true', async () => {
+  const { EventEmitter } = require('events');
+  const abbProvider = require('../src/providers/abb-wallbox.provider');
+  const url = abbProvider.buildAbbWsLoginUrl('sid/with+chars', 'user.test@example.com');
+  assert.ok(url.includes('e=user.test@example.com'), `email deve preservare @ in chiaro: ${url}`);
+  assert.ok(!url.includes('%40'), `email non deve contenere %40: ${url}`);
+  assert.ok(url.includes(`t=${encodeURIComponent('sid/with+chars')}`), `sid deve restare URL-encoded: ${url}`);
+
+  // Mock require('ws') in cache (crittografia reale des-ede3-ecb su OpenSSL 3)
+  const wsResolved = require.resolve('ws');
+  const origWsModule = require.cache[wsResolved];
+  const abbResolved = require.resolve('../src/providers/abb-wallbox.provider');
+  const origAbbModule = require.cache[abbResolved];
+  const seenUrls = [];
+  let wsAttempt = 0;
+
+  class MockWebSocket extends EventEmitter {
+    constructor(wsUrl) {
+      super();
+      seenUrls.push(wsUrl);
+      const myAttempt = ++wsAttempt;
+      setImmediate(() => {
+        if (myAttempt === 1) {
+          this.emit('message', Buffer.from(JSON.stringify({ method: 'login', code: 1, msg: 'expired session' })));
+        } else {
+          this.emit('message', Buffer.from(JSON.stringify({ method: 'login', code: 0 })));
+        }
+      });
+    }
+    send(payload) {
+      const msg = JSON.parse(payload);
+      if (msg.method === 'remote_control') {
+        if (!this._identityDone) {
+          this._identityDone = true;
+          const raw = '00'.repeat(60);
+          setImmediate(() => this.emit('message', Buffer.from(JSON.stringify({ method: 'remote_control', data: { raw } }))));
+        } else {
+          const raw = 'FE00000000';
+          setImmediate(() => this.emit('message', Buffer.from(JSON.stringify({ method: 'remote_control', data: { raw } }))));
+        }
+      }
+    }
+    close() {
+      setImmediate(() => this.emit('close'));
+    }
+  }
+
+  try {
+    require.cache[wsResolved] = { id: wsResolved, filename: wsResolved, loaded: true, exports: MockWebSocket };
+    delete require.cache[abbResolved];
+    const patchedAbb = require('../src/providers/abb-wallbox.provider');
+
+    const forceFlags = [];
+    const ctx = {
+      config: { abb: { email: 'user.test@example.com' } },
+      wallboxState: { connected: true, deviceNumber: 'TACW11000000TEST' },
+      async _abbGet(_path, forceToken = false) {
+        forceFlags.push(Boolean(forceToken));
+        return {
+          sessionId: forceToken ? 'fresh-sid-2' : 'stale-sid-1',
+          authen: 'user.test@example.com',
+          id: 'uid-123'
+        };
+      },
+      _abbSendWsFrame: patchedAbb._abbSendWsFrame
+    };
+
+    const res = await ctx._abbSendWsFrame(0xB6, Buffer.from([0x00]));
+    assert.deepEqual(res, { ok: true, code: 0 });
+    assert.deepEqual(forceFlags, [false, true], 'deve fare esattamente 1 retry con forceToken=true');
+    assert.equal(seenUrls.length, 2);
+    assert.ok(seenUrls[0].includes('e=user.test@example.com') && !seenUrls[0].includes('%40'));
+    assert.ok(seenUrls[1].includes('t=fresh-sid-2'));
+  } finally {
+    if (origWsModule) require.cache[wsResolved] = origWsModule;
+    delete require.cache[abbResolved];
+    if (origAbbModule) require.cache[abbResolved] = origAbbModule;
+  }
+});
+
+test('#375 LoadShedding: backoff esponenziale Wallbox, priorita Casa->Wallbox e zero stacco domestico', async () => {
+  const { LoadSheddingService } = require('../src/load-shedding');
+  const shellyCalls = [];
+  const wbCalls = [];
+  const alerts = [];
+  let shouldFailWb = true;
+
+  const ls = new LoadSheddingService({
+    db: { get: async () => null, set: async () => {} },
+    eventBus: { publish: () => {} },
+    notifier: { send: async (a) => { alerts.push(a); } },
+    evClimateHub: {
+      getUnifiedStatus: () => ({
+        wallbox: { connected: true, isConnected: true, isCharging: true, autoLoadBalance: true, powerW: 6262, currentLimitA: 27, ratedCurrentA: 32, voltageV: 230, phases: 1 },
+        loadBalance: { wallboxWatts: 6262, maxBreakerWatts: 6000 }
+      }),
+      controlWallbox: async (action, value) => {
+        wbCalls.push({ action, value });
+        if (shouldFailWb) throw new Error('WebSocket ChargerSync login rifiutato (code=1)');
+        return { success: true };
+      }
+    },
+    shellyEnergy: {
+      config: { devices: [{ id: 'cappa_cucina', name: 'Presa Cappa Cucina', room: 'Cucina', enabled: true }] },
+      getDeviceState: () => ({ online: true, isOn: true, powerW: 400 }),
+      getTotalPowerW: () => 400,
+      setSwitch: async (id, on) => { shellyCalls.push({ id, on }); return { success: true }; }
+    },
+    merossEnergy: {
+      getStatus: () => ({ totalWatts: 21, plugs: [] }),
+      isAlwaysOnProtectedPlug: () => false
+    }
+  });
+
+  ls.config.indoorShedW = 3500;
+  ls.config.mainBreakerShedW = 6000;
+  ls.config.persistSeconds = 15;
+  ls.config.moderatePersistSeconds = 15;
+
+  const t0 = 1_700_000_000_000;
+  // Tick 1: errore Wallbox -> backoff 30s
+  await ls.evaluate(t0);
+  assert.equal(wbCalls.length, 1);
+  assert.equal(ls.wallboxErrorState.consecutiveErrors, 1);
+  assert.equal(ls.wallboxErrorState.backoffUntilMs, t0 + 30000);
+
+  // Tick a +5s: in backoff, nessuna nuova chiamata verso cloud ABB
+  await ls.evaluate(t0 + 5000);
+  assert.equal(wbCalls.length, 1, 'durante backoff 30s non deve chiamare controlWallbox');
+
+  // Tick a +31s: supera persistSeconds e backoff scaduto -> ritenta, fallisce (backoff 60s), casa protetta
+  const resProtect = await ls.evaluate(t0 + 31000);
+  assert.equal(wbCalls.length, 2);
+  assert.equal(ls.wallboxErrorState.consecutiveErrors, 2);
+  assert.equal(ls.wallboxErrorState.backoffUntilMs, t0 + 31000 + 60000);
+  assert.equal(resProtect.action, 'wallbox_unreachable_house_protected');
+  assert.equal(shellyCalls.length, 0, 'Presa Cappa Cucina non deve mai essere staccata se Wallbox irraggiungibile');
+  assert.ok(alerts.some((a) => a.level === 'critical' && a.dedupKey === 'load-shedding-wallbox-unreachable'));
+
+  // Dopo scadenza backoff 60s, un successo azzera wallboxErrorState
+  shouldFailWb = false;
+  await ls.evaluate(t0 + 92000);
+  assert.equal(ls.wallboxErrorState.consecutiveErrors, 0);
+  assert.equal(ls.wallboxErrorState.backoffUntilMs, 0);
+  assert.equal(ls.wallboxErrorState.lastError, null);
+});
+
+test('#375 LoadShedding: auto-ripristino Shelly 15s con margine 300W e cap anti-loop 3 tentativi in 15m', async () => {
+  const { LoadSheddingService } = require('../src/load-shedding');
+  let indoorW = 3600;
+  let cappaOn = true;
+  let cappaPowerW = 400;
+  const shellyCalls = [];
+  const published = [];
+  const alerts = [];
+
+  const ls = new LoadSheddingService({
+    db: { get: async () => null, set: async () => {} },
+    eventBus: { publish: (event, payload) => published.push({ event, payload }) },
+    notifier: { send: async (a) => { alerts.push(a); } },
+    climateOptimizer: {
+      getElectricalLoads: () => ({
+        indoorLoadW: indoorW,
+        mainMeterTotalW: indoorW,
+        wallboxWatts: 0,
+        maxBreakerWatts: 6000
+      })
+    },
+    shellyEnergy: {
+      config: { devices: [{ id: 'cappa_cucina', name: 'Presa Cappa Cucina', room: 'Cucina', enabled: true }] },
+      getDeviceState: () => ({ online: true, isOn: cappaOn, powerW: cappaOn ? cappaPowerW : 0 }),
+      setSwitch: async (id, on) => {
+        shellyCalls.push({ id, on });
+        cappaOn = on;
+        return { success: true };
+      }
+    }
+  });
+
+  ls.config.indoorShedW = 3500;
+  ls.config.indoorCriticalShedW = 4200;
+  ls.config.mainBreakerShedW = 6000;
+  ls.config.useThermalCurve = false;
+  ls.config.persistSeconds = 0;
+  ls.config.cooldownBetweenShedsSeconds = 5;
+  ls.config.shellyAutoRestoreEnabled = true;
+  ls.config.shellyAutoRestoreSeconds = 15;
+  ls.config.shellyAutoRestoreMarginW = 300;
+  ls.config.shellyAutoRestoreMaxAttempts = 3;
+
+  const t0 = 1_700_000_000_000;
+  // Stacco reale su sovraccarico interno
+  const shedRes = await ls.evaluate(t0);
+  assert.equal(shedRes.action, 'shed');
+  assert.equal(cappaOn, false);
+  assert.equal(ls.pendingShellyRestores.size, 1);
+
+  // Carico cala entro margine: 2800 + 400 = 3200 <= 3500 - 300
+  indoorW = 2800;
+  const r1 = await ls.evaluate(t0 + 10000);
+  assert.equal(r1.action, 'pre_warning'); // safeSinceAt impostato qui
+  const r2 = await ls.evaluate(t0 + 20000); // +10s: NON ancora riattivata
+  assert.notEqual(r2.action, 'shelly_auto_restored');
+  assert.equal(cappaOn, false);
+
+  const r3 = await ls.evaluate(t0 + 25000); // +15s: riattivata!
+  assert.equal(r3.action, 'shelly_auto_restored');
+  assert.equal(cappaOn, true);
+  assert.ok(shellyCalls.some((c) => c.id === 'cappa_cucina' && c.on === true));
+  assert.ok(published.some((p) => p.event === 'energy:shelly_restored'));
+
+  // Simula 3 tentativi già eseguiti nella finestra 15m -> cap anti-loop sospende l'auto-ripristino
+  cappaOn = false;
+  ls.pendingShellyRestores.set('shelly_cappa_cucina', {
+    deviceId: 'shelly_cappa_cucina',
+    shellyId: 'cappa_cucina',
+    deviceName: 'Presa Cappa Cucina',
+    powerW: 400,
+    shedAt: t0 + 30000,
+    safeSinceAt: t0 + 30000
+  });
+  ls.shellyRestoreAttempts.set('shelly_cappa_cucina', [t0 + 1000, t0 + 2000, t0 + 3000]);
+  await ls.evaluate(t0 + 50000);
+  assert.equal(ls.pendingShellyRestores.size, 0, 'dopo 3 tentativi in 15m deve rimuovere da pendingShellyRestores');
+  assert.equal(cappaOn, false, 'non deve riaccendere oltre il limite anti-loop');
+  assert.ok(alerts.some((a) => a.dedupKey === 'load-shedding-shelly-restore-cap-shelly_cappa_cucina'));
 });

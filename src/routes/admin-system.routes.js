@@ -43,7 +43,8 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'wallbox:state_changed',
       'spatial:layout_changed',
       'energy:load_shed',
-      'energy:wallbox_balanced'
+      'energy:wallbox_balanced',
+      'energy:shelly_restored'
     ]);
 
     const onEvent = (evt) => {
