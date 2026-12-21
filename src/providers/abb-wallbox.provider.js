@@ -181,7 +181,8 @@ module.exports = {
         3: 'Cavo collegato (In attesa avvio)',
         4: 'Sospesa (Auto collegata, in pausa)',
         6: 'In Ricarica (Erogazione attiva)',
-        8: 'Sessione conclusa (Cavo collegato)'
+        8: 'Sessione conclusa (Cavo collegato)',
+        9: 'Sospesa / Carica completata (Cavo collegato)'
       };
 
       const isCharging = connectorCode !== null
@@ -216,6 +217,18 @@ module.exports = {
         costEur: +(+(Number(s.energy || 0) / 1000) * fallbackElecRate).toFixed(2)
       }));
 
+      const cloudAdjustCurrentA = Number(p0.adjustCurrent) > 0 ? Number(p0.adjustCurrent) : null;
+      const currentOfferedA = isCharging && Number(portDetail.currentOffered) > 0
+        ? +(Number(portDetail.currentOffered) / 100 / phases).toFixed(1)
+        : null;
+      const persistedLimitA = Number(this.config?.abb?.lastSetCurrentLimitA) > 0
+        ? Math.min(ratedCurrent, Math.max(6, Math.round(Number(this.config.abb.lastSetCurrentLimitA))))
+        : null;
+      const effectiveLimitA = persistedLimitA
+        || (Number(this.wallboxState.currentLimitA) > 0 ? Number(this.wallboxState.currentLimitA) : null)
+        || cloudAdjustCurrentA
+        || ratedCurrent;
+
       this.wallboxState = {
         ...this.wallboxState,
         connected: true,
@@ -234,7 +247,9 @@ module.exports = {
         connectorStatusLabel: connectorLabels[connectorCode] || `Codice ${connectorCode ?? 'N/D'}`,
         isConnected,
         isCharging,
-        currentLimitA: Number(p0.adjustCurrent) > 0 ? Number(p0.adjustCurrent) : (this.wallboxState.currentLimitA || ratedCurrent),
+        currentLimitA: effectiveLimitA,
+        cloudAdjustCurrentA,
+        currentOfferedA,
         powerW: livePowerW,
         voltageV: liveVoltageV,
         currentA: liveCurrentA,
@@ -451,9 +466,15 @@ module.exports = {
       await this._abbSendWsFrame(CMD_STOP, Buffer.from([0x00]));
       eventLogger.log('abb_wallbox', `⏹️ [ABB Terra AC] Comando STOP inviato via Cloud WebSocket`);
     } else if (action === 'set_current') {
-      const amps = Math.max(6, Math.min(this.wallboxState.ratedCurrentA || 32, Number(value || 16)));
+      const amps = Math.max(6, Math.min(this.wallboxState.ratedCurrentA || 32, Math.round(Number(value || 16))));
       await this._abbSendWsFrame(CMD_POWER_CONTROL, Buffer.from([0x00, amps & 0xFF]));
       this.wallboxState.currentLimitA = amps;
+      if (this.config?.abb) {
+        this.config.abb.lastSetCurrentLimitA = amps;
+        if (typeof this.saveConfig === 'function') {
+          await this.saveConfig().catch(() => {});
+        }
+      }
       eventLogger.log('abb_wallbox', `⚡ [ABB Terra AC] Limite corrente impostato a ${amps}A via Cloud WebSocket`);
     }
 
