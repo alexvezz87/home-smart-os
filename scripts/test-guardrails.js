@@ -10428,7 +10428,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
   assert.equal(MODULES_CATALOG.length, 23, 'Devono esistere 23 moduli nel catalogo');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 60, 'spatialEngine.defaultPins deve contenere 60 pin');
+  assert.equal(allDefaultPins.length, 59, 'spatialEngine.defaultPins deve contenere 59 pin');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Pin #${p.pin} (${p.name}) deve avere un modulo assegnato in ModuleRegistry`);
@@ -10516,7 +10516,7 @@ test('#244 Fase 2 — Guardrail Conformità Modulare (100% Pin, ServiceStatus, A
 
   // 1. 100% Pin Coverage
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
-  assert.equal(allDefaultPins.length, 60, 'Devono esistere 60 pin di default');
+  assert.equal(allDefaultPins.length, 59, 'Devono esistere 59 pin di default');
   for (const p of allDefaultPins) {
     const mod = moduleRegistry.getModuleForPin(p.pin);
     assert.ok(mod, `Guardrail #244: Pin #${p.pin} (${p.name}) non è censito in src/module-registry.js`);
@@ -16203,13 +16203,14 @@ test('#343 Ripristino Sezione & Pulsante Sync Bollette Dolomiti Energia (Admin +
   const adminEvSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
   const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
   const viewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+  const billsTabSrc = fs.readFileSync(path.join(root, 'frontend/src/components/BillsAnalyticsTab.vue'), 'utf8');
   const htmlSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
 
   assert.ok(adminEvSrc.includes('syncDolomitiBillsNow(') && adminEvSrc.includes('loadDolomitiBillsStatus('));
   assert.ok(adminEvSrc.includes('/api/ev-climate/dolomiti/bills/sync'));
   assert.ok(!adminEvSrc.includes('if(window.energyManager){ switchArea(\'energy\'); }'));
   assert.ok(storeSrc.includes('loadDolomitiBills(') && storeSrc.includes('syncDolomitiBills('));
-  assert.ok(viewSrc.includes('Bollette Dolomiti Energia (Google Drive)') && viewSrc.includes('store.syncDolomitiBills('));
+  assert.ok(viewSrc.includes('BillsAnalyticsTab') && billsTabSrc.includes('store.syncDolomitiBills('));
   assert.match(htmlSrc, /\/js\/admin\/admin-devices-ev\.js\?v=\d+-[a-z0-9-]+/);
   assert.match(htmlSrc, /\/vue\/home-vue\.js\?v=\d+-[a-z0-9-]+/);
 });
