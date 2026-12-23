@@ -1037,4 +1037,49 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
       res.status(500).json({ success: false, error: error.message });
     }
   });
+
+  app.get('/api/load-shedding/analytics', (req, res) => {
+    if (!services.loadShedding) {
+      return res.status(503).json({ success: false, error: 'LoadSheddingService non inizializzato' });
+    }
+    try {
+      const days = req.query.days ? Number(req.query.days) : 30;
+      const data = services.loadShedding.getAnalytics({ days });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/load-shedding/incidents', (req, res) => {
+    if (!services.loadShedding) {
+      return res.status(503).json({ success: false, error: 'LoadSheddingService non inizializzato' });
+    }
+    try {
+      const data = services.loadShedding.getIncidents({
+        days: req.query.days ? Number(req.query.days) : 30,
+        tier: req.query.tier || null,
+        category: req.query.category || null,
+        limit: req.query.limit ? Number(req.query.limit) : 100
+      });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/load-shedding/what-if', (req, res) => {
+    if (!services.loadShedding) {
+      return res.status(503).json({ success: false, error: 'LoadSheddingService non inizializzato' });
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const candidateConfig = body.config && typeof body.config === 'object' ? body.config : body;
+      const days = body.days ? Number(body.days) : 30;
+      const data = services.loadShedding.simulateWhatIf(candidateConfig, { days });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
 };

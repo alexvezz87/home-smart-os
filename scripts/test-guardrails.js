@@ -17747,3 +17747,165 @@ test('#381 ShellyEnergyService: ensurePowerOnDefault initial_state=on e restoreD
   assert.equal(restored[0].success, true);
   assert.ok(calls.some((u) => u.includes('/rpc/Switch.Set?id=0&on=true')));
 });
+
+test('#383 Micro-Blackout Watchdog v2: rileva 45s (sendEmail=false, activeDevices), ignora blip 5s', async () => {
+  const db = require('../src/db');
+  const { PowerOutageWatchdog } = require('../src/power-watchdog');
+  const origSet = db.set;
+  db.set = async () => {};
+
+  const events = [];
+  const notifications = [];
+  const recordedOutages = [];
+  const fakeBus = { publish(name, payload) { events.push({ name, payload }); } };
+  const fakeNotifier = { async send(n) { notifications.push(n); return { ok: true }; } };
+  const fakeAnalytics = { async recordOutageEvent(evt, opts) { recordedOutages.push({ evt, opts }); } };
+  const fakeMeross = {
+    getStatus: () => ({
+      plugs: [
+        { id: 'cucina', name: 'Presa cucina', isOn: true, powerW: 2000 },
+        { id: 'dyson', name: 'Spina Dyson', isOn: true, powerW: 1600 }
+      ]
+    })
+  };
+
+  try {
+    const wd = new PowerOutageWatchdog({
+      eventBus: fakeBus,
+      notifier: fakeNotifier,
+      loadAnalytics: fakeAnalytics,
+      merossEnergy: fakeMeross
+    });
+    wd.config.hysteresisChecks = 3;
+
+    const onlineProbe = {
+      iliadboxConfigured: true,
+      iliadboxReachable: true,
+      configuredLocalNodes: 2,
+      reachableLocalNodes: 2,
+      probeNodes: [],
+      housePowerW: 3600,
+      wallboxPowerW: 0,
+      volvoCharging: false
+    };
+    const outageProbe = {
+      iliadboxConfigured: true,
+      iliadboxReachable: true,
+      configuredLocalNodes: 2,
+      reachableLocalNodes: 0,
+      probeNodes: [],
+      housePowerW: 0,
+      wallboxPowerW: 0,
+      volvoCharging: false
+    };
+
+    const t0 = 1_700_100_000_000;
+    // Online iniziale -> cattura snapshot pre-blackout
+    await wd.evaluateProbe({ probe: onlineProbe, nowMs: t0, persist: false });
+    assert.equal(wd.state.lastActiveDevices.length, 2);
+
+    // 1. Blip transitorio di 5s -> ignorato
+    await wd.evaluateProbe({ probe: outageProbe, nowMs: t0 + 10_000, persist: false });
+    const blipRes = await wd.evaluateProbe({ probe: onlineProbe, nowMs: t0 + 15_000, persist: false });
+    assert.equal(blipRes.transitioned, null);
+    assert.equal(wd.state.history.length, 0);
+    assert.equal(notifications.length, 0);
+    assert.equal(events.filter((e) => e.name === 'power:micro_outage').length, 0);
+
+    // 2. Micro-blackout di 45s -> MICRO_OUTAGE_BREAKER_TRIP, sendEmail=false, activeDevices allegati e preOutagePowerW preservato
+    await wd.evaluateProbe({ probe: outageProbe, nowMs: t0 + 60_000, persist: false });
+    const microRes = await wd.evaluateProbe({ probe: { ...onlineProbe, housePowerW: 50 }, nowMs: t0 + 105_000, persist: false });
+    assert.equal(microRes.transitioned, 'micro_outage');
+    assert.equal(wd.state.history.length, 1);
+    assert.equal(wd.state.history[0].type, 'MICRO_OUTAGE_BREAKER_TRIP');
+    assert.equal(wd.state.history[0].lastKnownPowerW, 3600);
+    assert.equal(wd.state.history[0].isMicro, true);
+    assert.equal(wd.state.history[0].activeDevices.length, 2);
+    assert.ok(events.some((e) => e.name === 'power:micro_outage'));
+    assert.ok(events.some((e) => e.name === 'power:restored'));
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].sendEmail, false);
+    assert.equal(recordedOutages.length, 1);
+    assert.equal(recordedOutages[0].opts.isMicro, true);
+  } finally {
+    db.set = origSet;
+  }
+});
+
+test('#383 LoadAnalyticsService: consolidamento 1 incidente / 1 write TiDB, analytics, killer combos e what-if', async () => {
+  const { LoadAnalyticsService } = require('../src/load-analytics');
+  let dbWrites = 0;
+  const saved = [];
+  const published = [];
+  const fakeDb = {
+    async get() { return null; },
+    async set(key, val) {
+      if (key === 'load-overload-incidents') {
+        dbWrites++;
+        saved.push(JSON.parse(JSON.stringify(val)));
+      }
+    }
+  };
+  const fakeBus = { publish(name, payload) { published.push({ name, payload }); } };
+
+  const svc = new LoadAnalyticsService({ db: fakeDb, eventBus: fakeBus, archiveFile: null });
+  await svc.init();
+  assert.equal(dbWrites, 0, 'init non deve scrivere su TiDB');
+
+  const t0 = Date.now() - 120_000;
+  const devices = [
+    { id: 'cucina', name: 'Presa cucina', powerW: 2000, source: 'meross' },
+    { id: 'dyson', name: 'Dyson HP11', powerW: 2300, source: 'meross' }
+  ];
+
+  // warning -> critical -> critical -> nominal = 1 solo incidente e 1 sola scrittura TiDB
+  await svc.observeTick({ nowMs: t0, houseW: 3000, totalW: 3000, evW: 0, tier: 'warning', activeDevices: devices });
+  await svc.observeTick({ nowMs: t0 + 10_000, houseW: 4300, totalW: 4300, evW: 0, tier: 'critical', activeDevices: devices });
+  await svc.observeTick({ nowMs: t0 + 20_000, houseW: 4500, totalW: 4500, evW: 0, tier: 'critical', activeDevices: devices, shedAction: { deviceId: 'plug_cucina', deviceName: 'Presa cucina', powerW: 2000 } });
+  assert.equal(dbWrites, 0, 'nessuna scrittura TiDB mentre episodio ancora aperto');
+
+  const closed = await svc.observeTick({ nowMs: t0 + 35_000, houseW: 1200, totalW: 1200, evW: 0, tier: 'nominal', activeDevices: [] });
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.incident.maxTier, 'critical');
+  assert.equal(closed.incident.peakHouseW, 4500);
+  assert.equal(dbWrites, 1, 'esattamente 1 scrittura TiDB alla chiusura dell episodio');
+  assert.ok(published.some((e) => e.name === 'energy:load_incident'));
+
+  // Secondo evento via recordOutageEvent
+  await svc.recordOutageEvent({
+    startedAt: t0 + 50_000,
+    endedAt: t0 + 90_000,
+    durationMs: 40_000,
+    type: 'MICRO_OUTAGE_BREAKER_TRIP',
+    activeDevices: devices
+  }, { isMicro: true });
+  assert.equal(dbWrites, 2);
+
+  const analytics = svc.getAnalytics({ days: 30, currentConfig: { indoorEmergencyShedW: 5300, emergencyPersistSeconds: 10 } });
+  assert.equal(analytics.kpi.totalIncidents, 2);
+  assert.equal(analytics.kpi.criticalCount, 1);
+  assert.equal(analytics.kpi.microBlackouts, 1);
+  assert.equal(analytics.kpi.shedActionsCount, 1);
+  assert.equal(analytics.hourlyProfile.length, 24);
+  assert.ok(analytics.killerCombinations.length >= 1);
+  assert.ok(analytics.topDevices.length >= 2);
+  assert.ok(analytics.recommendations.length >= 1);
+  assert.equal(analytics.recentBlackouts.length, 1);
+
+  const baseCfg = { indoorWarningW: 2800, indoorShedW: 3300, indoorCriticalShedW: 4000, indoorEmergencyShedW: 5300, moderatePersistSeconds: 45, persistSeconds: 15, emergencyPersistSeconds: 10 };
+  const whatIf = svc.simulateWhatIf(
+    { indoorShedW: 4600, indoorCriticalShedW: 5000, indoorEmergencyShedW: 5600 },
+    {
+      days: 30,
+      baseConfig: baseCfg
+    }
+  );
+  assert.equal(whatIf.incidentsEvaluated, 2);
+  assert.equal(whatIf.base.critical, 2);
+  assert.equal(whatIf.candidate.warning, 2);
+  assert.ok(typeof whatIf.delta.estimatedShedsDelta === 'number');
+
+  const sameWhatIf = svc.simulateWhatIf(baseCfg, { days: 30, baseConfig: baseCfg });
+  assert.equal(sameWhatIf.delta.mitigatedBlackouts, 0);
+  assert.equal(sameWhatIf.delta.estimatedShedsDelta, 0);
+});
