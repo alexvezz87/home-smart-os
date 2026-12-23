@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const axios = require('axios');
 const db = require('../db');
 const eventLogger = require('../event-logger');
@@ -147,20 +148,35 @@ module.exports = {
         if (!next) break;
       }
 
-      // Salva persistentemente su disco e su TiDB Cloud (energy_history_store)
+      // Salva persistentemente su disco e su TiDB Cloud (energy_history_store) solo se cambiato / throttle 15 min
       try {
-        const dataDir = path.dirname(historyFilePath);
-        if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-        const historyData = {
-          schemaVersion: 2,
-          lastUpdated: new Date().toISOString(),
-          recordCount: Object.keys(persistedRecords).length,
-          records: persistedRecords
-        };
-        fs.writeFileSync(historyFilePath, JSON.stringify(historyData, null, 2), 'utf8');
-        try {
-          db.setHistory('bosch-energy-history', historyData).catch(() => {});
-        } catch (_) {}
+        const nowMs = Date.now();
+        const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+        const contentHash = crypto.createHash('sha1').update(JSON.stringify(persistedRecords)).digest('hex');
+        const hashChanged = contentHash !== this._lastBoschHistoryHash;
+        if (hashChanged) {
+          const dataDir = path.dirname(historyFilePath);
+          if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+          const historyData = {
+            schemaVersion: 2,
+            lastUpdated: new Date(nowMs).toISOString(),
+            recordCount: Object.keys(persistedRecords).length,
+            records: persistedRecords
+          };
+          fs.writeFileSync(historyFilePath, JSON.stringify(historyData, null, 2), 'utf8');
+          this._lastBoschHistoryHash = contentHash;
+          const isFirstSave = !this._lastBoschHistoryDbPersistAt;
+          const dateChanged = todayStr !== this._lastBoschHistoryDbPersistDate;
+          const dbIntervalElapsed = (nowMs - this._lastBoschHistoryDbPersistAt) >= 15 * 60 * 1000;
+          if (isFirstSave || dateChanged || (contentHash !== this._lastBoschHistoryDbHash && dbIntervalElapsed)) {
+            this._lastBoschHistoryDbHash = contentHash;
+            this._lastBoschHistoryDbPersistAt = nowMs;
+            this._lastBoschHistoryDbPersistDate = todayStr;
+            try {
+              db.setHistory('bosch-energy-history', historyData).catch(() => {});
+            } catch (_) {}
+          }
+        }
       } catch (_) {}
 
       const dolomitiRates = dolomitiBillsSync.getCurrentRates();

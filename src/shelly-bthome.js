@@ -68,6 +68,8 @@ class ShellyBthomeService {
     this.reconcileTimer = null;
     this._paused = false;
     this._initialized = false;
+    this._lastPersistDoorSig = null;
+    this._lastPersistAt = 0;
   }
 
   _resolveDep(key, modulePath) {
@@ -239,6 +241,16 @@ class ShellyBthomeService {
   }
 
   _persistStateSnapshot() {
+    const nowMs = this._nowFn();
+    const sig = Array.from(this.doorStates.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, st]) => `${id}:${Boolean(st?.isOpen)}:${st?.batteryPct ?? ''}`)
+      .join('|');
+    if (sig === this._lastPersistDoorSig && (nowMs - this._lastPersistAt) < 15 * 60 * 1000) {
+      return;
+    }
+    this._lastPersistDoorSig = sig;
+    this._lastPersistAt = nowMs;
     const snapshot = {};
     for (const [id, st] of this.doorStates.entries()) {
       snapshot[id] = st;

@@ -303,7 +303,7 @@ module.exports = {
               if (now - lastTs > 30000) {
                 cam.lastMotion = new Date().toISOString();
                 cam.lastEventType = name === 'IsPeople' ? 'Persona Rilevata (AI)' : 'Movimento Ottico';
-                this.saveConfig();
+                this.saveConfig({ immediate: false });
 
                 const label = name === 'IsPeople' ? '🧍 RILEVATA PERSONA (AI ONVIF)' : '🏃 RILEVATO MOVIMENTO';
                 eventLogger.log('security', `${label} su telecamera "${cam.name}" (${cam.room})`, {

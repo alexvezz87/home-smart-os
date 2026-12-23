@@ -567,6 +567,8 @@ class ServiceStatusManager {
     this.history = {};
     this.lastSampleMs = 0;
     this.sampleTimer = null;
+    this._lastHistoryPersistAt = 0;
+    this._lastServiceStatusSig = null;
   }
 
   async init(modules = {}) {
@@ -604,9 +606,19 @@ class ServiceStatusManager {
     }
     this.lastSampleMs = now;
 
-    try {
-      await db.set(HISTORY_DB_KEY, this.history, false);
-    } catch (_) {}
+    const statusSig = services
+      .map((s) => `${s.id}:${s.status}`)
+      .sort()
+      .join('|');
+    const shouldPersistHistory = statusSig !== this._lastServiceStatusSig
+      || (now - this._lastHistoryPersistAt) >= 30 * 60 * 1000;
+    if (shouldPersistHistory) {
+      this._lastServiceStatusSig = statusSig;
+      this._lastHistoryPersistAt = now;
+      try {
+        await db.set(HISTORY_DB_KEY, this.history, false);
+      } catch (_) {}
+    }
     return services;
   }
 

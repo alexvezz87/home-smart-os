@@ -34,10 +34,12 @@ const DEFAULT_CONFIG = {
   indoorWarningW: 2800,
   indoorShedW: 3300,
   indoorCriticalShedW: 4000,
+  indoorEmergencyShedW: 5300,
   mainBreakerShedW: 6000,
   useThermalCurve: true,
   moderatePersistSeconds: 45,
   persistSeconds: 15,
+  emergencyPersistSeconds: 10,
   dysonShedMode: 'heat_off',
   wallboxProactiveBalance: true,
   wallboxMaxAmps: 26,
@@ -118,10 +120,18 @@ class LoadSheddingService {
         tier: 'flat'
       };
     }
+    const mainLimitW = this.config.mainBreakerShedW || 6000;
+    const emergencyW = this.config.indoorEmergencyShedW ?? 5300;
+    const mainEmergencyW = mainLimitW + 1400;
+    if (effectiveIndoorLoadW >= emergencyW || effectiveMainMeterTotalW >= mainEmergencyW) {
+      return {
+        persistMs: (this.config.emergencyPersistSeconds ?? 10) * 1000,
+        tier: 'emergency'
+      };
+    }
     const criticalW = this.config.indoorCriticalShedW ?? 4000;
-    const mainCriticalW = (this.config.mainBreakerShedW || 6000) + 600;
-    const isCritical = effectiveIndoorLoadW >= criticalW || effectiveMainMeterTotalW >= mainCriticalW;
-    if (isCritical) {
+    const mainCriticalW = mainLimitW + 600;
+    if (effectiveIndoorLoadW >= criticalW || effectiveMainMeterTotalW >= mainCriticalW) {
       return {
         persistMs: (this.config.persistSeconds ?? 15) * 1000,
         tier: 'critical'
@@ -229,6 +239,8 @@ class LoadSheddingService {
     const indoorShedW = clampNum(src.indoorShedW, cur.indoorShedW ?? DEFAULT_CONFIG.indoorShedW, 1000, 6000);
     const rawCriticalW = clampNum(src.indoorCriticalShedW, cur.indoorCriticalShedW ?? DEFAULT_CONFIG.indoorCriticalShedW, 1500, 8000);
     const indoorCriticalShedW = Math.max(indoorShedW, rawCriticalW);
+    const rawEmergencyW = clampNum(src.indoorEmergencyShedW, cur.indoorEmergencyShedW ?? DEFAULT_CONFIG.indoorEmergencyShedW, 2000, 8000);
+    const indoorEmergencyShedW = Math.max(indoorCriticalShedW, rawEmergencyW);
     const wallboxMaxAmps = clampNum(src.wallboxMaxAmps, cur.wallboxMaxAmps ?? DEFAULT_CONFIG.wallboxMaxAmps, 6, 32);
     const rawWallboxMinAmps = clampNum(src.wallboxMinAmps, cur.wallboxMinAmps ?? DEFAULT_CONFIG.wallboxMinAmps, 6, 16);
     const wallboxMinAmps = Math.min(wallboxMaxAmps, rawWallboxMinAmps);
@@ -241,10 +253,12 @@ class LoadSheddingService {
       indoorWarningW: clampNum(src.indoorWarningW, cur.indoorWarningW ?? DEFAULT_CONFIG.indoorWarningW, 500, 5000),
       indoorShedW,
       indoorCriticalShedW,
+      indoorEmergencyShedW,
       mainBreakerShedW: clampNum(src.mainBreakerShedW, cur.mainBreakerShedW ?? DEFAULT_CONFIG.mainBreakerShedW, 2000, 10000),
       useThermalCurve: src.useThermalCurve !== undefined ? Boolean(src.useThermalCurve) : (cur.useThermalCurve !== false),
       moderatePersistSeconds: clampNum(src.moderatePersistSeconds, cur.moderatePersistSeconds ?? DEFAULT_CONFIG.moderatePersistSeconds, 5, 300),
       persistSeconds: clampNum(src.persistSeconds, cur.persistSeconds ?? DEFAULT_CONFIG.persistSeconds, 0, 120),
+      emergencyPersistSeconds: clampNum(src.emergencyPersistSeconds, cur.emergencyPersistSeconds ?? DEFAULT_CONFIG.emergencyPersistSeconds, 0, 60),
       dysonShedMode,
       wallboxProactiveBalance: src.wallboxProactiveBalance !== undefined ? Boolean(src.wallboxProactiveBalance) : (cur.wallboxProactiveBalance !== false),
       wallboxMaxAmps,
@@ -960,6 +974,23 @@ class LoadSheddingService {
       const { indoorLoadW, mainMeterTotalW, wallboxWatts } = loads;
       const notifier = this._dep('notifier');
       const nestCaster = this._dep('nestCaster');
+
+      // Guardia Anti-Blackout / Telemetria Stale (#381)
+      if (!forceDryRun) {
+        const powerWatchdog = this._dep('powerWatchdog');
+        const wdSt = powerWatchdog?.getStatus?.()?.state || powerWatchdog?.state || null;
+        if (wdSt && (wdSt.status === 'outage' || Number(wdSt.consecutiveFailures || 0) >= 1)) {
+          this.overloadSinceAt = null;
+          const res = {
+            action: 'outage_guard_hold',
+            reason: wdSt.status === 'outage' ? 'blackout_active' : 'probe_failures',
+            consecutiveFailures: Number(wdSt.consecutiveFailures || 0),
+            loads
+          };
+          this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+          return res;
+        }
+      }
 
       const { phantomW } = forceDryRun ? { phantomW: 0 } : this._computePendingPhantomW(nowMs);
       const effectiveIndoorLoadW = Math.max(0, indoorLoadW - phantomW);
