@@ -35,6 +35,8 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'twinkly:state_changed',
       'modules:changed',
       'hue:light_changed',
+      'power:micro_outage',
+      'energy:load_incident',
       'meross:state_changed',
       'bosch:state_changed',
       'climate:setpoint_changed',

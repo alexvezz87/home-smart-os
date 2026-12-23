@@ -6,11 +6,13 @@ const CONFIG_DB_KEY = 'power-watchdog-config';
 const STATE_DB_KEY = 'power-watchdog-state';
 
 const PROBE_INTERVAL_MS = 30 * 1000;
+const FAST_PROBE_INTERVAL_MS = 10 * 1000;
 const DEFAULT_HYSTERESIS_CHECKS = 3;
+const DEFAULT_MICRO_OUTAGE_MIN_SECONDS = 15;
 const DEFAULT_FRIDGE_ALERT_HOURS = 2;
 const HOUSE_BREAKER_LIMIT_W = 3000;
 const TOTAL_METER_LIMIT_W = 6000;
-const MAX_HISTORY_ENTRIES = 20;
+const MAX_HISTORY_ENTRIES = 60;
 
 function isTestEnv() {
   return process.env.NODE_ENV === 'test' || process.argv.some((a) => String(a).includes('test-guardrails'));
@@ -38,6 +40,7 @@ class PowerOutageWatchdog {
     this.emailSender = options.emailSender || null;
     this.eventBus = options.eventBus || null;
     this.moduleRegistry = options.moduleRegistry || null;
+    this.loadAnalytics = options.loadAnalytics || null;
 
     this.config = {
       enabled: true,
@@ -50,11 +53,14 @@ class PowerOutageWatchdog {
     this.state = {
       status: 'online', // 'online' | 'outage'
       consecutiveFailures: 0,
+      firstFailureAt: null,
+      lastFailureType: null,
       outageStartedAt: null,
       outageType: null,
       lastKnownPowerW: 0,
       lastKnownWallboxW: 0,
       lastKnownVolvoCharging: false,
+      lastActiveDevices: [],
       lastOnlineAt: null,
       lastRestoredAt: null,
       lastOutageDurationMs: null,
@@ -63,6 +69,7 @@ class PowerOutageWatchdog {
     };
 
     this._probeTimer = null;
+    this._fastProbeTimer = null;
     this._lastPersistSig = null;
     this._lastPersistAt = 0;
   }
@@ -70,7 +77,8 @@ class PowerOutageWatchdog {
   async init(deps = {}) {
     const keys = [
       'probeFn', 'iliadboxClient', 'hueLocal', 'merossEnergy', 'shellyEnergy',
-      'evClimateHub', 'securitySystem', 'notifier', 'emailSender', 'eventBus', 'moduleRegistry'
+      'evClimateHub', 'securitySystem', 'notifier', 'emailSender', 'eventBus',
+      'moduleRegistry', 'loadAnalytics'
     ];
     for (const k of keys) {
       if (deps[k]) this[k] = deps[k];
@@ -89,6 +97,9 @@ class PowerOutageWatchdog {
         this.state = {
           ...this.state,
           ...savedState,
+          firstFailureAt: savedState.firstFailureAt ?? null,
+          lastFailureType: savedState.lastFailureType ?? null,
+          lastActiveDevices: Array.isArray(savedState.lastActiveDevices) ? savedState.lastActiveDevices.slice(0, 10) : [],
           history: Array.isArray(savedState.history) ? savedState.history.slice(0, MAX_HISTORY_ENTRIES) : []
         };
       }
@@ -105,11 +116,70 @@ class PowerOutageWatchdog {
     }
   }
 
+  _startFastProbe() {
+    if (isTestEnv() || this._fastProbeTimer) return;
+    this._fastProbeTimer = setInterval(() => {
+      if (this.config.enabled) {
+        this.evaluateProbe().catch(() => {});
+      }
+    }, FAST_PROBE_INTERVAL_MS);
+    if (typeof this._fastProbeTimer.unref === 'function') this._fastProbeTimer.unref();
+  }
+
+  _stopFastProbe() {
+    if (this._fastProbeTimer) {
+      clearInterval(this._fastProbeTimer);
+      this._fastProbeTimer = null;
+    }
+  }
+
   stop() {
     if (this._probeTimer) clearInterval(this._probeTimer);
     this._probeTimer = null;
+    this._stopFastProbe();
     this._lastPersistSig = null;
     this._lastPersistAt = 0;
+  }
+
+  pause() {
+    this.stop();
+  }
+
+  _collectActiveDevicesSnapshot() {
+    const list = [];
+    try {
+      const plugs = this.merossEnergy?.getStatus?.()?.plugs;
+      if (Array.isArray(plugs)) {
+        for (const p of plugs) {
+          const w = Math.round(Number(p?.powerW || 0));
+          if (p && p.isOn !== false && w >= 50) {
+            list.push({ id: String(p.id || p.uuid || p.name), name: String(p.name || p.id || 'Presa Meross'), powerW: w, source: 'meross' });
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const devices = this.shellyEnergy?.getStatus?.()?.devices;
+      if (Array.isArray(devices)) {
+        for (const d of devices) {
+          const w = Math.round(Number(d?.powerW || 0));
+          if (d && d.online !== false && d.isOn !== false && w >= 50) {
+            list.push({ id: String(d.id || d.name), name: String(d.name || d.id || 'Shelly'), powerW: w, source: 'shelly' });
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const wb = this.evClimateHub?.wallboxState || this.evClimateHub?.getUnifiedStatus?.()?.wallbox;
+      const wbW = Math.round(Number(wb?.powerW || 0));
+      if (wb && wbW >= 50) {
+        list.push({ id: 'wallbox_abb', name: 'Wallbox ABB Terra AC', powerW: wbW, source: 'wallbox' });
+      }
+    } catch (_) {}
+
+    return list.sort((a, b) => b.powerW - a.powerW).slice(0, 10);
   }
 
   _tcpPingHost(host, port = 80, timeoutMs = 2500) {
@@ -289,7 +359,14 @@ class PowerOutageWatchdog {
     let fridgeAlert = false;
 
     if (isOutageSample) {
+      if (this.state.consecutiveFailures === 0) {
+        this.state.firstFailureAt = nowMs;
+      }
+      this.state.lastFailureType = candidateType;
       this.state.consecutiveFailures += 1;
+      if (this.state.consecutiveFailures === 1) {
+        this._startFastProbe();
+      }
       if (this.state.status === 'online' && this.state.consecutiveFailures >= Number(this.config.hysteresisChecks || DEFAULT_HYSTERESIS_CHECKS)) {
         this.state.status = 'outage';
         this.state.outageStartedAt = nowMs;
@@ -376,6 +453,8 @@ class PowerOutageWatchdog {
         logger.warn(`PowerOutageWatchdog: ${candidateType}`, { lastKnownPowerW: this.state.lastKnownPowerW }, 'power-watchdog');
       }
     } else {
+      this._stopFastProbe();
+      const preOutageDevices = Array.isArray(this.state.lastActiveDevices) ? [...this.state.lastActiveDevices] : [];
       const prevPowerW = Number(snap.housePowerW);
       const prevWallboxW = Number(snap.wallboxPowerW);
       if (Number.isFinite(prevPowerW)) this.state.lastKnownPowerW = prevPowerW;
@@ -393,9 +472,16 @@ class PowerOutageWatchdog {
         const durStr = formatDurationItalian(durationMs);
         const episode = {
           startedAt,
+          restoredAt: nowMs,
           endedAt: nowMs,
           durationMs,
+          durationLabel: durStr,
           type: this.state.outageType || 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT',
+          isMicro: false,
+          activeDevices: preOutageDevices,
+          probableCause: this.state.outageType === 'POWER_OUTAGE_CONFIRMED'
+            ? 'Interruzione tensione rete domestica (Iliadbox attiva)'
+            : 'Casa offline / possibile blackout',
           lastKnownPowerW: this.state.lastKnownPowerW
         };
         this.state.history.unshift(episode);
@@ -403,6 +489,8 @@ class PowerOutageWatchdog {
 
         this.state.status = 'online';
         this.state.consecutiveFailures = 0;
+        this.state.firstFailureAt = null;
+        this.state.lastFailureType = null;
         this.state.outageStartedAt = null;
         this.state.outageType = null;
         this.state.lastRestoredAt = nowMs;
@@ -423,6 +511,12 @@ class PowerOutageWatchdog {
             fridgeAlert,
             restoredAt: nowMs
           });
+        }
+
+        if (this.loadAnalytics && typeof this.loadAnalytics.recordOutageEvent === 'function') {
+          try {
+            Promise.resolve(this.loadAnalytics.recordOutageEvent(episode, { isMicro: false })).catch(() => {});
+          } catch (_) {}
         }
 
         let notifHandled = false;
@@ -463,8 +557,78 @@ class PowerOutageWatchdog {
           }
         }
       } else {
+        if (this.state.consecutiveFailures > 0) {
+          const startedAt = this.state.firstFailureAt || nowMs;
+          const durationMs = Math.max(0, nowMs - startedAt);
+          if (durationMs >= DEFAULT_MICRO_OUTAGE_MIN_SECONDS * 1000) {
+            const activeDevices = preOutageDevices.length > 0 ? preOutageDevices : this._collectActiveDevicesSnapshot();
+            const snapSumW = activeDevices.reduce((acc, d) => acc + (Number(d?.powerW) || 0), 0);
+            const isBreakerTrip = snapSumW >= 3300
+              || this.state.lastKnownPowerW >= 3300
+              || (this.state.lastKnownPowerW + this.state.lastKnownWallboxW) >= 5600
+              || String(this.state.lastFailureType || '').includes('BREAKER_TRIP');
+            const type = isBreakerTrip ? 'MICRO_OUTAGE_BREAKER_TRIP' : 'MICRO_OUTAGE';
+            const probableCause = isBreakerTrip
+              ? 'Probabile scatto magnetotermico / sovraccarico rapido'
+              : (this.state.lastFailureType || 'Breve interruzione tensione o rete');
+            const durStr = formatDurationItalian(durationMs);
+            const episode = {
+              startedAt,
+              restoredAt: nowMs,
+              endedAt: nowMs,
+              durationMs,
+              durationLabel: durStr,
+              type,
+              isMicro: true,
+              activeDevices,
+              probableCause,
+              lastKnownPowerW: this.state.lastKnownPowerW
+            };
+            this.state.history.unshift(episode);
+            this.state.history = this.state.history.slice(0, MAX_HISTORY_ENTRIES);
+            transitioned = 'micro_outage';
+
+            if (this.eventBus && typeof this.eventBus.publish === 'function') {
+              this.eventBus.publish('power:micro_outage', episode);
+              this.eventBus.publish('power:restored', {
+                ...episode,
+                fridgeAlert: false
+              });
+            }
+
+            if (this.notifier && typeof this.notifier.send === 'function') {
+              try {
+                await this.notifier.send({
+                  level: 'warning',
+                  category: 'system',
+                  title: isBreakerTrip
+                    ? `⚡ Micro-Blackout (probabile scatto): ${durStr}`
+                    : `⚡ Micro-Blackout rilevato: ${durStr}`,
+                  message: `${probableCause}. Ripristino in ${durStr}.`,
+                  dedupKey: 'power_watchdog:micro_outage',
+                  cooldownMs: 30000,
+                  targetUrl: '/#energy',
+                  sendEmail: false,
+                  data: { outageType: type, durationMs, activeDevices }
+                });
+              } catch (err) {
+                logger.warn(`PowerOutageWatchdog: notifier.send micro_outage error: ${err.message}`, {}, 'power-watchdog');
+              }
+            }
+
+            if (this.loadAnalytics && typeof this.loadAnalytics.recordOutageEvent === 'function') {
+              try {
+                Promise.resolve(this.loadAnalytics.recordOutageEvent(episode, { isMicro: true })).catch(() => {});
+              } catch (_) {}
+            }
+          }
+        }
         this.state.consecutiveFailures = 0;
+        this.state.firstFailureAt = null;
+        this.state.lastFailureType = null;
       }
+
+      this.state.lastActiveDevices = this._collectActiveDevicesSnapshot();
     }
 
     if (persist) {

@@ -1,5 +1,6 @@
 const db = require('./db');
 const eventBus = require('./event-bus');
+const defaultLoadAnalytics = require('./load-analytics');
 
 const CONFIG_DB_KEY = 'load-shedding-config';
 const EVENTS_DB_KEY = 'load-shedding-events';
@@ -76,6 +77,7 @@ class LoadSheddingService {
     this.deps = { ...deps };
     this.db = deps.db || db;
     this.eventBus = deps.eventBus || eventBus;
+    this.loadAnalytics = deps.loadAnalytics || defaultLoadAnalytics;
     this.config = {
       ...DEFAULT_CONFIG,
       priorityList: clonePriorityList(DEFAULT_PRIORITY_LIST)
@@ -297,6 +299,15 @@ class LoadSheddingService {
       const savedEvents = await this.db?.get?.(EVENTS_DB_KEY);
       if (Array.isArray(savedEvents)) {
         this.events = savedEvents.slice(0, MAX_EVENTS);
+      }
+    } catch (_) {}
+
+    try {
+      if (this.loadAnalytics && typeof this.loadAnalytics.init === 'function') {
+        await this.loadAnalytics.init({ db: this.db, eventBus: this.eventBus, logger: deps.logger || null });
+      }
+      if (deps.powerWatchdog && !deps.powerWatchdog.loadAnalytics) {
+        deps.powerWatchdog.loadAnalytics = this.loadAnalytics;
       }
     } catch (_) {}
 
@@ -1052,10 +1063,32 @@ class LoadSheddingService {
           }
           const res = { action: 'pre_warning', loads };
           this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+          if (!forceDryRun && !this.config.dryRun) {
+            this._observeAnalytics({
+              nowMs,
+              houseW: effectiveIndoorLoadW,
+              totalW: effectiveMainMeterTotalW,
+              evW: wallboxWatts,
+              tier: 'warning',
+              activeDevices: this._collectActiveDevicesSnapshot(),
+              config: this.config
+            });
+          }
           return res;
         }
         const res = { action: 'nominal', loads };
         this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        if (!forceDryRun && !this.config.dryRun) {
+          this._observeAnalytics({
+            nowMs,
+            houseW: effectiveIndoorLoadW,
+            totalW: effectiveMainMeterTotalW,
+            evW: wallboxWatts,
+            tier: 'nominal',
+            activeDevices: [],
+            config: this.config
+          });
+        }
         return res;
       }
 
@@ -1073,6 +1106,17 @@ class LoadSheddingService {
           loads
         };
         this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        if (!this.config.dryRun) {
+          this._observeAnalytics({
+            nowMs,
+            houseW: effectiveIndoorLoadW,
+            totalW: effectiveMainMeterTotalW,
+            evW: wallboxWatts,
+            tier,
+            activeDevices: this._collectActiveDevicesSnapshot(),
+            config: this.config
+          });
+        }
         return res;
       }
 
@@ -1259,6 +1303,21 @@ class LoadSheddingService {
 
       this.eventBus?.publish?.('energy:load_shed', evt, { source: 'load-shedding' });
 
+      this._observeAnalytics({
+        nowMs,
+        houseW: effectiveIndoorLoadW,
+        totalW: effectiveMainMeterTotalW,
+        evW: wallboxWatts,
+        tier,
+        activeDevices: this._collectActiveDevicesSnapshot(),
+        shedAction: {
+          deviceId: chosen.id,
+          deviceName: chosen.name,
+          powerW: chosenState.powerW
+        },
+        config: this.config
+      });
+
       const isDysonHeatOff = execRes?.dysonShedMode === 'heat_off';
       if (typeof notifier?.send === 'function') {
         await notifier.send({
@@ -1289,6 +1348,67 @@ class LoadSheddingService {
     } finally {
       this._evaluating = false;
     }
+  }
+
+  _collectActiveDevicesSnapshot() {
+    const list = [];
+    try {
+      const plugs = this._dep('merossEnergy')?.getStatus?.()?.plugs;
+      if (Array.isArray(plugs)) {
+        for (const p of plugs) {
+          const w = Math.round(Number(p?.powerW || 0));
+          if (p && p.isOn !== false && w >= 50) {
+            list.push({ id: String(p.id || p.uuid || p.name), name: String(p.name || p.id || 'Presa Meross'), powerW: w, source: 'meross' });
+          }
+        }
+      }
+    } catch (_) {}
+    try {
+      const devices = this._dep('shellyEnergy')?.getStatus?.()?.devices;
+      if (Array.isArray(devices)) {
+        for (const d of devices) {
+          const w = Math.round(Number(d?.powerW || 0));
+          if (d && d.online !== false && d.isOn !== false && w >= 50) {
+            list.push({ id: String(d.id || d.name), name: String(d.name || d.id || 'Shelly'), powerW: w, source: 'shelly' });
+          }
+        }
+      }
+    } catch (_) {}
+    try {
+      const wb = this._dep('evClimateHub')?.getUnifiedStatus?.()?.wallbox || this._dep('evClimateHub')?.wallboxState;
+      const wbW = Math.round(Number(wb?.powerW || 0));
+      if (wb && wbW >= 50) {
+        list.push({ id: 'wallbox_abb', name: 'Wallbox ABB Terra AC', powerW: wbW, source: 'wallbox' });
+      }
+    } catch (_) {}
+    return list.sort((a, b) => b.powerW - a.powerW).slice(0, 10);
+  }
+
+  _observeAnalytics(sample) {
+    if (!this.loadAnalytics || typeof this.loadAnalytics.observeTick !== 'function') return;
+    try {
+      Promise.resolve(this.loadAnalytics.observeTick(sample)).catch(() => {});
+    } catch (_) {}
+  }
+
+  getAnalytics(opts = {}) {
+    const watchdogHistory = this._dep('powerWatchdog')?.getStatus?.()?.state?.history || [];
+    return this.loadAnalytics.getAnalytics({
+      ...opts,
+      currentConfig: this.config,
+      watchdogHistory
+    });
+  }
+
+  getIncidents(opts = {}) {
+    return this.loadAnalytics.getIncidents(opts);
+  }
+
+  simulateWhatIf(candidateConfig = {}, opts = {}) {
+    return this.loadAnalytics.simulateWhatIf(candidateConfig, {
+      ...opts,
+      baseConfig: opts.baseConfig || this.config
+    });
   }
 
   async testShedDryRun(nowMs = Date.now()) {
