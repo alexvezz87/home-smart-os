@@ -17710,25 +17710,29 @@ test('#381 ShellyEnergyService: ensurePowerOnDefault initial_state=on e restoreD
       return { data: { output: false, apower: 0 } };
     }
   };
-  const fakeDb = { async get() { return null; }, async set() {} };
+  const fakeDb = {
+    async get() {
+      return {
+        pollIntervalMs: 15000,
+        devices: [
+          {
+            id: 'cappa_cucina',
+            name: 'Presa Cappa Cucina',
+            room: 'Cucina',
+            host: '192.0.2.59',
+            model: 'S3SW-001P16EU',
+            pin: 59
+          }
+        ]
+      };
+    },
+    async set() {}
+  };
   const fakeBus = { publish() {}, subscribe() {} };
 
   const svc = new ShellyEnergyService({ db: fakeDb, axios: fakeHttp, eventBus: fakeBus });
-  svc.config.devices = [
-    {
-      id: 'cappa_cucina',
-      name: 'Presa Cappa Cucina',
-      room: 'Cucina',
-      host: '192.0.2.59',
-      model: 'S3SW-001P16EU',
-      pin: 59,
-      alwaysOn: false,
-      powerCutProtected: false,
-      restoreAfterOutage: true,
-      includeInHouseSum: true,
-      enabled: true
-    }
-  ];
+  await svc.loadConfig();
+  assert.equal(svc.config.devices[0].restoreAfterOutage, true, 'cappa_cucina legacy da TiDB deve ereditare restoreAfterOutage=true');
 
   const cfgRes = await svc.ensurePowerOnDefault('cappa_cucina', 'on');
   assert.equal(cfgRes.success, true);

@@ -52,7 +52,9 @@ function normalizeDevice(dev = {}, idx = 0) {
     pin: Number.isFinite(pinNum) ? pinNum : null,
     alwaysOn: Boolean(dev.alwaysOn),
     powerCutProtected: Boolean(dev.powerCutProtected),
-    restoreAfterOutage: Boolean(dev.restoreAfterOutage),
+    restoreAfterOutage: dev.restoreAfterOutage !== undefined
+      ? Boolean(dev.restoreAfterOutage)
+      : (String(dev.id || '').trim() === 'cappa_cucina'),
     includeInHouseSum: dev.includeInHouseSum !== false,
     enabled: dev.enabled !== false
   };
