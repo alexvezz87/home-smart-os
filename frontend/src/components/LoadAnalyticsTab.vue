@@ -191,6 +191,7 @@ const whatIfForm = ref({
   emergencyPersistSeconds: 10
 });
 const showWhatIfDetails = ref(false);
+const hasSyncedInitialConfig = ref(false);
 
 function syncFormFromStatus() {
   const cfg = store.loadStatus?.config;
@@ -206,8 +207,11 @@ function syncFormFromStatus() {
   };
 }
 
-watch(() => store.loadStatus?.config, () => {
-  syncFormFromStatus();
+watch(() => store.loadStatus?.config, (cfg) => {
+  if (cfg && !hasSyncedInitialConfig.value) {
+    syncFormFromStatus();
+    hasSyncedInitialConfig.value = true;
+  }
 }, { immediate: true });
 
 async function handleRunWhatIf() {
@@ -219,17 +223,39 @@ async function handleApplyWhatIf() {
     ? window.confirm('Vuoi applicare queste soglie Load Shedding in produzione su TiDB Cloud?')
     : false;
   if (!ok) return;
-  await store.applyLoadConfig({ ...whatIfForm.value });
+  const res = await store.applyLoadConfig({ ...whatIfForm.value });
+  if (res?.success) {
+    syncFormFromStatus();
+  }
 }
 
-// Storico filtrabile
+// Storico filtrabile (unisce loadIncidents + analytics.recentBlackouts deduplicati)
 const filteredIncidents = computed(() => {
-  const list = Array.isArray(store.loadIncidents) ? store.loadIncidents : [];
-  return list.filter((inc) => {
-    if (store.loadFilterCategory !== 'all' && inc.category !== store.loadFilterCategory) return false;
-    if (store.loadFilterTier !== 'all' && inc.maxTier !== store.loadFilterTier) return false;
-    return true;
-  });
+  const mapById = new Map();
+  const seenKeys = new Set();
+  const addItem = (item) => {
+    if (!item || typeof item !== 'object') return;
+    if (item.id && mapById.has(item.id)) return;
+    const dedupKey = `${Math.round(Number(item.startedAt || 0) / 1000)}:${item.category || ''}`;
+    if (seenKeys.has(dedupKey)) return;
+    if (item.id) mapById.set(item.id, item);
+    seenKeys.add(dedupKey);
+    merged.push(item);
+  };
+  const merged = [];
+  if (Array.isArray(store.loadIncidents)) {
+    for (const inc of store.loadIncidents) addItem(inc);
+  }
+  if (Array.isArray(analytics.value?.recentBlackouts)) {
+    for (const blk of analytics.value.recentBlackouts) addItem(blk);
+  }
+  return merged
+    .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
+    .filter((inc) => {
+      if (store.loadFilterCategory !== 'all' && inc.category !== store.loadFilterCategory) return false;
+      if (store.loadFilterTier !== 'all' && inc.maxTier !== store.loadFilterTier) return false;
+      return true;
+    });
 });
 
 // Auto-refresh SSE con cleanup obbligatorio
