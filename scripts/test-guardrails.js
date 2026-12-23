@@ -17909,3 +17909,41 @@ test('#383 LoadAnalyticsService: consolidamento 1 incidente / 1 write TiDB, anal
   assert.equal(sameWhatIf.delta.mitigatedBlackouts, 0);
   assert.equal(sameWhatIf.delta.estimatedShedsDelta, 0);
 });
+
+test('#385 Frontend Vue: tab Analisi Carichi & Blackout (EnergyView, LoadAnalyticsTab, energyStore & vincolo Docker)', () => {
+  const fs = require('fs');
+  const path = require('path');
+
+  const energyViewSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'views', 'EnergyView.vue'), 'utf8');
+  const loadTabSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'components', 'LoadAnalyticsTab.vue'), 'utf8');
+  const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'energyStore.js'), 'utf8');
+
+  // 1. EnergyView importa e monta LoadAnalyticsTab protetto da load_shedding
+  assert.ok(energyViewSrc.includes("import LoadAnalyticsTab from '../components/LoadAnalyticsTab.vue'"));
+  assert.ok(energyViewSrc.includes("isModOn('load_shedding')"));
+  assert.ok(energyViewSrc.includes("id: 'loads'"));
+  assert.ok(energyViewSrc.includes("tab.id === 'loads'"));
+  assert.ok(energyViewSrc.includes('<LoadAnalyticsTab'));
+
+  // 2. LoadAnalyticsTab rispetta vincolo Docker e include tutte le sezioni richieste
+  assert.equal(loadTabSrc.includes('../../src/'), false, 'LoadAnalyticsTab.vue non deve importare da ../../src/');
+  assert.ok(loadTabSrc.includes('hourlyProfile'), 'profilo orario 24h');
+  assert.ok(loadTabSrc.includes('killerCombinations'), 'combinazioni killer');
+  assert.ok(loadTabSrc.includes('topDevices'), 'top dispositivi');
+  assert.ok(loadTabSrc.includes('recommendations'), 'raccomandazioni');
+  assert.ok(loadTabSrc.includes('window.confirm'), 'conferma esplicita prima di applicare soglie');
+  assert.ok(loadTabSrc.includes('filteredIncidents'), 'storico filtrabile');
+  assert.ok(loadTabSrc.includes("removeEventListener('energy:load_incident'"));
+  assert.ok(loadTabSrc.includes("removeEventListener('power:micro_outage'"));
+
+  // 3. energyStore integra tutti gli endpoint backend #383 e activeTab === 'loads'
+  assert.ok(storeSrc.includes('/api/load-shedding/analytics'));
+  assert.ok(storeSrc.includes('/api/load-shedding/incidents'));
+  assert.ok(storeSrc.includes('/api/load-shedding/what-if'));
+  assert.ok(storeSrc.includes('/api/load-shedding/config'));
+  assert.ok(storeSrc.includes("this.activeTab === 'loads'"));
+  assert.ok(storeSrc.includes('loadLoadAnalytics'));
+  assert.ok(storeSrc.includes('setLoadDays'));
+  assert.ok(storeSrc.includes('runLoadWhatIf'));
+  assert.ok(storeSrc.includes('applyLoadConfig'));
+});
