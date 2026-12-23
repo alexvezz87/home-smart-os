@@ -544,9 +544,10 @@ class LoadAnalyticsService {
       if (cWouldShed) candStats.estimatedSheds += 1;
 
       const isBlk = inc.category === 'blackout' || inc.category === 'micro_blackout';
-      if (isBlk && cTier === 'emergency' && Number(cand.emergencyPersistSeconds ?? 10) <= Number(base.emergencyPersistSeconds ?? 10)) {
-        candStats.mitigatedBlackouts += 1;
-      }
+      const bMitigates = isBlk && (bTier === 'emergency' || bTier === 'critical') && requiredPersistSecondsForTier(bTier, base) <= 15;
+      const cMitigates = isBlk && (cTier === 'emergency' || cTier === 'critical') && requiredPersistSecondsForTier(cTier, cand) <= 15;
+      if (bMitigates) baseStats.mitigatedBlackouts += 1;
+      if (cMitigates) candStats.mitigatedBlackouts += 1;
 
       if (details.length < 50) {
         details.push({

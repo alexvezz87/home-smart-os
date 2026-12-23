@@ -1012,6 +1012,21 @@ class LoadSheddingService {
           const wbRes = await this._evaluateWallboxProactiveBalance(loads, effectiveIndoorLoadW, nowMs);
           if (wbRes) {
             this.lastEvaluation = { ...wbRes, at: new Date(nowMs).toISOString() };
+            if (effectiveIndoorLoadW >= this.config.indoorWarningW || effectiveMainMeterTotalW >= this.config.mainBreakerShedW) {
+              const wbTier = (effectiveIndoorLoadW >= this.config.indoorShedW || effectiveMainMeterTotalW >= this.config.mainBreakerShedW)
+                ? this.getEffectivePersistMs(effectiveIndoorLoadW, effectiveMainMeterTotalW).tier
+                : 'warning';
+              this._observeAnalytics({
+                nowMs,
+                houseW: effectiveIndoorLoadW,
+                totalW: effectiveMainMeterTotalW,
+                evW: wallboxWatts,
+                tier: wbTier,
+                activeDevices: this._collectActiveDevicesSnapshot(),
+                wallboxAction: { action: wbRes.action, targetAmps: wbRes.targetAmps ?? null },
+                config: this.config
+              });
+            }
             return wbRes;
           }
         } catch (err) {
@@ -1128,6 +1143,17 @@ class LoadSheddingService {
           loads
         };
         this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        if (!this.config.dryRun) {
+          this._observeAnalytics({
+            nowMs,
+            houseW: effectiveIndoorLoadW,
+            totalW: effectiveMainMeterTotalW,
+            evW: wallboxWatts,
+            tier,
+            activeDevices: this._collectActiveDevicesSnapshot(),
+            config: this.config
+          });
+        }
         return res;
       }
 
@@ -1138,6 +1164,18 @@ class LoadSheddingService {
         if (coordinated) {
           const res = { action: 'wallbox_coordinated', loads };
           this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+          if (!this.config.dryRun) {
+            this._observeAnalytics({
+              nowMs,
+              houseW: effectiveIndoorLoadW,
+              totalW: effectiveMainMeterTotalW,
+              evW: wallboxWatts,
+              tier,
+              activeDevices: this._collectActiveDevicesSnapshot(),
+              wallboxAction: { action: 'wallbox_coordinated' },
+              config: this.config
+            });
+          }
           return res;
         }
         if (!this.wallboxErrorState.lastUnreachableAlertAt || (nowMs - this.wallboxErrorState.lastUnreachableAlertAt) >= WALLBOX_UNREACHABLE_ALERT_COOLDOWN_MS) {
@@ -1158,6 +1196,18 @@ class LoadSheddingService {
           error: this.wallboxErrorState.lastError
         };
         this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        if (!this.config.dryRun) {
+          this._observeAnalytics({
+            nowMs,
+            houseW: effectiveIndoorLoadW,
+            totalW: effectiveMainMeterTotalW,
+            evW: wallboxWatts,
+            tier,
+            activeDevices: this._collectActiveDevicesSnapshot(),
+            wallboxAction: { action: 'wallbox_unreachable_house_protected', error: this.wallboxErrorState.lastError || null },
+            config: this.config
+          });
+        }
         return res;
       }
 
@@ -1181,6 +1231,17 @@ class LoadSheddingService {
       if (eligible.length === 0) {
         const res = { action: 'no_candidate', loads };
         this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        if (!forceDryRun && !this.config.dryRun) {
+          this._observeAnalytics({
+            nowMs,
+            houseW: effectiveIndoorLoadW,
+            totalW: effectiveMainMeterTotalW,
+            evW: wallboxWatts,
+            tier,
+            activeDevices: this._collectActiveDevicesSnapshot(),
+            config: this.config
+          });
+        }
         return res;
       }
 
@@ -1253,6 +1314,17 @@ class LoadSheddingService {
       if (!chosen) {
         const res = { action: 'shed_failed', errors, loads };
         this.lastEvaluation = { ...res, at: new Date(nowMs).toISOString() };
+        if (!forceDryRun && !this.config.dryRun) {
+          this._observeAnalytics({
+            nowMs,
+            houseW: effectiveIndoorLoadW,
+            totalW: effectiveMainMeterTotalW,
+            evW: wallboxWatts,
+            tier,
+            activeDevices: this._collectActiveDevicesSnapshot(),
+            config: this.config
+          });
+        }
         return res;
       }
 

@@ -17812,12 +17812,13 @@ test('#383 Micro-Blackout Watchdog v2: rileva 45s (sendEmail=false, activeDevice
     assert.equal(notifications.length, 0);
     assert.equal(events.filter((e) => e.name === 'power:micro_outage').length, 0);
 
-    // 2. Micro-blackout di 45s -> MICRO_OUTAGE_BREAKER_TRIP, sendEmail=false, activeDevices allegati
+    // 2. Micro-blackout di 45s -> MICRO_OUTAGE_BREAKER_TRIP, sendEmail=false, activeDevices allegati e preOutagePowerW preservato
     await wd.evaluateProbe({ probe: outageProbe, nowMs: t0 + 60_000, persist: false });
-    const microRes = await wd.evaluateProbe({ probe: onlineProbe, nowMs: t0 + 105_000, persist: false });
+    const microRes = await wd.evaluateProbe({ probe: { ...onlineProbe, housePowerW: 50 }, nowMs: t0 + 105_000, persist: false });
     assert.equal(microRes.transitioned, 'micro_outage');
     assert.equal(wd.state.history.length, 1);
     assert.equal(wd.state.history[0].type, 'MICRO_OUTAGE_BREAKER_TRIP');
+    assert.equal(wd.state.history[0].lastKnownPowerW, 3600);
     assert.equal(wd.state.history[0].isMicro, true);
     assert.equal(wd.state.history[0].activeDevices.length, 2);
     assert.ok(events.some((e) => e.name === 'power:micro_outage'));
@@ -17891,15 +17892,20 @@ test('#383 LoadAnalyticsService: consolidamento 1 incidente / 1 write TiDB, anal
   assert.ok(analytics.recommendations.length >= 1);
   assert.equal(analytics.recentBlackouts.length, 1);
 
+  const baseCfg = { indoorWarningW: 2800, indoorShedW: 3300, indoorCriticalShedW: 4000, indoorEmergencyShedW: 5300, moderatePersistSeconds: 45, persistSeconds: 15, emergencyPersistSeconds: 10 };
   const whatIf = svc.simulateWhatIf(
     { indoorShedW: 4600, indoorCriticalShedW: 5000, indoorEmergencyShedW: 5600 },
     {
       days: 30,
-      baseConfig: { indoorWarningW: 2800, indoorShedW: 3300, indoorCriticalShedW: 4000, indoorEmergencyShedW: 5300, moderatePersistSeconds: 45, persistSeconds: 15, emergencyPersistSeconds: 10 }
+      baseConfig: baseCfg
     }
   );
   assert.equal(whatIf.incidentsEvaluated, 2);
   assert.equal(whatIf.base.critical, 2);
   assert.equal(whatIf.candidate.warning, 2);
   assert.ok(typeof whatIf.delta.estimatedShedsDelta === 'number');
+
+  const sameWhatIf = svc.simulateWhatIf(baseCfg, { days: 30, baseConfig: baseCfg });
+  assert.equal(sameWhatIf.delta.mitigatedBlackouts, 0);
+  assert.equal(sameWhatIf.delta.estimatedShedsDelta, 0);
 });

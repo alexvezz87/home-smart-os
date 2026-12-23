@@ -455,6 +455,8 @@ class PowerOutageWatchdog {
     } else {
       this._stopFastProbe();
       const preOutageDevices = Array.isArray(this.state.lastActiveDevices) ? [...this.state.lastActiveDevices] : [];
+      const preOutagePowerW = this.state.lastKnownPowerW;
+      const preOutageWallboxW = this.state.lastKnownWallboxW;
       const prevPowerW = Number(snap.housePowerW);
       const prevWallboxW = Number(snap.wallboxPowerW);
       if (Number.isFinite(prevPowerW)) this.state.lastKnownPowerW = prevPowerW;
@@ -482,7 +484,7 @@ class PowerOutageWatchdog {
           probableCause: this.state.outageType === 'POWER_OUTAGE_CONFIRMED'
             ? 'Interruzione tensione rete domestica (Iliadbox attiva)'
             : 'Casa offline / possibile blackout',
-          lastKnownPowerW: this.state.lastKnownPowerW
+          lastKnownPowerW: preOutagePowerW
         };
         this.state.history.unshift(episode);
         this.state.history = this.state.history.slice(0, MAX_HISTORY_ENTRIES);
@@ -564,8 +566,8 @@ class PowerOutageWatchdog {
             const activeDevices = preOutageDevices.length > 0 ? preOutageDevices : this._collectActiveDevicesSnapshot();
             const snapSumW = activeDevices.reduce((acc, d) => acc + (Number(d?.powerW) || 0), 0);
             const isBreakerTrip = snapSumW >= 3300
-              || this.state.lastKnownPowerW >= 3300
-              || (this.state.lastKnownPowerW + this.state.lastKnownWallboxW) >= 5600
+              || preOutagePowerW >= 3300
+              || (preOutagePowerW + preOutageWallboxW) >= 5600
               || String(this.state.lastFailureType || '').includes('BREAKER_TRIP');
             const type = isBreakerTrip ? 'MICRO_OUTAGE_BREAKER_TRIP' : 'MICRO_OUTAGE';
             const probableCause = isBreakerTrip
@@ -582,7 +584,7 @@ class PowerOutageWatchdog {
               isMicro: true,
               activeDevices,
               probableCause,
-              lastKnownPowerW: this.state.lastKnownPowerW
+              lastKnownPowerW: preOutagePowerW
             };
             this.state.history.unshift(episode);
             this.state.history = this.state.history.slice(0, MAX_HISTORY_ENTRIES);
