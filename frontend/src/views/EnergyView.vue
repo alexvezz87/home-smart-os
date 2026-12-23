@@ -17,6 +17,7 @@ import { Bar, Line } from 'vue-chartjs';
 import { useEnergyStore } from '../stores/energyStore';
 import { useAdminStore } from '../stores/adminStore';
 import BillsAnalyticsTab from '../components/BillsAnalyticsTab.vue';
+import LoadAnalyticsTab from '../components/LoadAnalyticsTab.vue';
 
 ChartJS.register(
   CategoryScale,
@@ -60,6 +61,9 @@ const tabs = computed(() => {
   }
   if (isModOn('bosch_climate') || isModOn('haier_ac')) {
     list.push({ id: 'thermal', label: 'Analisi Termica', icon: 'fa-temperature-half', color: 'text-indigo-400' });
+  }
+  if (isModOn('load_shedding')) {
+    list.push({ id: 'loads', label: 'Analisi Carichi & Blackout', icon: 'fa-bolt', color: 'text-rose-400' });
   }
   list.push({ id: 'bills', label: 'Bollette & Scadenze', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' });
   return list;
@@ -1934,7 +1938,12 @@ function activePlugLive(plug) {
               </div>
             </template>
 
-            <!-- 6. SCADENZARIO EXTRA & BOLLETTE DOLOMITI ENERGIA -->
+            <!-- 6. ANALISI CARICHI & BLACKOUT -->
+            <template v-else-if="tab.id === 'loads'">
+              <LoadAnalyticsTab />
+            </template>
+
+            <!-- 7. SCADENZARIO EXTRA & BOLLETTE DOLOMITI ENERGIA -->
             <template v-else-if="tab.id === 'bills'">
               <div class="flex items-center gap-2 flex-wrap">
                 <button v-if="isModOn('dolomiti_bills')" type="button" @click="store.setBillsSubTab('dolomiti')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all" :class="effectiveBillsSubTab === 'dolomiti' ? 'bg-amber-500/20 text-amber-200 border-amber-400/50' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'">⚡🔥 Bollette Luce &amp; Gas</button>

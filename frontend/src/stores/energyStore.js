@@ -54,6 +54,17 @@ export const useEnergyStore = defineStore('energy', {
     unifiedOverview: null,
     overviewLoading: false,
     overviewError: null,
+    loadDays: 30,
+    loadAnalytics: null,
+    loadIncidents: [],
+    loadStatus: null,
+    loadFilterCategory: 'all',
+    loadFilterTier: 'all',
+    loadLoading: false,
+    loadError: null,
+    loadWhatIfResult: null,
+    loadWhatIfLoading: false,
+    loadConfigSaving: false,
     plugDetailModal: {
       open: false,
       loading: false,
@@ -469,6 +480,8 @@ export const useEnergyStore = defineStore('energy', {
         await this.loadEvLiveStatus({ silent: true });
       } else if (this.activeTab === 'thermal') {
         await this.loadThermalAnalytics({ silent: true });
+      } else if (this.activeTab === 'loads') {
+        await this.loadLoadAnalytics({ force: false, silent: Boolean(this.loadAnalytics) });
       } else if (this.activeTab === 'bills') {
         await Promise.all([
           this.loadExtraBills(this.extraBillsFilter, { silent: true }),
@@ -491,6 +504,8 @@ export const useEnergyStore = defineStore('energy', {
           await this.loadEvLiveStatus({ silent: true });
         } else if (this.activeTab === 'thermal') {
           await this.loadThermalAnalytics({ silent: true });
+        } else if (this.activeTab === 'loads') {
+          await this.loadLoadAnalytics({ force: true, silent: true });
         } else if (this.activeTab === 'bills') {
           await Promise.all([
             this.loadExtraBills(this.extraBillsFilter, { silent: true }),
@@ -506,6 +521,106 @@ export const useEnergyStore = defineStore('energy', {
       this.billsSubTab = subTab === 'extra' ? 'extra' : 'dolomiti';
       if (this.billsSubTab === 'dolomiti' && !this.billsAnalytics) {
         this.loadBillsAnalytics({ force: false, silent: true });
+      }
+    },
+
+    async loadLoadAnalytics({ days, force = false, silent = false } = {}) {
+      if (days && [7, 30, 60, 90].includes(Number(days))) {
+        this.loadDays = Number(days);
+      }
+      if (this.loadLoading && !force) return;
+      this.loadLoading = true;
+      if (!silent) this.loadError = null;
+      const d = this.loadDays || 30;
+      try {
+        const [aRes, iRes, sRes] = await Promise.all([
+          fetch(`/api/load-shedding/analytics?days=${d}`),
+          fetch(`/api/load-shedding/incidents?days=${d}&limit=150`),
+          fetch('/api/load-shedding/status')
+        ]);
+
+        if (aRes.status === 503 || sRes.status === 503) {
+          this.loadAnalytics = null;
+          this.loadIncidents = [];
+          this.loadStatus = null;
+          if (!silent) this.loadError = 'Modulo Load Shedding non inizializzato o in pausa.';
+          return;
+        }
+
+        const [aJson, iJson, sJson] = await Promise.all([
+          aRes.json().catch(() => ({})),
+          iRes.json().catch(() => ({})),
+          sRes.json().catch(() => ({}))
+        ]);
+
+        if (aJson?.success) this.loadAnalytics = aJson.data;
+        else if (!silent) this.loadError = aJson?.error || 'Errore caricamento analisi carichi.';
+
+        if (iJson?.success && Array.isArray(iJson.data)) this.loadIncidents = iJson.data;
+        if (sJson?.success) this.loadStatus = sJson.data;
+      } catch (err) {
+        if (!silent) this.loadError = err?.message || 'Errore di rete durante il caricamento.';
+      } finally {
+        this.loadLoading = false;
+      }
+    },
+
+    setLoadDays(days) {
+      const next = [7, 30, 60, 90].includes(Number(days)) ? Number(days) : 30;
+      this.loadDays = next;
+      return this.loadLoadAnalytics({ days: next, force: true });
+    },
+
+    async runLoadWhatIf(candidateConfig, days = this.loadDays) {
+      this.loadWhatIfLoading = true;
+      this.loadError = null;
+      try {
+        const res = await fetch('/api/load-shedding/what-if', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ config: candidateConfig || {}, days: Number(days) || this.loadDays || 30 })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success) {
+          throw new Error(json?.error || 'Simulazione What-If fallita');
+        }
+        this.loadWhatIfResult = json.data;
+        return json.data;
+      } catch (err) {
+        this.loadError = err?.message || 'Errore di rete durante la simulazione What-If.';
+        return null;
+      } finally {
+        this.loadWhatIfLoading = false;
+      }
+    },
+
+    async applyLoadConfig(patch) {
+      this.loadConfigSaving = true;
+      try {
+        const res = await fetch('/api/load-shedding/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch || {})
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success) {
+          throw new Error(json?.error || 'Salvataggio soglie fallito');
+        }
+        if (json.data) this.loadStatus = json.data;
+        const msg = '✅ Soglie Load Shedding applicate in produzione';
+        if (typeof this.setFeedback === 'function') this.setFeedback('success', msg);
+        else this.actionFeedback = { type: 'success', text: msg };
+        window.showToast?.(msg, 'success');
+        await this.loadLoadAnalytics({ force: true, silent: true });
+        return { success: true, data: json.data };
+      } catch (err) {
+        const msg = err?.message || 'Errore di rete durante il salvataggio.';
+        if (typeof this.setFeedback === 'function') this.setFeedback('error', msg);
+        else this.actionFeedback = { type: 'error', text: msg };
+        window.showToast?.(msg, 'error');
+        return { success: false, error: msg };
+      } finally {
+        this.loadConfigSaving = false;
       }
     },
 
