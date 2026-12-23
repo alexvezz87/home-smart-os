@@ -63,6 +63,8 @@ class PowerOutageWatchdog {
     };
 
     this._probeTimer = null;
+    this._lastPersistSig = null;
+    this._lastPersistAt = 0;
   }
 
   async init(deps = {}) {
@@ -106,6 +108,8 @@ class PowerOutageWatchdog {
   stop() {
     if (this._probeTimer) clearInterval(this._probeTimer);
     this._probeTimer = null;
+    this._lastPersistSig = null;
+    this._lastPersistAt = 0;
   }
 
   _tcpPingHost(host, port = 80, timeoutMs = 2500) {
@@ -237,7 +241,10 @@ class PowerOutageWatchdog {
     };
   }
 
-  async _persistState() {
+  async _persistState(nowMs = Date.now(), sig = null) {
+    const resolvedSig = sig || `${this.state.status}:${this.state.consecutiveFailures}:${Array.isArray(this.state.history) ? this.state.history.length : 0}:${this.state.outageStartedAt || 0}`;
+    this._lastPersistSig = resolvedSig;
+    this._lastPersistAt = nowMs;
     await db.set(STATE_DB_KEY, this.state, false).catch(() => {});
   }
 
@@ -461,7 +468,13 @@ class PowerOutageWatchdog {
     }
 
     if (persist) {
-      await this._persistState();
+      const sig = `${this.state.status}:${this.state.consecutiveFailures}:${Array.isArray(this.state.history) ? this.state.history.length : 0}:${this.state.outageStartedAt || 0}`;
+      const shouldPersist = transitioned !== null
+        || sig !== this._lastPersistSig
+        || (nowMs - this._lastPersistAt) >= 15 * 60 * 1000;
+      if (shouldPersist) {
+        await this._persistState(nowMs, sig);
+      }
     }
 
     return {

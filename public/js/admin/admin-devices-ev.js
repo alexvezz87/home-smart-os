@@ -244,6 +244,10 @@ Object.assign(window.AdminManager.prototype, {
             <input id="ls-cfg-critical-shed-w" type="number" min="1500" max="8000" value="4000" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
           <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Soglia Emergenza 3kW (W)</label>
+            <input id="ls-cfg-emergency-shed-w" type="number" min="2000" max="8000" value="5300" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-rose-700/60 text-rose-200 font-mono" />
+          </div>
+          <div>
             <label class="block text-[11px] text-slate-400 mb-1">Taglio Generale 6kW (W)</label>
             <input id="ls-cfg-main-shed-w" type="number" min="2000" max="10000" value="6000" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
           </div>
@@ -254,6 +258,10 @@ Object.assign(window.AdminManager.prototype, {
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Anti-spunto critico (s)</label>
             <input id="ls-cfg-persist-s" type="number" min="0" max="120" value="15" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Taglio emergenza (s)</label>
+            <input id="ls-cfg-emergency-persist-s" type="number" min="0" max="60" value="10" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-rose-700/60 text-rose-200 font-mono" />
           </div>
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">Cooldown tagli (s)</label>
@@ -1508,9 +1516,11 @@ window.loadLoadSheddingPanel = async function() {
     setVal('ls-cfg-warning-w', cfg.indoorWarningW ?? 2800);
     setVal('ls-cfg-indoor-shed-w', cfg.indoorShedW ?? 3300);
     setVal('ls-cfg-critical-shed-w', cfg.indoorCriticalShedW ?? 4000);
+    setVal('ls-cfg-emergency-shed-w', cfg.indoorEmergencyShedW ?? 5300);
     setVal('ls-cfg-main-shed-w', cfg.mainBreakerShedW ?? 6000);
     setVal('ls-cfg-moderate-persist-s', cfg.moderatePersistSeconds ?? 45);
     setVal('ls-cfg-persist-s', cfg.persistSeconds ?? 15);
+    setVal('ls-cfg-emergency-persist-s', cfg.emergencyPersistSeconds ?? 10);
     setVal('ls-cfg-cooldown-s', cfg.cooldownBetweenShedsSeconds ?? 20);
     setVal('ls-cfg-min-w', cfg.minDevicePowerW ?? 80);
     setVal('ls-cfg-dyson-mode', cfg.dysonShedMode || 'heat_off');
@@ -1582,9 +1592,11 @@ window.saveLoadSheddingConfig = async function() {
     indoorWarningW: num('ls-cfg-warning-w', 2800),
     indoorShedW: num('ls-cfg-indoor-shed-w', 3300),
     indoorCriticalShedW: num('ls-cfg-critical-shed-w', 4000),
+    indoorEmergencyShedW: num('ls-cfg-emergency-shed-w', 5300),
     mainBreakerShedW: num('ls-cfg-main-shed-w', 6000),
     moderatePersistSeconds: num('ls-cfg-moderate-persist-s', 45),
     persistSeconds: num('ls-cfg-persist-s', 15),
+    emergencyPersistSeconds: num('ls-cfg-emergency-persist-s', 10),
     cooldownBetweenShedsSeconds: num('ls-cfg-cooldown-s', 20),
     minDevicePowerW: num('ls-cfg-min-w', 80),
     wallboxProactiveBalance: chk('ls-cfg-wb-proactive'),

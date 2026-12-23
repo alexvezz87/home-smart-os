@@ -15655,7 +15655,7 @@ test('#337 Load Shedding v2: Curva Tempo-Potenza, Declassamento Dyson MQTT & Wal
     const t0 = 1_700_005_000_000;
     const w1 = await h.svc.evaluate(t0);
     assert.equal(w1.action, 'waiting_persist');
-    assert.equal(w1.tier, 'critical');
+    assert.equal(w1.tier, 'emergency'); // #381: mainMeterTotalW=7500W >= 6000+1400W
     const s1 = await h.svc.evaluate(t0 + 15_000);
     assert.equal(s1.action, 'shed');
     assert.equal(s1.event.deviceId, 'dyson_hp11');
@@ -17556,4 +17556,194 @@ test('#379 ABB Wallbox persiste lastSetCurrentLimitA senza sovrascrittura da RES
   assert.equal(ctx.config.abb.lastSetCurrentLimitA, 24);
   assert.equal(ctx.wallboxState.currentLimitA, 24);
   assert.equal(ctx.wallboxState.cloudAdjustCurrentA, 32);
+});
+
+test('#381 LoadShedding: 3a fascia emergency (5300W/10s) replay 23/12 e guardia anti-blackout', async () => {
+  const { LoadSheddingService } = require('../src/load-shedding');
+
+  const toggled = [];
+  const fakeMeross = {
+    isAlwaysOnProtectedPlug: () => false,
+    getStatus: () => ({
+      totalWatts: 6350,
+      plugs: [
+        { name: 'Presa cucina', isOn: true, powerW: 2000 },
+        { name: 'Spina Dyson', isOn: true, powerW: 2500 },
+        { name: 'Spina lavatrice', isOn: true, powerW: 1850 }
+      ]
+    }),
+    async togglePlugByName(name, on) {
+      toggled.push({ name, on });
+    }
+  };
+  const fakeDyson = {
+    getStatus: () => ({ isOn: true, heatMode: true }),
+    async sendControl() {
+      toggled.push({ name: 'Dyson', on: false });
+    }
+  };
+  const fakeDb = { async get() { return null; }, async set() {} };
+  const fakeBus = { publish() {} };
+  const fakeWatchdog = {
+    state: { status: 'online', consecutiveFailures: 0 },
+    getStatus() { return { state: { ...this.state } }; }
+  };
+
+  const svc = new LoadSheddingService({
+    db: fakeDb,
+    eventBus: fakeBus,
+    merossEnergy: fakeMeross,
+    dysonPurifier: fakeDyson,
+    powerWatchdog: fakeWatchdog
+  });
+
+  await svc.updateConfig({
+    enabled: true,
+    dryRun: false,
+    useThermalCurve: true,
+    indoorWarningW: 2800,
+    indoorShedW: 3900,
+    indoorCriticalShedW: 4500,
+    indoorEmergencyShedW: 5300,
+    moderatePersistSeconds: 300,
+    persistSeconds: 60,
+    emergencyPersistSeconds: 10,
+    priorityList: [
+      { id: 'plug_cucina', name: 'Presa Cucina (Angolo Snack)', room: 'Cucina', kind: 'meross', plugName: 'Presa cucina', enabled: true },
+      { id: 'dyson_hp11', name: 'Purificatore Dyson (Cameretta)', room: 'Cameretta', kind: 'dyson', plugName: 'Spina Dyson', enabled: true },
+      { id: 'plug_lavatrice', name: 'Lavatrice', room: 'Bagno Alex', kind: 'meross', plugName: 'Spina lavatrice', enabled: true }
+    ]
+  });
+
+  // Verifica curve 3 fasce
+  assert.deepEqual(svc.getEffectivePersistMs(4000, 4000), { persistMs: 300000, tier: 'moderate' });
+  assert.deepEqual(svc.getEffectivePersistMs(4800, 4800), { persistMs: 60000, tier: 'critical' });
+  assert.deepEqual(svc.getEffectivePersistMs(6350, 6350), { persistMs: 10000, tier: 'emergency' });
+
+  // Guardia anti-blackout: con consecutiveFailures >= 1 blocca lo stacco anche a 6350 W stale
+  fakeWatchdog.state = { status: 'online', consecutiveFailures: 1 };
+  const g1 = await svc.evaluate(1000);
+  assert.equal(g1.action, 'outage_guard_hold');
+  assert.equal(g1.reason, 'probe_failures');
+  assert.equal(toggled.length, 0);
+
+  // Guardia anti-blackout: con status === 'outage' blocca lo stacco anche a 6350 W stale
+  fakeWatchdog.state = { status: 'outage', consecutiveFailures: 3 };
+  const g2 = await svc.evaluate(5000);
+  assert.equal(g2.action, 'outage_guard_hold');
+  assert.equal(g2.reason, 'blackout_active');
+  assert.equal(toggled.length, 0);
+
+  // Ripristino watchdog online: replay 23/12 11:13 (6350 W) taglia Presa Cucina a 10s, salvando Dyson e Lavatrice
+  fakeWatchdog.state = { status: 'online', consecutiveFailures: 0 };
+  const r0 = await svc.evaluate(10000);
+  assert.equal(r0.action, 'waiting_persist');
+  assert.equal(r0.tier, 'emergency');
+  assert.equal(r0.persistMs, 10000);
+  assert.equal(toggled.length, 0);
+
+  const r1 = await svc.evaluate(20000);
+  assert.equal(r1.action, 'shed');
+  assert.equal(r1.event.deviceId, 'plug_cucina');
+  assert.equal(r1.event.overloadTier, 'emergency');
+  assert.equal(toggled.length, 1);
+  assert.equal(toggled[0].name, 'Presa cucina');
+  assert.equal(toggled[0].on, false);
+});
+
+test('#381 PowerOutageWatchdog throttling RU TiDB: max 1 write su 5 probe identici, write immediata su outage', async () => {
+  const db = require('../src/db');
+  const { PowerOutageWatchdog } = require('../src/power-watchdog');
+  const origSet = db.set;
+  const writes = [];
+  db.set = async (key, val) => {
+    if (key === 'power-watchdog-state') {
+      writes.push({ status: val.status, failures: val.consecutiveFailures });
+    }
+  };
+
+  try {
+    const wd = new PowerOutageWatchdog({});
+    wd.config.hysteresisChecks = 3;
+    const onlineProbe = {
+      iliadboxConfigured: true,
+      iliadboxReachable: true,
+      configuredLocalNodes: 2,
+      reachableLocalNodes: 2,
+      probeNodes: [],
+      housePowerW: 450,
+      wallboxPowerW: 0,
+      volvoCharging: false
+    };
+    const baseMs = 1700000000000;
+    for (let i = 0; i < 5; i++) {
+      await wd.evaluateProbe({ probe: onlineProbe, nowMs: baseMs + i * 30000, persist: true });
+    }
+    assert.equal(writes.length, 1, '5 probe online identici in 2 min devono scrivere al massimo 1 volta');
+
+    const outageProbe = {
+      iliadboxConfigured: true,
+      iliadboxReachable: true,
+      configuredLocalNodes: 2,
+      reachableLocalNodes: 0,
+      probeNodes: [],
+      housePowerW: 450,
+      wallboxPowerW: 0,
+      volvoCharging: false
+    };
+    await wd.evaluateProbe({ probe: outageProbe, nowMs: baseMs + 150000, persist: true });
+    await wd.evaluateProbe({ probe: outageProbe, nowMs: baseMs + 180000, persist: true });
+    const resOut = await wd.evaluateProbe({ probe: outageProbe, nowMs: baseMs + 210000, persist: true });
+    assert.equal(resOut.transitioned, 'outage');
+    assert.equal(writes[writes.length - 1].status, 'outage', 'la transizione a outage deve persistere immediatamente');
+  } finally {
+    db.set = origSet;
+  }
+});
+
+test('#381 ShellyEnergyService: ensurePowerOnDefault initial_state=on e restoreDevicesAfterOutage', async () => {
+  const { ShellyEnergyService } = require('../src/shelly-energy');
+  const calls = [];
+  const fakeHttp = {
+    async get(url) {
+      calls.push(url);
+      return { data: { output: false, apower: 0 } };
+    }
+  };
+  const fakeDb = {
+    async get() {
+      return {
+        pollIntervalMs: 15000,
+        devices: [
+          {
+            id: 'cappa_cucina',
+            name: 'Presa Cappa Cucina',
+            room: 'Cucina',
+            host: '192.0.2.59',
+            model: 'S3SW-001P16EU',
+            pin: 59
+          }
+        ]
+      };
+    },
+    async set() {}
+  };
+  const fakeBus = { publish() {}, subscribe() {} };
+
+  const svc = new ShellyEnergyService({ db: fakeDb, axios: fakeHttp, eventBus: fakeBus });
+  await svc.loadConfig();
+  assert.equal(svc.config.devices[0].restoreAfterOutage, true, 'cappa_cucina legacy da TiDB deve ereditare restoreAfterOutage=true');
+
+  const cfgRes = await svc.ensurePowerOnDefault('cappa_cucina', 'on');
+  assert.equal(cfgRes.success, true);
+  assert.ok(
+    calls.some((u) => u.includes('/rpc/Switch.SetConfig?id=0&config=') && decodeURIComponent(u).includes('"initial_state":"on"')),
+    'ensurePowerOnDefault deve inviare Switch.SetConfig con initial_state: "on"'
+  );
+
+  svc.statesById.set('cappa_cucina', { id: 'cappa_cucina', online: true, isOn: false, powerW: 0 });
+  const restored = await svc.restoreDevicesAfterOutage();
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].success, true);
+  assert.ok(calls.some((u) => u.includes('/rpc/Switch.Set?id=0&on=true')));
 });

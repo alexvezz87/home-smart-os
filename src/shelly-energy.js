@@ -25,6 +25,7 @@ function createDefaultConfig() {
         pin: 59,
         alwaysOn: false,
         powerCutProtected: false,
+        restoreAfterOutage: true,
         includeInHouseSum: true,
         enabled: true
       }
@@ -51,6 +52,9 @@ function normalizeDevice(dev = {}, idx = 0) {
     pin: Number.isFinite(pinNum) ? pinNum : null,
     alwaysOn: Boolean(dev.alwaysOn),
     powerCutProtected: Boolean(dev.powerCutProtected),
+    restoreAfterOutage: dev.restoreAfterOutage !== undefined
+      ? Boolean(dev.restoreAfterOutage)
+      : (String(dev.id || '').trim() === 'cappa_cucina'),
     includeInHouseSum: dev.includeInHouseSum !== false,
     enabled: dev.enabled !== false
   };
@@ -70,6 +74,8 @@ class ShellyEnergyService {
     this._paused = false;
     this._polling = false;
     this._initialized = false;
+    this._powerOnConfiguredIds = new Set();
+    this._powerRestoredSubscribed = false;
   }
 
   _getHistory() {
@@ -132,6 +138,12 @@ class ShellyEnergyService {
   async init() {
     if (this._paused) return this.getStatus();
     await this.loadConfig();
+    if (!this._powerRestoredSubscribed && typeof this.eventBus?.subscribe === 'function') {
+      this._powerRestoredSubscribed = true;
+      this.eventBus.subscribe('power:restored', () => {
+        this.restoreDevicesAfterOutage().catch(() => {});
+      });
+    }
     this._initialized = true;
     this.start();
     this.pollAll().catch(() => {});
@@ -215,6 +227,10 @@ class ShellyEnergyService {
         } catch (restoreErr) {
           console.warn(`⚠️ [Shelly Energy] Auto-ripristino fallito per "${device.name}":`, restoreErr.message);
         }
+      }
+
+      if (device.restoreAfterOutage && !this._powerOnConfiguredIds.has(device.id)) {
+        this.ensurePowerOnDefault(device.id, 'on').catch(() => {});
       }
 
       const nextState = {
@@ -312,6 +328,42 @@ class ShellyEnergyService {
       }
       return offlineState;
     }
+  }
+
+  async ensurePowerOnDefault(deviceId, initialState = 'on') {
+    const dev = (this.config.devices || []).find(
+      (d) => d && (d.id === deviceId || String(d.pin) === String(deviceId))
+    );
+    if (!dev) {
+      return { success: false, error: `Dispositivo Shelly "${deviceId}" non trovato` };
+    }
+    const host = normalizeHost(dev.host);
+    if (!host) {
+      return { success: false, error: `Host/IP non configurato per "${dev.name}"` };
+    }
+    try {
+      const cfg = encodeURIComponent(JSON.stringify({ initial_state: initialState }));
+      await this.http.get(`http://${host}/rpc/Switch.SetConfig?id=0&config=${cfg}`, { timeout: RPC_TIMEOUT_MS });
+      this._powerOnConfiguredIds.add(dev.id);
+      return { success: true, deviceId: dev.id, initialState };
+    } catch (err) {
+      return { success: false, deviceId: dev.id, error: err.message };
+    }
+  }
+
+  async restoreDevicesAfterOutage() {
+    const targets = (this.config.devices || []).filter(
+      (d) => d && d.enabled !== false && d.restoreAfterOutage === true
+    );
+    const results = [];
+    for (const dev of targets) {
+      const st = this.statesById.get(dev.id);
+      if (!st || !st.isOn) {
+        const res = await this.setSwitch(dev.id, true).catch((err) => ({ success: false, error: err.message }));
+        results.push({ deviceId: dev.id, ...res });
+      }
+    }
+    return results;
   }
 
   async setSwitch(deviceId, turnOn, { force = false } = {}) {

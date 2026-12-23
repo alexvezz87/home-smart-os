@@ -18,6 +18,8 @@ class SecuritySystem {
     this._patrolIntervals = {};
     this._eventPollingStarted = false;
     this._rollingFrameBuffers = {};
+    this._lastConfigDbPersistAt = 0;
+    this._configPersistTimer = null;
     this.snapshots = []; // { id, cameraId, cameraName, room, url, filename, presetName, reason, timestamp }
     this.activeCast = {
       client: null,
@@ -194,7 +196,7 @@ class SecuritySystem {
     } catch (_) {}
   }
 
-  saveConfig() {
+  saveConfig({ immediate = true } = {}) {
     try {
       const data = {
         mode: this.mode,
@@ -202,9 +204,38 @@ class SecuritySystem {
         cameras: this.cameras
       };
       fs.writeFileSync(this.configFile, JSON.stringify(data, null, 2), 'utf8');
-      try {
-        db.set('security-config', data, true).catch(() => {});
-      } catch (_) {}
+      const flushDb = () => {
+        this._lastConfigDbPersistAt = Date.now();
+        try {
+          db.set('security-config', data, true).catch(() => {});
+        } catch (_) {}
+      };
+      if (immediate) {
+        if (this._configPersistTimer) {
+          clearTimeout(this._configPersistTimer);
+          this._configPersistTimer = null;
+        }
+        flushDb();
+      } else {
+        const minIntervalMs = 5 * 60 * 1000;
+        const elapsed = Date.now() - this._lastConfigDbPersistAt;
+        if (!this._lastConfigDbPersistAt || elapsed >= minIntervalMs) {
+          if (this._configPersistTimer) {
+            clearTimeout(this._configPersistTimer);
+            this._configPersistTimer = null;
+          }
+          flushDb();
+        } else if (!this._configPersistTimer) {
+          const waitMs = Math.max(1000, minIntervalMs - elapsed);
+          this._configPersistTimer = setTimeout(() => {
+            this._configPersistTimer = null;
+            this.saveConfig({ immediate: true });
+          }, waitMs);
+          if (typeof this._configPersistTimer.unref === 'function') {
+            this._configPersistTimer.unref();
+          }
+        }
+      }
     } catch (err) {
       console.warn('⚠️ [SecuritySystem] Impossibile salvare security-config.json:', err.message);
     }

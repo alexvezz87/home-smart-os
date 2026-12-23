@@ -120,6 +120,11 @@
     - Se la Wallbox resta irraggiungibile o in backoff (`30s → 60s → 120s → 240s → 300s`, badge Admin `Cloud ABB in backoff`), il `LoadSheddingService` **non stacca mai dispositivi di casa** su sforamenti del solo contatore `6 kW` (`wallbox_unreachable_house_protected`) e invia una notifica `critical` deduplicata ogni `5m`.
     - In caso di stacco reale di una presa **Shelly Gen3** per sovraccarico interno, l'auto-ripristino riaccende la presa dopo `15s` continui entro i margini di sicurezza (`-300 W`), pubblicando `energy:shelly_restored`, con protezione anti-loop (`max 3 tentativi / 15 min`).
 
+17. **Esaurimento RU TiDB Cloud, falsi stacchi su blackout/telemetria stale & Shelly spento dopo blackout (`#381`)**:
+    - **Consumo RU TiDB**: per abbattere le scritture periodiche non necessarie (`~85–90%`), `bosch-energy-history` usa hash SHA-1 sui record + throttle `15 min`, `power-watchdog-state` e `shelly-bthome-state` usano firma di stato + heartbeat `15 min`, `security-config` effettua debounce `5 min` (`immediate: false`) sui soli aggiornamenti `lastMotion` e `service-status-history` persiste solo su cambio stato o ogni `30 min`.
+    - **Sovraccarichi rapidi & telemetria stale**: la 3ª fascia `emergency` (`>= 5300 W` o `mainBreakerShedW + 1400 W`) interviene in `10s`, mentre la guardia anti-blackout in `LoadSheddingService` ritorna `outage_guard_hold` non appena `powerWatchdog` segnala `consecutiveFailures >= 1` o `status === 'outage'`, evitando stacchi inutili su dati congelati.
+    - **Shelly Gen3 dopo ripristino tensione**: le prese con `restoreAfterOutage: true` configurano automaticamente `Switch.SetConfig` (`initial_state: "on"`) al primo polling online e vengono riaccese da `restoreDevicesAfterOutage()` all'evento `power:restored`.
+
 
 
 
