@@ -101,57 +101,75 @@ function recClass(level) {
   return 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200';
 }
 
-// Profilo Orario 24h
+// Grafico dual-view: Calendario Giornaliero (default) / Profilo Orario 24h con barre impilate senza doppioni
+const chartMode = ref('daily');
+
+const dailyProfile = computed(() => (
+  Array.isArray(analytics.value?.dailyProfile) ? analytics.value.dailyProfile : []
+));
+
 const hourlyProfile = computed(() => (
   Array.isArray(analytics.value?.hourlyProfile) && analytics.value.hourlyProfile.length === 24
     ? analytics.value.hourlyProfile
-    : Array.from({ length: 24 }, (_, hour) => ({ hour, incidents: 0, criticalOrHigher: 0, blackoutCount: 0, peakW: 0 }))
+    : Array.from({ length: 24 }, (_, hour) => ({ hour, incidents: 0, overloadsNormal: 0, overloadsCritical: 0, criticalOrHigher: 0, blackoutCount: 0, peakW: 0 }))
 ));
 
-const hasChartData = computed(() => hourlyProfile.value.some((h) => h.incidents > 0 || h.blackoutCount > 0 || h.peakW > 0));
+const hasChartData = computed(() => (
+  dailyProfile.value.some((d) => d.incidents > 0 || d.blackoutCount > 0 || d.peakW > 0)
+  || hourlyProfile.value.some((h) => h.incidents > 0 || h.blackoutCount > 0 || h.peakW > 0)
+));
 
-const profileChartData = computed(() => ({
-  labels: hourlyProfile.value.map((h) => `${String(h.hour).padStart(2, '0')}:00`),
-  datasets: [
-    {
-      type: 'bar',
-      label: 'Incidenti',
-      data: hourlyProfile.value.map((h) => h.incidents),
-      backgroundColor: 'rgba(245, 158, 11, 0.7)',
-      borderRadius: 4,
-      yAxisID: 'y'
-    },
-    {
-      type: 'bar',
-      label: 'Critici / Emergenza',
-      data: hourlyProfile.value.map((h) => h.criticalOrHigher),
-      backgroundColor: 'rgba(244, 63, 94, 0.85)',
-      borderRadius: 4,
-      yAxisID: 'y'
-    },
-    {
-      type: 'bar',
-      label: 'Blackout / Micro',
-      data: hourlyProfile.value.map((h) => h.blackoutCount),
-      backgroundColor: 'rgba(6, 182, 212, 0.85)',
-      borderRadius: 4,
-      yAxisID: 'y'
-    },
-    {
-      type: 'line',
-      label: 'Picco (W)',
-      data: hourlyProfile.value.map((h) => h.peakW),
-      borderColor: '#a78bfa',
-      backgroundColor: 'rgba(167, 139, 250, 0.2)',
-      borderWidth: 2,
-      pointRadius: 2,
-      tension: 0.3,
-      yAxisID: 'yW'
-    }
-  ]
-}));
+const profileChartData = computed(() => {
+  const isDaily = chartMode.value === 'daily';
+  const rows = isDaily ? dailyProfile.value : hourlyProfile.value;
+  return {
+    labels: isDaily
+      ? rows.map((r) => r.label)
+      : rows.map((r) => `${String(r.hour).padStart(2, '0')}:00`),
+    datasets: [
+      {
+        type: 'bar',
+        label: 'Warning / Moderati',
+        data: rows.map((r) => Number(r.overloadsNormal || 0)),
+        backgroundColor: 'rgba(245, 158, 11, 0.8)',
+        borderRadius: 4,
+        stack: 'events',
+        yAxisID: 'y'
+      },
+      {
+        type: 'bar',
+        label: 'Critici / Emergenza',
+        data: rows.map((r) => Number(r.overloadsCritical || 0)),
+        backgroundColor: 'rgba(244, 63, 94, 0.85)',
+        borderRadius: 4,
+        stack: 'events',
+        yAxisID: 'y'
+      },
+      {
+        type: 'bar',
+        label: 'Blackout / Micro',
+        data: rows.map((r) => Number(r.blackoutCount || 0)),
+        backgroundColor: 'rgba(6, 182, 212, 0.85)',
+        borderRadius: 4,
+        stack: 'events',
+        yAxisID: 'y'
+      },
+      {
+        type: 'line',
+        label: 'Picco (W)',
+        data: rows.map((r) => Number(r.peakW || 0)),
+        borderColor: '#a78bfa',
+        backgroundColor: 'rgba(167, 139, 250, 0.2)',
+        borderWidth: 2,
+        pointRadius: 2,
+        tension: 0.3,
+        yAxisID: 'yW'
+      }
+    ]
+  };
+});
 
-const profileChartOptions = {
+const profileChartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
   interaction: { mode: 'index', intersect: false },
@@ -159,8 +177,17 @@ const profileChartOptions = {
     legend: { labels: { color: '#cbd5e1', font: { size: 10 } } }
   },
   scales: {
-    x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(51,65,85,0.2)' } },
+    x: {
+      stacked: true,
+      ticks: {
+        color: '#94a3b8',
+        font: { size: 10 },
+        maxTicksLimit: chartMode.value === 'daily' ? 15 : 24
+      },
+      grid: { color: 'rgba(51,65,85,0.2)' }
+    },
     y: {
+      stacked: true,
       position: 'left',
       beginAtZero: true,
       ticks: { color: '#94a3b8', font: { size: 10 }, precision: 0 },
@@ -173,7 +200,7 @@ const profileChartOptions = {
       grid: { drawOnChartArea: false }
     }
   }
-};
+}));
 
 const maxTopDeviceCount = computed(() => {
   const list = analytics.value?.topDevices || [];
@@ -395,17 +422,37 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 4. Grafico Profilo Orario 24h -->
+    <!-- 4. Grafico Calendario Giornaliero / Profilo Orario 24h -->
     <div class="glass-card rounded-2xl p-5 border border-slate-800 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <h4 class="text-sm font-bold text-white flex items-center gap-2">
-          <i class="fa-solid fa-chart-column text-amber-400"></i>
-          Profilo Orario Criticità (24h · Europe/Rome)
+          <i class="fa-solid" :class="chartMode === 'daily' ? 'fa-calendar-days text-cyan-400' : 'fa-clock text-amber-400'"></i>
+          {{ chartMode === 'daily' ? `Andamento Giornaliero (${store.loadDays}g)` : 'Profilo Orario Criticità (24h · Europe/Rome)' }}
         </h4>
-        <span class="text-[11px] text-slate-400">Barre: conteggi · Linea: picco W (asse dx)</span>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="inline-flex rounded-xl bg-slate-950/80 border border-slate-800 p-0.5 text-[11px]">
+            <button
+              type="button"
+              @click="chartMode = 'daily'"
+              class="px-2.5 py-1 rounded-lg font-bold transition-all"
+              :class="chartMode === 'daily' ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40' : 'text-slate-400 hover:text-white'"
+            >
+              Calendario
+            </button>
+            <button
+              type="button"
+              @click="chartMode = 'hourly'"
+              class="px-2.5 py-1 rounded-lg font-bold transition-all"
+              :class="chartMode === 'hourly' ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'text-slate-400 hover:text-white'"
+            >
+              Orario 24h
+            </button>
+          </div>
+          <span class="text-[11px] text-slate-400">Barre impilate: 1 evento = 1 blocco · Linea: picco W</span>
+        </div>
       </div>
       <div v-if="hasChartData" class="h-64">
-        <Bar :data="profileChartData" :options="profileChartOptions" />
+        <Bar :key="chartMode" :data="profileChartData" :options="profileChartOptions" />
       </div>
       <div v-else class="h-44 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 flex flex-col items-center justify-center text-slate-400 text-xs gap-1.5">
         <i class="fa-solid fa-circle-check text-emerald-400 text-xl"></i>

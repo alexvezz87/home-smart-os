@@ -31,6 +31,25 @@ function getRomeHour(tsMs) {
   }
 }
 
+function getRomeDateKey(tsMs) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Rome',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(tsMs));
+  } catch (_) {
+    return new Date(tsMs).toISOString().slice(0, 10);
+  }
+}
+
+function formatShortItDate(dateKey) {
+  const parts = String(dateKey || '').split('-');
+  if (parts.length !== 3) return String(dateKey || '');
+  return `${parts[2]}/${parts[1]}`;
+}
+
 function normalizeDeviceEntry(d) {
   if (!d || typeof d !== 'object') return null;
   const id = String(d.id || d.name || '').trim();
@@ -392,7 +411,9 @@ class LoadAnalyticsService {
   }
 
   getAnalytics({ days = 30, currentConfig = {}, watchdogHistory = [] } = {}) {
-    const incidents = this.getIncidents({ days, limit: 500, watchdogHistory });
+    const safeDays = Math.max(1, Math.min(365, Number(days) || 30));
+    const nowMs = Date.now();
+    const incidents = this.getIncidents({ days: safeDays, limit: 500, watchdogHistory });
 
     const kpi = {
       totalIncidents: incidents.length,
@@ -411,10 +432,30 @@ class LoadAnalyticsService {
     const hourlyProfile = Array.from({ length: 24 }, (_, hour) => ({
       hour,
       incidents: 0,
+      overloadsNormal: 0,
+      overloadsCritical: 0,
       criticalOrHigher: 0,
       blackoutCount: 0,
       peakW: 0
     }));
+
+    const dailyProfile = [];
+    const dailyMap = new Map();
+    for (let i = safeDays - 1; i >= 0; i--) {
+      const dateKey = getRomeDateKey(nowMs - i * DAY_MS);
+      if (dailyMap.has(dateKey)) continue;
+      const entry = {
+        date: dateKey,
+        label: formatShortItDate(dateKey),
+        incidents: 0,
+        overloadsNormal: 0,
+        overloadsCritical: 0,
+        blackoutCount: 0,
+        peakW: 0
+      };
+      dailyProfile.push(entry);
+      dailyMap.set(dateKey, entry);
+    }
 
     const deviceStats = new Map();
     const comboStats = new Map();
@@ -444,13 +485,29 @@ class LoadAnalyticsService {
         kpi.shedActionsCount += inc.actions.filter((a) => a && a.kind === 'shed').length;
       }
 
-      const h = getRomeHour(Number(inc.startedAt || Date.now()));
+      const isBlk = cat === 'blackout' || cat === 'micro_blackout';
+      const isCritOvl = !isBlk && (tier === 'critical' || tier === 'emergency');
+      const isNormOvl = !isBlk && !isCritOvl;
+
+      const tsMs = Number(inc.startedAt || nowMs);
+      const h = getRomeHour(tsMs);
       const bucket = hourlyProfile[h];
       if (bucket) {
         bucket.incidents += 1;
+        if (isCritOvl) bucket.overloadsCritical += 1;
+        else if (isNormOvl) bucket.overloadsNormal += 1;
         if (tier === 'critical' || tier === 'emergency') bucket.criticalOrHigher += 1;
-        if (cat === 'blackout' || cat === 'micro_blackout') bucket.blackoutCount += 1;
+        if (isBlk) bucket.blackoutCount += 1;
         if (totalW > bucket.peakW) bucket.peakW = Math.round(totalW);
+      }
+
+      const dayBucket = dailyMap.get(getRomeDateKey(tsMs));
+      if (dayBucket) {
+        dayBucket.incidents += 1;
+        if (isBlk) dayBucket.blackoutCount += 1;
+        else if (isCritOvl) dayBucket.overloadsCritical += 1;
+        else dayBucket.overloadsNormal += 1;
+        if (totalW > dayBucket.peakW) dayBucket.peakW = Math.round(totalW);
       }
 
       const devs = Array.isArray(inc.devices) && inc.devices.length > 0
@@ -538,8 +595,9 @@ class LoadAnalyticsService {
     }
 
     return {
-      days: Number(days) || 30,
+      days: safeDays,
       kpi,
+      dailyProfile,
       hourlyProfile,
       killerCombinations,
       topDevices,
