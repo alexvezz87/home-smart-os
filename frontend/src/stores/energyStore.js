@@ -532,11 +532,19 @@ export const useEnergyStore = defineStore('energy', {
       this.loadLoading = true;
       if (!silent) this.loadError = null;
       const d = this.loadDays || 30;
+      const fetchWithRetry = async (url) => {
+        try {
+          return await fetch(url);
+        } catch (err) {
+          await new Promise((r) => setTimeout(r, 350));
+          return await fetch(url);
+        }
+      };
       try {
         const [aRes, iRes, sRes] = await Promise.all([
-          fetch(`/api/load-shedding/analytics?days=${d}`),
-          fetch(`/api/load-shedding/incidents?days=${d}&limit=150`),
-          fetch('/api/load-shedding/status')
+          fetchWithRetry(`/api/load-shedding/analytics?days=${d}`),
+          fetchWithRetry(`/api/load-shedding/incidents?days=${d}&limit=150`),
+          fetchWithRetry('/api/load-shedding/status')
         ]);
 
         if (aRes.status === 503 || sRes.status === 503) {
@@ -568,6 +576,7 @@ export const useEnergyStore = defineStore('energy', {
     setLoadDays(days) {
       const next = [7, 30, 60, 90].includes(Number(days)) ? Number(days) : 30;
       this.loadDays = next;
+      this.loadWhatIfResult = null;
       return this.loadLoadAnalytics({ days: next, force: true });
     },
 

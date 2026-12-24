@@ -1473,13 +1473,19 @@ class LoadSheddingService {
   }
 
   getIncidents(opts = {}) {
-    return this.loadAnalytics.getIncidents(opts);
+    const watchdogHistory = this._dep('powerWatchdog')?.getStatus?.()?.state?.history || [];
+    return this.loadAnalytics.getIncidents({
+      ...opts,
+      watchdogHistory
+    });
   }
 
   simulateWhatIf(candidateConfig = {}, opts = {}) {
+    const watchdogHistory = this._dep('powerWatchdog')?.getStatus?.()?.state?.history || [];
     return this.loadAnalytics.simulateWhatIf(candidateConfig, {
       ...opts,
-      baseConfig: opts.baseConfig || this.config
+      baseConfig: opts.baseConfig || this.config,
+      watchdogHistory
     });
   }
 
