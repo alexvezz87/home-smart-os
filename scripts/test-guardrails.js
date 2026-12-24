@@ -17992,3 +17992,45 @@ test('#387 LoadAnalyticsService: filtro periodo days include e deduplica watchdo
   assert.ok(storeSrc.includes('fetchWithRetry'), 'energyStore deve avere retry automatico su Failed to fetch');
   assert.ok(storeSrc.includes('this.loadWhatIfResult = null'), 'setLoadDays deve resettare loadWhatIfResult');
 });
+
+test('#389 LoadAnalyticsService & LoadAnalyticsTab: dailyProfile calendario + barre impilate senza doppioni', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { LoadAnalyticsService } = require('../src/load-analytics');
+
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const fakeDb = { async get() { return null; }, async set() {} };
+  const svc = new LoadAnalyticsService({ db: fakeDb, archiveFile: null });
+  await svc.init();
+
+  // 1 overload critico + 1 blackout nella stessa finestra
+  await svc.observeTick({ nowMs: now - dayMs, houseW: 4500, totalW: 4500, evW: 0, tier: 'critical', activeDevices: [] });
+  await svc.observeTick({ nowMs: now - dayMs + 30_000, houseW: 100, totalW: 100, evW: 0, tier: 'nominal', activeDevices: [] });
+  await svc.recordOutageEvent({
+    startedAt: now - 2 * dayMs,
+    endedAt: now - 2 * dayMs + 60_000,
+    durationMs: 60_000,
+    type: 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT',
+    lastKnownPowerW: 1900
+  }, { isMicro: false });
+
+  const a7 = svc.getAnalytics({ days: 7 });
+  const a30 = svc.getAnalytics({ days: 30 });
+  assert.equal(a7.dailyProfile.length, 7, 'dailyProfile 7g deve avere 7 giorni');
+  assert.equal(a30.dailyProfile.length, 30, 'dailyProfile 30g deve avere 30 giorni');
+
+  for (const row of [...a7.dailyProfile, ...a7.hourlyProfile]) {
+    assert.equal(
+      row.overloadsNormal + row.overloadsCritical + row.blackoutCount,
+      row.incidents,
+      'barre mutuamente esclusive senza doppioni'
+    );
+  }
+
+  const tabSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'components', 'LoadAnalyticsTab.vue'), 'utf8');
+  assert.ok(tabSrc.includes("const chartMode = ref('daily')"), 'default chartMode deve essere daily');
+  assert.ok(tabSrc.includes('dailyProfile'), 'tab deve leggere dailyProfile');
+  assert.ok(tabSrc.includes("stack: 'events'"), 'barre impilate senza doppioni');
+  assert.ok(tabSrc.includes("chartMode = 'hourly'"), 'toggle verso profilo orario 24h');
+});
