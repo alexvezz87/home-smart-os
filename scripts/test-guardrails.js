@@ -17947,3 +17947,48 @@ test('#385 Frontend Vue: tab Analisi Carichi & Blackout (EnergyView, LoadAnalyti
   assert.ok(storeSrc.includes('runLoadWhatIf'));
   assert.ok(storeSrc.includes('applyLoadConfig'));
 });
+
+test('#387 LoadAnalyticsService: filtro periodo days include e deduplica watchdogHistory in KPI/grafico/incidenti + retry UI', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { LoadAnalyticsService } = require('../src/load-analytics');
+
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const recentBlkAt = now - 1 * dayMs;
+  const oldBlkAt = now - 15 * dayMs;
+
+  const fakeDb = { async get() { return null; }, async set() {} };
+  const svc = new LoadAnalyticsService({ db: fakeDb, archiveFile: null });
+  await svc.init();
+  await svc.recordOutageEvent({
+    startedAt: recentBlkAt,
+    endedAt: recentBlkAt + 60_000,
+    durationMs: 60_000,
+    type: 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT',
+    lastKnownPowerW: 1900
+  }, { isMicro: false });
+
+  const watchdogHistory = [
+    // Duplicato del blackout recente (entro 5s) -> non deve essere contato due volte
+    { startedAt: recentBlkAt + 1000, endedAt: recentBlkAt + 61_000, durationMs: 60_000, type: 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT', lastKnownPowerW: 1900 },
+    // Blackout pregresso di 15 giorni fa -> escluso da 7g, incluso in 30g
+    { startedAt: oldBlkAt, endedAt: oldBlkAt + 120_000, durationMs: 120_000, type: 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT', lastKnownPowerW: 1800 }
+  ];
+
+  const a7 = svc.getAnalytics({ days: 7, watchdogHistory });
+  assert.equal(a7.kpi.blackouts, 1, '7g deve includere solo il blackout recente');
+  assert.equal(a7.recentBlackouts.length, 1);
+
+  const a30 = svc.getAnalytics({ days: 30, watchdogHistory });
+  assert.equal(a30.kpi.blackouts, 2, '30g deve includere entrambi i blackout deduplicati');
+  assert.equal(a30.recentBlackouts.length, 2);
+  assert.equal(a30.hourlyProfile.reduce((s, h) => s + h.blackoutCount, 0), 2);
+
+  assert.equal(svc.getIncidents({ days: 7, watchdogHistory }).length, 1);
+  assert.equal(svc.getIncidents({ days: 30, watchdogHistory }).length, 2);
+
+  const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'src', 'stores', 'energyStore.js'), 'utf8');
+  assert.ok(storeSrc.includes('fetchWithRetry'), 'energyStore deve avere retry automatico su Failed to fetch');
+  assert.ok(storeSrc.includes('this.loadWhatIfResult = null'), 'setLoadDays deve resettare loadWhatIfResult');
+});

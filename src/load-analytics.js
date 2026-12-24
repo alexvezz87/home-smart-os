@@ -302,7 +302,51 @@ class LoadAnalyticsService {
     return incident;
   }
 
-  getIncidents({ days = 30, tier = null, category = null, limit = 100 } = {}) {
+  _normalizeWatchdogBlackout(h) {
+    if (!h || !h.startedAt) return null;
+    const isMicro = Boolean(h.isMicro);
+    const startedAt = Number(h.startedAt);
+    const endedAt = Number(h.endedAt || h.restoredAt || startedAt);
+    const durationMs = Math.max(0, Number(h.durationMs ?? (endedAt - startedAt)));
+    const devices = (Array.isArray(h.activeDevices) ? h.activeDevices : [])
+      .map(normalizeDeviceEntry)
+      .filter(Boolean)
+      .sort((a, b) => b.peakW - a.peakW)
+      .slice(0, 10);
+    const devicesHouseW = devices
+      .filter((d) => d.source !== 'wallbox')
+      .reduce((acc, d) => acc + d.peakW, 0);
+    const peakHouseW = devicesHouseW || Math.round(Number(h.lastKnownPowerW || 0));
+    const peakEvW = devices
+      .filter((d) => d.source === 'wallbox')
+      .reduce((acc, d) => acc + d.peakW, 0);
+    return {
+      id: `wd_${startedAt}`,
+      category: isMicro ? 'micro_blackout' : 'blackout',
+      isMicro,
+      type: String(h.type || (isMicro ? 'MICRO_OUTAGE' : 'HOME_UNREACHABLE_POSSIBLE_BLACKOUT')),
+      probableCause: h.probableCause
+        ? String(h.probableCause)
+        : (h.type === 'POWER_OUTAGE_CONFIRMED'
+            ? 'Interruzione tensione rete domestica (Iliadbox attiva)'
+            : (isMicro ? 'Breve interruzione tensione o rete' : 'Casa offline / possibile blackout')),
+      startedAt,
+      endedAt,
+      durationMs,
+      durationSeconds: Math.round(durationMs / 1000),
+      durationLabel: h.durationLabel || formatDurationShort(durationMs),
+      maxTier: isMicro ? 'critical' : 'emergency',
+      peakHouseW: Math.round(peakHouseW),
+      peakTotalW: Math.round(peakHouseW + peakEvW),
+      peakEvW: Math.round(peakEvW),
+      devices,
+      activeDevices: devices,
+      actions: [],
+      tierTimeline: []
+    };
+  }
+
+  getIncidents({ days = 30, tier = null, category = null, limit = 100, watchdogHistory = [] } = {}) {
     const safeDays = Math.max(1, Math.min(365, Number(days) || 30));
     const cutoffMs = Date.now() - safeDays * DAY_MS;
     const safeLimit = Math.max(1, Math.min(500, Number(limit) || 100));
@@ -319,6 +363,26 @@ class LoadAnalyticsService {
       }
     }
 
+    if (Array.isArray(watchdogHistory) && watchdogHistory.length > 0) {
+      const existingBlackouts = Array.from(mergedMap.values()).filter(
+        (item) => item && (item.category === 'blackout' || item.category === 'micro_blackout')
+      );
+      for (const h of watchdogHistory) {
+        if (!h || !h.startedAt) continue;
+        const hStart = Number(h.startedAt);
+        if (!Number.isFinite(hStart) || hStart < cutoffMs) continue;
+        const norm = this._normalizeWatchdogBlackout(h);
+        if (!norm || mergedMap.has(norm.id)) continue;
+        const duplicate = existingBlackouts.some(
+          (ex) => Math.abs(Number(ex.startedAt || 0) - hStart) < 5000
+        );
+        if (!duplicate) {
+          mergedMap.set(norm.id, norm);
+          existingBlackouts.push(norm);
+        }
+      }
+    }
+
     return Array.from(mergedMap.values())
       .filter((item) => Number(item.startedAt || 0) >= cutoffMs)
       .filter((item) => !tier || String(item.maxTier || '') === String(tier))
@@ -328,7 +392,7 @@ class LoadAnalyticsService {
   }
 
   getAnalytics({ days = 30, currentConfig = {}, watchdogHistory = [] } = {}) {
-    const incidents = this.getIncidents({ days, limit: 500 });
+    const incidents = this.getIncidents({ days, limit: 500, watchdogHistory });
 
     const kpi = {
       totalIncidents: incidents.length,
@@ -431,36 +495,9 @@ class LoadAnalyticsService {
       .sort((a, b) => b.count - a.count || b.avgPeakW - a.avgPeakW)
       .slice(0, 8);
 
-    // Unisce recentBlackouts deduplicati tra incidenti e watchdogHistory
-    const blkMap = new Map();
-    for (const inc of incidents) {
-      if (inc.category === 'blackout' || inc.category === 'micro_blackout') {
-        const key = `${Math.round(Number(inc.startedAt || 0) / 1000)}:${inc.type || inc.category}`;
-        blkMap.set(key, inc);
-      }
-    }
-    if (Array.isArray(watchdogHistory)) {
-      for (const h of watchdogHistory) {
-        if (!h || !h.startedAt) continue;
-        const key = `${Math.round(Number(h.startedAt || 0) / 1000)}:${h.type || (h.isMicro ? 'MICRO_OUTAGE' : 'blackout')}`;
-        if (!blkMap.has(key)) {
-          blkMap.set(key, {
-            id: `wd_${h.startedAt}`,
-            category: h.isMicro ? 'micro_blackout' : 'blackout',
-            isMicro: Boolean(h.isMicro),
-            type: h.type || (h.isMicro ? 'MICRO_OUTAGE' : 'POWER_OUTAGE_CONFIRMED'),
-            probableCause: h.probableCause || null,
-            startedAt: h.startedAt,
-            endedAt: h.endedAt || h.restoredAt || h.startedAt,
-            durationMs: h.durationMs || 0,
-            durationLabel: h.durationLabel || formatDurationShort(h.durationMs || 0),
-            devices: Array.isArray(h.activeDevices) ? h.activeDevices : []
-          });
-        }
-      }
-    }
-    const recentBlackouts = Array.from(blkMap.values())
-      .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
+    // recentBlackouts già deduplicati e filtrati per days dentro incidents
+    const recentBlackouts = incidents
+      .filter((inc) => inc.category === 'blackout' || inc.category === 'micro_blackout')
       .slice(0, 20);
 
     const recommendations = [];
@@ -512,8 +549,8 @@ class LoadAnalyticsService {
     };
   }
 
-  simulateWhatIf(candidateConfig = {}, { days = 30, baseConfig = {} } = {}) {
-    const incidents = this.getIncidents({ days, limit: 500 });
+  simulateWhatIf(candidateConfig = {}, { days = 30, baseConfig = {}, watchdogHistory = [] } = {}) {
+    const incidents = this.getIncidents({ days, limit: 500, watchdogHistory });
     const base = { ...baseConfig };
     const cand = { ...baseConfig, ...(candidateConfig || {}) };
 
