@@ -23,6 +23,7 @@ const registerSecurityVisionNestRoutes = require('./src/routes/security-vision-n
 const registerMailNotificationsRoutes = require('./src/routes/mail-notifications.routes');
 const registerAdminSystemRoutes = require('./src/routes/admin-system.routes');
 const registerShellyRoutes = require('./src/routes/shelly');
+const registerNessinoRoutes = require('./src/routes/nessino.routes');
 
 // Protezione globale contro eccezioni o rejection non gestite in driver terzi o websocket
 process.on('uncaughtException', (err) => {
@@ -73,7 +74,7 @@ const services = {
   eventLogger: null,
   merossEnergy: null, shellyEnergy: null, shellyBthome: null,
   securitySystem: null,
-  hueLocal: null, hueSyncBox: null, samsungSoundbar: null, samsungTvLocal: null, smartthings: null, twinklyLocal: null,
+  hueLocal: null, hueSyncBox: null, samsungSoundbar: null, samsungTvLocal: null, smartthings: null, twinklyLocal: null, nessinoBridge: null, googleHomeGraph: null,
   spatialEngine: null, evClimateHub: null, geminiVision: null, pantumPrinter: null,
   lgThinq: null, dysonPurifier: null, haierAc: null, volvoTripsSync: null, wallboxSync: null,
   webPushManager: null,
@@ -184,6 +185,7 @@ registerSecurityVisionNestRoutes(app, services);
 registerMailNotificationsRoutes(app, services);
 registerAdminSystemRoutes(app, services);
 registerShellyRoutes(app, services);
+registerNessinoRoutes(app, services);
 
 // Avvio server con supporto WebSocket e Multiplexing Dual HTTP/HTTPS su singola porta
 const tcpServer = net.createServer((socket) => {
@@ -233,6 +235,7 @@ async function bootstrap() {
   services.electricityHistory = require('./src/electricity-history');
   services.securitySystem = require('./src/security-system');
   services.hueLocal = require('./src/hue-local');
+  services.googleHomeGraph = require('./src/google-homegraph'); services.nessinoBridge = require('./src/nessino-bridge');
   services.spatialEngine = require('./src/spatial-engine');
   services.evClimateHub = require('./src/ev-climate-hub');
   services.geminiVision = require('./src/gemini-vision');
@@ -304,6 +307,7 @@ async function bootstrap() {
   bgInit(modOn('cinema_media'), () => services.samsungTvLocal.init(), 'Samsung TV Local');
   bgInit(modOn('cinema_media'), () => services.smartthings.init(), 'SmartThings');
   bgInit(modOn('twinkly'), () => services.twinklyLocal.init(), 'Twinkly');
+  bgInit(modOn('nessino_bridge'), () => services.nessinoBridge.init(), 'NessinoBridge');
   services.serviceStatus.init({ ...services, db }).catch((err) => console.warn('⚠️ [ServiceStatus] Init background:', err.message));
   if (modOn('meross_plugs')) services.merossEnergy.init();
   bgInit(modOn('shelly_energy'), () => services.shellyEnergy.init(), 'ShellyEnergy');

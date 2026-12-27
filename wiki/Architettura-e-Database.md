@@ -369,3 +369,11 @@ Per abilitare lo sviluppo di nuove viste reattive senza riscritture traumatiche 
 - **`PARSER_VERSION = 2`** in `src/dolomiti-bills-sync.js`: se la cache ha `parserVersion < 2` il primo sync post-deploy rifà il parsing di tutti i PDF (una tantum); `parseBillText` è testabile offline. Nessun POD/PDR/codice cliente viene estratto o salvato.
 - **Chiave `kv_store`** `dolomiti-bills-ai-report`: ultimo report AI Gemini (con `dataSignature` per la staleness).
 - **Endpoint** (guard `dolomiti_bills`, 503 se disattivo): `GET /api/energy/bills-analytics`, `POST /api/energy/bills-ai-analysis`, `GET /api/energy/bills-export-csv?type=all|electricity|gas`. Invariati `/api/ev-climate/dolomiti/bills` e `.../sync`.
+
+---
+
+## 17. Bridge Lampada Artemide Nessino (`#391`)
+- **Moduli**: `src/google-homegraph.js` (client REST v1 JWT RS256 per `reportStateAndNotification` e `requestSync`) e `src/nessino-bridge.js` (gestore stato, Eco-Step 4 bulbi, quantizzazione colore/temperatura/luminosità, generatore 3 script YAML e guardia anti-loop `4000ms`).
+- **Chiave TiDB Cloud (`kv_store`)**: `nessino-bridge-state` (`bulbsOn`, `brightness`, `colorMode`, `colorHex`, `colorName`, `spectrumRgb`, `temperatureK`, `updatedAt`).
+- **Conformità `#244`**: modulo `nessino_bridge` (con `pins: [1]`, `pause()`/`stop()` non distruttivi), rimozione `Pin #1` da `hue_lights`, servizio `google_homegraph` in `src/service-status.js`, voce `nessino-bridge` in `frontend/src/constants/adminSearchCatalog.js`.
+- **Route**: `src/routes/nessino.routes.js` (`/api/nessino/{status,scripts,color,sync}`). `server.js` resta `< 400` righe.

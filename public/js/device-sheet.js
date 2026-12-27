@@ -269,13 +269,19 @@ class DeviceSheetManager {
    */
   renderLightControls(p) {
     const isChandelier = p.category === 'chandelier';
-    const isColorCapable = isHueColorCapable(p);
+    const isNessino = Boolean(p.isMatterBridge || p.chandelierId === 'nessino');
+    const isColorCapable = isNessino || isHueColorCapable(p);
     const brightness = p.brightness || (p.isOn ? 80 : 0);
     const rawHex = String(p.colorHex || p.lightColor || '').trim();
     const currentHex = /^#[0-9a-f]{6}$/i.test(rawHex) ? rawHex.toLowerCase() : '#8b5cf6';
 
-    const swatchesHtml = isColorCapable ? HUE_RGB_PRESETS.map((s) => {
-      const isActive = currentHex === s.hex.toLowerCase();
+    const rgbPresets = isNessino && Array.isArray(p.rgbPalette) && p.rgbPalette.length > 0
+      ? p.rgbPalette
+      : HUE_RGB_PRESETS;
+    const swatchesGridCls = isNessino ? 'grid-cols-6' : 'grid-cols-8';
+
+    const swatchesHtml = isColorCapable ? rgbPresets.map((s) => {
+      const isActive = currentHex === String(s.hex || '').toLowerCase();
       return `
         <button
           type="button"
@@ -340,13 +346,13 @@ class DeviceSheetManager {
       ${isChandelier ? `
         <div class="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
           <div class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-            <i class="fa-solid fa-shapes"></i> Modalità Lampadario (${p.totalBulbs || 3} bulbi)
+            <i class="fa-solid fa-shapes"></i> Modalità ${isNessino ? 'Nessino Matter' : 'Lampadario'} (${p.totalBulbs || (isNessino ? 4 : 3)} bulbi)
           </div>
           <div class="grid grid-cols-4 gap-1.5 text-[11px] font-bold">
-            <button onclick="setChandelierModeUi('${p.chandelierId}', 'off')" class="py-2 rounded-lg bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 transition-colors">0 Bulbi</button>
-            <button onclick="setChandelierModeUi('${p.chandelierId}', 'eco1', 60)" class="py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition-colors">Soft</button>
-            <button onclick="setChandelierModeUi('${p.chandelierId}', 'eco2', 80)" class="py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 transition-colors">Eco</button>
-            <button onclick="setChandelierModeUi('${p.chandelierId}', 'full', 100)" class="py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black transition-colors">Max</button>
+            <button onclick="setChandelierModeUi('${p.chandelierId}', 'off')" class="py-2 rounded-lg bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 transition-colors">${isNessino ? '0/4' : '0 Bulbi'}</button>
+            <button onclick="setChandelierModeUi('${p.chandelierId}', 'eco1', 60)" class="py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition-colors">${isNessino ? '1/4 Soft' : 'Soft'}</button>
+            <button onclick="setChandelierModeUi('${p.chandelierId}', 'eco2', 80)" class="py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 transition-colors">${isNessino ? '2/4 Eco' : 'Eco'}</button>
+            <button onclick="setChandelierModeUi('${p.chandelierId}', 'full', 100)" class="py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black transition-colors">${isNessino ? '4/4 Max' : 'Max'}</button>
           </div>
         </div>
       ` : ''}
@@ -421,7 +427,7 @@ class DeviceSheetManager {
           </div>
 
           <!-- Swatch Colori Preimpostati -->
-          <div id="hue-rgb-swatches-${p.pin}" class="grid grid-cols-8 gap-1.5">
+          <div id="hue-rgb-swatches-${p.pin}" class="grid ${swatchesGridCls} gap-1.5">
             ${swatchesHtml}
           </div>
 
@@ -442,6 +448,7 @@ class DeviceSheetManager {
               aria-label="Selettore colore continuo RGB"
             />
           </label>
+          ${isNessino ? `<div class="text-[10px] text-amber-300/80 flex items-center gap-1.5"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Snap automatico sui 12 colori Matter</span></div>` : ''}
         </div>
       ` : ''}
 
@@ -451,13 +458,14 @@ class DeviceSheetManager {
           <i class="fa-solid fa-palette text-indigo-400"></i> Temperatura Colore
         </div>
         <div class="grid grid-cols-4 gap-2 text-[10px] font-bold">
-          <button onclick="setLightColorTemperature(${p.pin}, 2700)" class="py-2 rounded-lg bg-amber-900/40 border border-amber-500/30 text-amber-200">Calda</button>
-          <button onclick="setLightColorTemperature(${p.pin}, 4000)" class="py-2 rounded-lg bg-yellow-900/40 border border-yellow-500/30 text-yellow-100">Naturale</button>
-          <button onclick="setLightColorTemperature(${p.pin}, 6500)" class="py-2 rounded-lg bg-sky-900/40 border border-sky-500/30 text-sky-100">Fredda</button>
-          <button onclick="setLightColorTemperature(${p.pin}, 2200)" class="py-2 rounded-lg bg-rose-900/40 border border-rose-500/30 text-rose-200">Notte</button>
+          <button onclick="setLightColorTemperature(${p.pin}, 2200)" class="py-2 rounded-lg bg-rose-900/40 border border-rose-500/30 text-rose-200">${isNessino ? '2200K Notte' : 'Notte'}</button>
+          <button onclick="setLightColorTemperature(${p.pin}, 2700)" class="py-2 rounded-lg bg-amber-900/40 border border-amber-500/30 text-amber-200">${isNessino ? '2700K Calda' : 'Calda'}</button>
+          <button onclick="setLightColorTemperature(${p.pin}, 4000)" class="py-2 rounded-lg bg-yellow-900/40 border border-yellow-500/30 text-yellow-100">${isNessino ? '4000K Naturale' : 'Naturale'}</button>
+          <button onclick="setLightColorTemperature(${p.pin}, 6500)" class="py-2 rounded-lg bg-sky-900/40 border border-sky-500/30 text-sky-100">${isNessino ? '6500K Fredda' : 'Fredda'}</button>
         </div>
       </div>
 
+      ${!isNessino ? `
       <!-- Effetti Dinamici Firmware Hue (Candela, Caminetto, Prisma, ecc.) -->
       <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2">
         <div class="text-xs font-bold text-slate-300 flex items-center justify-between">
@@ -487,6 +495,7 @@ class DeviceSheetManager {
           ${getRoomHueScenesHtml(p.room)}
         </div>
       </div>
+      ` : ''}
     `;
   }
 
@@ -1558,30 +1567,37 @@ async function setLightBrightnessPin(pinNum, value) {
 async function setLightColorTemperature(pinNum, tempK) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find(item => item.pin === Number(pinNum));
+  const isNessino = Boolean(p?.matterBridgeId === 'nessino' || p?.chandelierId === 'nessino');
   const lightName = resolveHueLightName(p);
-  if (!lightName && !p?.room) return;
+  if (!isNessino && !lightName && !p?.room) return;
   try {
-    const res = await fetch('/api/hue/color', {
+    const endpoint = isNessino ? '/api/nessino/color' : '/api/hue/color';
+    const payload = isNessino
+      ? { kelvin: Number(tempK) }
+      : {
+          lightName: lightName || undefined,
+          roomName: p?.room || undefined,
+          kelvin: Number(tempK)
+        };
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        lightName: lightName || undefined,
-        roomName: p?.room || undefined,
-        kelvin: Number(tempK)
-      })
+      body: JSON.stringify(payload)
     });
     const json = await res.json();
     if (json.success) {
-      const kelvinHexMap = { 2200: '#ff934f', 2700: '#ffb46b', 4000: '#fff1d6', 6500: '#cfe7ff' };
+      const kelvinHexMap = { 2200: '#ffb366', 2700: '#ffd9a0', 4000: '#fff4e0', 6500: '#e0f2fe' };
+      const finalHex = json.data?.colorHex || json.data?.hex || kelvinHexMap[Number(tempK)] || '#ffd9a0';
       if (p) {
         p.isOn = true;
-        p.colorHex = json.data?.hex || kelvinHexMap[Number(tempK)] || '#ffb46b';
+        p.colorHex = finalHex;
+        if (isNessino && json.data?.temperatureK) p.temperatureK = json.data.temperatureK;
         if (window.floorplan) window.floorplan.render();
         if (window.deviceSheet?.currentPin?.pin === Number(pinNum)) {
           window.deviceSheet.open(p);
         }
       }
-      showToast(`Colore luce: ${tempK}K`, 'info');
+      showToast(`Colore luce: ${json.data?.temperatureK || tempK}K`, 'info');
     } else {
       showToast('Errore colore: ' + (json.error || 'Errore'), 'error');
     }
@@ -1668,29 +1684,36 @@ function applyPinColorLocalState(pinNum, hex, { reopenSheet = false } = {}) {
 async function sendHueHexColorRequest(pinNum, hex, { toastLabel = null, reopenSheet = false } = {}) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find((item) => item.pin === Number(pinNum));
+  const isNessino = Boolean(p?.matterBridgeId === 'nessino' || p?.chandelierId === 'nessino');
   const lightName = resolveHueLightName(p);
-  if (!lightName && !p?.room) return null;
+  if (!isNessino && !lightName && !p?.room) return null;
 
   const cleanHex = String(hex || '').trim().toLowerCase();
   try {
-    const res = await fetch('/api/hue/color', {
+    const endpoint = isNessino ? '/api/nessino/color' : '/api/hue/color';
+    const payload = isNessino
+      ? { hex: cleanHex }
+      : {
+          lightName: lightName || undefined,
+          roomName: p?.room || undefined,
+          hex: cleanHex
+        };
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        lightName: lightName || undefined,
-        roomName: p?.room || undefined,
-        hex: cleanHex
-      })
+      body: JSON.stringify(payload)
     });
     const json = await res.json();
     if (json.success) {
+      const snappedHex = String(json.data?.colorHex || json.data?.hex || cleanHex).toLowerCase();
+      const snappedName = json.data?.snapped?.name || json.data?.colorName || null;
       const curState = _hueColorThrottleMap.get(Number(pinNum));
       const isLatestHex = !curState?.lastSentHex || curState.lastSentHex === cleanHex;
       if (isLatestHex && !curState?.pendingHex) {
-        applyPinColorLocalState(pinNum, cleanHex, { reopenSheet });
+        applyPinColorLocalState(pinNum, snappedHex, { reopenSheet });
       }
-      if (toastLabel && typeof showToast === 'function') {
-        showToast(`Colore luce: ${toastLabel}`, 'info');
+      if ((toastLabel || snappedName) && typeof showToast === 'function') {
+        showToast(`Colore luce: ${isNessino && snappedName ? `${snappedName} (${snappedHex.toUpperCase()})` : toastLabel}`, 'info');
       }
     } else if (typeof showToast === 'function') {
       showToast('Errore colore: ' + (json.error || 'Errore'), 'error');

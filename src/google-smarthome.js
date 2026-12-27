@@ -217,6 +217,55 @@ class GoogleSmartHomeManager {
     return this._deps.hueLocal || require('./hue-local');
   }
 
+  get nessinoBridge() {
+    return this._deps.nessinoBridge || require('./nessino-bridge');
+  }
+
+  _isNessinoDeviceId(deviceId) {
+    return deviceId === 'nessino-master' || /^nessino-bulb-[1-4]$/.test(String(deviceId || ''));
+  }
+
+  _getNessinoGoogleDevices() {
+    const bulbs = [1, 2, 3, 4].map((num) => ({
+      id: `nessino-bulb-${num}`,
+      type: 'action.devices.types.LIGHT',
+      traits: ['action.devices.traits.OnOff'],
+      name: {
+        defaultNames: [`Bridge Nessino ${num}`],
+        name: `Bridge Nessino ${num}`,
+        nicknames: [`Bridge Nessino ${num}`, `Comodino Cinzia ${num} Bridge`]
+      },
+      willReportState: true,
+      roomHint: 'Bridge Home OS'
+    }));
+    return [
+      ...bulbs,
+      {
+        id: 'nessino-master',
+        type: 'action.devices.types.LIGHT',
+        traits: [
+          'action.devices.traits.OnOff',
+          'action.devices.traits.Brightness',
+          'action.devices.traits.ColorSetting'
+        ],
+        name: {
+          defaultNames: ['Bridge Nessino Master'],
+          name: 'Bridge Nessino Master',
+          nicknames: ['Bridge Nessino Master', 'Nessino Master']
+        },
+        willReportState: true,
+        roomHint: 'Bridge Home OS',
+        attributes: {
+          colorModel: 'rgb',
+          colorTemperatureRange: {
+            temperatureMinK: 2200,
+            temperatureMaxK: 6500
+          }
+        }
+      }
+    ];
+  }
+
   _getHaierGoogleDevices() {
     return [
       {
@@ -1094,6 +1143,9 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
                   willReportState: false,
                   roomHint: 'Salone'
                 }]
+              : []),
+            ...(this.moduleRegistry?.isEnabled?.('nessino_bridge') !== false
+              ? this._getNessinoGoogleDevices()
               : [])
           ]
         }
@@ -1201,6 +1253,15 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
           };
           continue;
         }
+        if (this._isNessinoDeviceId(id)) {
+          const nState = this.nessinoBridge?.getGoogleQueryState?.(id);
+          if (nState) {
+            devicesMap[id] = { status: 'SUCCESS', ...nState };
+          } else {
+            devicesMap[id] = { online: false, status: 'ERROR', errorCode: 'deviceNotFound' };
+          }
+          continue;
+        }
         const haierDev = this._getHaierGoogleDevices().find((h) => h.id === id);
         if (haierDev) {
           const haierUnits = Array.isArray(this.haierAc?.getStatus?.()?.units) ? this.haierAc.getStatus().units : [];
@@ -1285,6 +1346,12 @@ ${trustedLan ? `<form onsubmit="event.preventDefault();fetch('/api/auth/kiosk-lo
           const devId = String(dev?.id || '');
           for (const exec of executions) {
             const cmd = exec?.command;
+
+            if (this._isNessinoDeviceId(devId)) {
+              const nRes = await this.nessinoBridge.handleGoogleExecute(devId, cmd, exec?.params || {});
+              commandResults.push(nRes);
+              continue;
+            }
 
             if (cmd === 'action.devices.commands.ActivateScene') {
               const sceneDef = SCENE_MAP.get(devId);

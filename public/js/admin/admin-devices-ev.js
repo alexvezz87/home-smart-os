@@ -129,11 +129,196 @@ Object.assign(window.AdminManager.prototype, {
       </div>
     ` : '';
 
+    const nessinoMarkup = modOn('nessino_bridge')
+      ? this.renderNessinoBridgeCard(data)
+      : '';
+
     const twinklyMarkup = (modOn('twinkly') && typeof this.renderTwinklyCinemaCard === 'function')
       ? this.renderTwinklyCinemaCard(data)
       : '';
 
-    return `<div class="space-y-5">${hueMarkup}${twinklyMarkup}</div>`;
+    return `<div class="space-y-5">${hueMarkup}${nessinoMarkup}${twinklyMarkup}</div>`;
+  },
+
+  renderNessinoBridgeCard(data) {
+    setTimeout(() => {
+      if (typeof this.loadNessinoAdminCard === 'function') this.loadNessinoAdminCard();
+    }, 0);
+    const pin1 = (data.spatial?.pins || []).find((p) => Number(p.pin) === 1) || {};
+    const bulbs = Array.isArray(pin1.bulbs) && pin1.bulbs.length === 4
+      ? pin1.bulbs
+      : [1, 2, 3, 4].map((i) => ({ name: `Comodino Cinzia ${i}`, isOn: false, brightness: 0 }));
+    const activeColorHex = pin1.colorHex || '#ffd9a0';
+    const activeBri = pin1.brightness ?? 0;
+
+    return `
+      <div data-admin-card="nessino-bridge" class="glass-card rounded-2xl p-6 border border-orange-500/25 space-y-5 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-orange-500/15 text-orange-300 border border-orange-500/30 flex items-center justify-center text-2xl shadow-lg shadow-orange-500/10">
+              <i class="fa-solid fa-lightbulb"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-base font-bold text-white tracking-tight">Artemide Nessino — 4x IKEA Matter (Comodino Cinzia)</h3>
+                <span id="nessino-hg-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">Verifica HomeGraph...</span>
+              </div>
+              <p class="text-xs text-slate-400">Pin #1 · 4 bulbi KAJPLATS E14 CWS 806lm (Matter-over-Thread) via Google HomeGraph &amp; Script Editor</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-nessino-sync" type="button" onclick="window.adminManager?.syncNessinoGoogleHome?.()"
+                    class="px-3.5 py-2 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-500 text-white shadow-md shadow-orange-600/20 border border-orange-500 transition-all flex items-center gap-2 active:scale-95">
+              <i class="fa-solid fa-rotate"></i>
+              <span>Sincronizza dispositivi Google Home</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="nessino-hg-error" class="hidden p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200"></div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+            <span class="text-[10px] text-slate-400 uppercase font-semibold">Bulbi Attivi</span>
+            <div id="nessino-active-bulbs" class="text-base font-bold text-amber-300 font-mono">${bulbs.filter((b) => b.isOn).length} / 4 accesi</div>
+            <div class="text-[10.5px] text-slate-400">Gruppo sincronizzato Matter</div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+            <span class="text-[10px] text-slate-400 uppercase font-semibold">Luminosità Master</span>
+            <div id="nessino-active-bri" class="text-base font-bold text-white font-mono">${activeBri}%</div>
+            <div class="text-[10.5px] text-slate-400">10 step (10% – 100%)</div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+            <span class="text-[10px] text-slate-400 uppercase font-semibold">Colore Attivo</span>
+            <div class="flex items-center gap-2">
+              <span id="nessino-color-dot" style="background-color: ${activeColorHex};" class="w-4 h-4 rounded-full border border-white/40 inline-block"></span>
+              <span id="nessino-color-label" class="text-sm font-bold text-white font-mono">${String(activeColorHex).toUpperCase()}</span>
+            </div>
+            <div class="text-[10.5px] text-slate-400">12 RGB + 4 bianchi Kelvin</div>
+          </div>
+        </div>
+
+        <div id="nessino-bulbs-live" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          ${bulbs.map((b) => `
+            <div class="p-2.5 rounded-xl bg-slate-950/80 border ${b.isOn ? 'border-amber-500/40' : 'border-slate-800'} flex items-center justify-between gap-2">
+              <span class="truncate font-semibold ${b.isOn ? 'text-amber-200' : 'text-slate-400'}">${b.name}</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${b.isOn ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-500'}">${b.isOn ? 'ON' : 'OFF'}</span>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="space-y-3 pt-2 border-t border-slate-800">
+          <div class="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+            <i class="fa-solid fa-code text-orange-400"></i>
+            <span>Script YAML Google Home Script Editor (Copia 1-click)</span>
+          </div>
+          <div id="nessino-scripts-container" class="space-y-3 text-xs text-slate-400">
+            <i class="fa-solid fa-circle-notch fa-spin mr-1.5 text-orange-400"></i>Caricamento script YAML...
+          </div>
+        </div>
+      </div>
+    `;
+  },
+
+  async loadNessinoAdminCard() {
+    const badgeEl = document.getElementById('nessino-hg-badge');
+    const errEl = document.getElementById('nessino-hg-error');
+    const scriptsEl = document.getElementById('nessino-scripts-container');
+    try {
+      const [statusRes, scriptsRes] = await Promise.all([
+        fetch('/api/nessino/status'),
+        fetch('/api/nessino/scripts')
+      ]);
+      const statusJson = await statusRes.json().catch(() => ({}));
+      const scriptsJson = await scriptsRes.json().catch(() => ({}));
+
+      if (statusJson.success && statusJson.data) {
+        const st = statusJson.data;
+        const hg = st.homegraph || {};
+        if (badgeEl) {
+          if (hg.ready) {
+            badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+            badgeEl.textContent = 'HomeGraph Operativo';
+          } else {
+            badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30';
+            badgeEl.textContent = 'HomeGraph API da abilitare';
+          }
+        }
+        if (errEl) {
+          if (!hg.ready && hg.lastError) {
+            errEl.textContent = hg.lastError;
+            errEl.classList.remove('hidden');
+          } else {
+            errEl.classList.add('hidden');
+          }
+        }
+        const activeBulbsEl = document.getElementById('nessino-active-bulbs');
+        if (activeBulbsEl) activeBulbsEl.textContent = `${st.activeBulbs || 0} / 4 accesi`;
+        const briEl = document.getElementById('nessino-active-bri');
+        if (briEl) briEl.textContent = `${st.brightness ?? 0}%`;
+        const dotEl = document.getElementById('nessino-color-dot');
+        if (dotEl && st.colorHex) dotEl.style.backgroundColor = st.colorHex;
+        const labelEl = document.getElementById('nessino-color-label');
+        if (labelEl) labelEl.textContent = `${st.colorName || ''} · ${String(st.colorHex || '').toUpperCase()}`;
+      }
+
+      if (scriptsEl && scriptsJson.success && scriptsJson.data?.scripts) {
+        const scripts = Object.values(scriptsJson.data.scripts);
+        window._nessinoScriptsCache = scriptsJson.data.scripts;
+        scriptsEl.innerHTML = scripts.map((sc) => `
+          <div class="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div class="font-bold text-white text-xs">${sc.title}</div>
+                <div class="text-[10.5px] text-slate-500">${sc.rulesCount} regole YAML pronte per home.google.com</div>
+              </div>
+              <button type="button" onclick="window.adminManager?.copyNessinoScript?.('${sc.id}', this)"
+                      class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-orange-600 text-slate-200 hover:text-white border border-slate-700 text-[11px] font-bold transition-colors">
+                <i class="fa-regular fa-copy mr-1"></i>Copia YAML
+              </button>
+            </div>
+            <pre class="max-h-44 overflow-auto p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[10.5px] font-mono text-emerald-300/90 whitespace-pre">${String(sc.yaml || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>
+          </div>
+        `).join('');
+      }
+    } catch (e) {
+      if (scriptsEl) scriptsEl.textContent = 'Errore caricamento script YAML: ' + e.message;
+    }
+  },
+
+  async copyNessinoScript(scriptId, btnEl) {
+    const yaml = window._nessinoScriptsCache?.[scriptId]?.yaml;
+    if (!yaml) return;
+    try {
+      await navigator.clipboard.writeText(yaml);
+      if (btnEl) {
+        const prev = btnEl.innerHTML;
+        btnEl.innerHTML = '<i class="fa-solid fa-check mr-1 text-emerald-300"></i>Copiato!';
+        setTimeout(() => { btnEl.innerHTML = prev; }, 1800);
+      }
+      if (typeof showToast === 'function') showToast('Script YAML copiato negli appunti!', 'success');
+    } catch (_) {
+      if (typeof showToast === 'function') showToast('Impossibile copiare automaticamente: seleziona il testo YAML.', 'warning');
+    }
+  },
+
+  async syncNessinoGoogleHome() {
+    const btn = document.getElementById('btn-nessino-sync');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/nessino/sync', { method: 'POST' });
+      const json = await res.json().catch(() => ({}));
+      if (json.success) {
+        if (typeof showToast === 'function') showToast('Sincronizzazione Google Home richiesta!', 'success');
+      } else {
+        if (typeof showToast === 'function') showToast(json.error || 'Errore sync HomeGraph', 'error');
+      }
+      await this.loadNessinoAdminCard();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('Errore sync: ' + e.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   },
 
   renderMediaHomePane(data) {

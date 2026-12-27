@@ -133,12 +133,21 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
   app.post('/api/hue/color', async (req, res) => {
     try {
       const body = req.body || {};
-      const { lightId, lightName, roomName, targetName, kelvin, hex, xy, colorName, brightness } = body;
+      const { lightId, lightName, roomName, targetName, kelvin, hex, xy, colorName, brightness, pin } = body;
+      const lookupName = lightName || targetName || lightId;
+      const isNessino = Number(pin) === 1 || /comodino\s*cinzia|nessino/i.test(String(lookupName || ''));
+      if (isNessino) {
+        const bridge = services.nessinoBridge || require('../nessino-bridge');
+        let nRes = null;
+        if (hex !== undefined && hex !== null && String(hex).trim() !== '') nRes = await bridge.setColorHex(hex);
+        else if (kelvin !== undefined && kelvin !== null && Number.isFinite(Number(kelvin))) nRes = await bridge.setColorTemperature(Number(kelvin));
+        if (brightness !== undefined && brightness !== null && Number.isFinite(Number(brightness))) nRes = await bridge.setBrightness(Number(brightness));
+        return res.json({ success: true, data: nRes || bridge.getState() });
+      }
       const runColor = () => (colorName || brightness !== undefined || targetName)
         ? services.hueLocal.setColorOrBrightness(body)
         : services.hueLocal.setColorOrTemperature({ lightId, lightName, roomName, kelvin, hex, xy });
       const isPowerOn = brightness === undefined || Number(brightness) > 0;
-      const lookupName = lightName || targetName || lightId;
       if (isPowerOn && lookupName) {
         const depRes = await getPowerDeps().ensurePoweredAndRun({
           name: lookupName,
@@ -1026,6 +1035,9 @@ module.exports = function registerHueAppliancesSpatialRoutes(app, services) {
         ? Boolean(req.body.on)
         : Boolean(req.body.state);
       await services.mcp.setRoomPower(roomName, targetState);
+      if (!targetState && String(roomName || '').trim().toLowerCase() === 'camera da letto' && services.spatialEngine?.roomOff) {
+        await services.spatialEngine.roomOff(roomName).catch(() => {});
+      }
       res.json({ success: true, message: `Stanza ${roomName} ${targetState ? 'accesa' : 'spenta'}` });
     } catch (error) {
       console.error('[API /api/room/toggle Error]:', error.message);

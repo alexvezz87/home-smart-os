@@ -412,3 +412,13 @@ In **Consumi & Energy Intelligence** la 7ª tab è ora **`Bollette & Scadenze`**
 - **Convenienza Termica** Gas Bosch vs pompa di calore Haier (COP dinamico dalla temperatura esterna, COP di pareggio).
 - **Archivio PDF Drive**, **Export CSV** (UTF-8 con BOM) e **Analisi AI Gemini** on-demand, persistente e con badge *Nuovi dati disponibili*.
 - Solo visuale a schermo: nessun tool vocale (`aiTools: []`).
+
+## 💡 Lampada Artemide Nessino (`Pin #1` — 4x IKEA Matter via Google HomeGraph) (`#391`)
+
+Il `Pin #1` (**Comodino Cinzia**, Camera da letto) è stato convertito dalla singola lampadina Philips Hue alla lampada **Artemide Nessino** equipaggiata con **4 lampadine IKEA KAJPLATS E14 CWS globe 806lm** (`Matter-over-Thread`: dimmerabili, temperatura colore e RGB completo).
+
+- **Modulo dedicato (`nessino_bridge`, conforme `#244`)**: rimosso il `Pin #1` da `hue_lights` (ora 16 punti luce); registrato il servizio `google_homegraph` in `src/service-status.js` e la card Admin `nessino-bridge` in `frontend/src/constants/adminSearchCatalog.js`.
+- **Controlli Eco-Step 4 bulbi**: modalità `0/4` (`off`), `1/4 Soft` (`eco1`), `2/4 Eco` (`eco2`), `3/4` (`eco3`) e `4/4 Max` (`full`), oltre ai toggle individuali per `Comodino Cinzia 1..4`.
+- **Palette Multicolor & Bianchi**: 12 colori RGB con snap euclideo automatico (`snapHexToPalette`), 4 preset bianchi Kelvin (`2200K`, `2700K`, `4000K`, `6500K`) e 10 step di luminosità (`10%..100%`). Nasconde gli effetti firmware Hue.
+- **Vista 3D Isometrica**: modello 3D dedicatо **Artemide Nessino** (`buildNessinoLamp` in `bedroom3dBuilder.js`) con base a calice e cupola semisferica traslucida che riflette colore e luminosità live.
+- **Card Admin `nessino-bridge`**: stato live di Google HomeGraph, stato dei 4 bulbi, pulsante **"Sincronizza dispositivi Google Home"** (`POST /api/nessino/sync`) e 3 box YAML copiabili con 1 click per Google Home Script Editor.

@@ -4379,7 +4379,7 @@ test('Hue controls, brightness power sync & no DOM reparenting on hover (#146)',
   const sheetSrc = fs.readFileSync(path.join(rootDir, 'public/js/device-sheet.js'), 'utf8');
   assert.ok(sheetSrc.includes('function resolveHueLightName('), 'deve definire resolveHueLightName');
   assert.ok(!sheetSrc.includes('/color-temp'), 'non deve chiamare endpoint inesistente /color-temp');
-  assert.ok(sheetSrc.includes("fetch('/api/hue/color'"), 'setLightColorTemperature deve chiamare /api/hue/color');
+  assert.ok(sheetSrc.includes("'/api/hue/color'"), 'setLightColorTemperature deve chiamare /api/hue/color');
 
   // Test VM: resolveHueLightName esclude device@ UUID e preferisce hueNames[0]
   const sandbox = {
@@ -4474,10 +4474,12 @@ test('Selettore Colore & Palette RGB Philips Hue Multicolor (#147)', async () =>
   const enriched = spatialEngine.getEnrichedMapState({});
   const pinDivano = enriched.pins.find((p) => p.pin === 20);
   const pinGiunone = enriched.pins.find((p) => p.pin === 21);
-  const pinComodino = enriched.pins.find((p) => p.pin === 1);
+  const pinComodino = enriched.pins.find((p) => p.pin === 4);
+  const pinNessino = enriched.pins.find((p) => p.pin === 1);
   assert.equal(pinDivano.capabilities?.color, true, 'Piantana divano deve supportare color RGB');
   assert.equal(pinGiunone.capabilities?.color, false, 'Giunone non deve avere capability color RGB');
-  assert.equal(pinComodino.capabilities?.color, false, 'Comodino White non deve avere capability color RGB');
+  assert.equal(pinComodino.capabilities?.color, false, 'Comodino Alex White non deve avere capability color RGB');
+  assert.equal(pinNessino.capabilities?.color, true, 'Comodino Cinzia Nessino (4x IKEA Matter) deve supportare color RGB');
 
   // 4. VM frontend test su public/js/device-sheet.js: swatch + color picker solo su Multicolor, throttling + isOn
   const sheetSrc = fs.readFileSync(path.join(rootDir, 'public/js/device-sheet.js'), 'utf8');
@@ -10426,7 +10428,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
 
   // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
-  assert.equal(MODULES_CATALOG.length, 23, 'Devono esistere 23 moduli nel catalogo');
+  assert.equal(MODULES_CATALOG.length, 24, 'Devono esistere 24 moduli nel catalogo (incluso nessino_bridge #391)');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
   assert.equal(allDefaultPins.length, 59, 'spatialEngine.defaultPins deve contenere 59 pin');
   for (const p of allDefaultPins) {
@@ -18034,3 +18036,268 @@ test('#389 LoadAnalyticsService & LoadAnalyticsTab: dailyProfile calendario + ba
   assert.ok(tabSrc.includes("stack: 'events'"), 'barre impilate senza doppioni');
   assert.ok(tabSrc.includes("chartMode = 'hourly'"), 'toggle verso profilo orario 24h');
 });
+
+test('#391 GoogleHomeGraphClient: JWT OAuth2, reportState, requestSync, 403 graceful e file mancante', async () => {
+  const crypto = require('crypto');
+  const { GoogleHomeGraphClient, PERMISSION_DENIED_MESSAGE } = require('../src/google-homegraph');
+
+  // 1. File mancante / non configurato
+  const missingClient = new GoogleHomeGraphClient({ serviceAccountPath: '/non-existent-sa-path-391.json' });
+  assert.equal(missingClient.isConfigured(), false);
+  const missStatus = missingClient.getStatus();
+  assert.equal(missStatus.configured, false);
+  assert.equal(missStatus.ready, false);
+  const missReport = await missingClient.reportState({ 'nessino-master': { on: true } });
+  assert.equal(missReport.ok, false);
+  assert.equal(missReport.skipped, true);
+
+  // 2. Chiave RSA generata al volo in test (zero segreti nel repo)
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 1024,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  const calls = [];
+  let nowMs = 1_700_000_000_000;
+  const client = new GoogleHomeGraphClient({
+    serviceAccount: {
+      client_email: 'test-sa@example.iam.gserviceaccount.com',
+      private_key: privateKey,
+      project_id: 'home-smart-os-test'
+    },
+    nowFn: () => nowMs,
+    requestFn: async (cfg) => {
+      calls.push(cfg);
+      if (cfg.url.includes('oauth2.googleapis.com/token')) {
+        return { data: { access_token: 'fake-access-token', expires_in: 3600 } };
+      }
+      return { data: { requestId: 'ok' } };
+    }
+  });
+
+  assert.equal(client.isConfigured(), true);
+  const repRes = await client.reportState({ 'nessino-master': { on: true, brightness: 60 } });
+  assert.equal(repRes.ok, true);
+  assert.equal(calls.length, 2, 'prima chiamata fa OAuth token + reportState');
+  assert.ok(calls[1].url.includes('reportStateAndNotification'));
+  assert.equal(calls[1].data.payload.devices.states['nessino-master'].brightness, 60);
+
+  // Cache token valida (< 120s margin non superato)
+  const syncRes = await client.requestSync();
+  assert.equal(syncRes.ok, true);
+  assert.equal(calls.length, 3, 'requestSync deve riusare token in cache');
+  assert.ok(calls[2].url.includes('requestSync'));
+  assert.equal(calls[2].data.agentUserId, 'home-smart-os-family');
+
+  // Gestione graceful HTTP 403
+  const client403 = new GoogleHomeGraphClient({
+    serviceAccount: {
+      client_email: 'test-sa@example.iam.gserviceaccount.com',
+      private_key: privateKey,
+      project_id: 'home-smart-os-test'
+    },
+    requestFn: async (cfg) => {
+      if (cfg.url.includes('oauth2.googleapis.com/token')) {
+        return { data: { access_token: 'tok', expires_in: 3600 } };
+      }
+      const err = new Error('Forbidden');
+      err.response = { status: 403, data: { error: { status: 'PERMISSION_DENIED' } } };
+      throw err;
+    }
+  });
+  const res403 = await client403.reportState({ 'nessino-master': { on: false } });
+  assert.equal(res403.ok, false);
+  assert.equal(res403.statusCode, 403);
+  assert.equal(client403.getStatus().lastErrorCode, 403);
+  assert.equal(client403.getStatus().lastError, PERMISSION_DENIED_MESSAGE);
+  assert.equal(client403.getStatus().ready, false);
+  assert.ok(!JSON.stringify(client403.getStatus()).includes('private_key'));
+  assert.ok(!JSON.stringify(client403.getStatus()).includes('access_token'));
+});
+
+test('#391 NessinoBridge: Eco-Step 4 bulbi, toggle, snap colore/kelvin/brightness, 3 script YAML, anti-loop 4s e pause()', async () => {
+  const {
+    NessinoBridge,
+    NESSINO_RGB_PALETTE,
+    NESSINO_WHITE_PRESETS,
+    NESSINO_BRIGHTNESS_STEPS,
+    snapHexToPalette,
+    snapKelvinToPreset,
+    snapBrightnessToStep,
+    generateGoogleHomeScripts
+  } = require('../src/nessino-bridge');
+
+  assert.equal(NESSINO_RGB_PALETTE.length, 12);
+  assert.equal(NESSINO_WHITE_PRESETS.length, 4);
+  assert.equal(NESSINO_BRIGHTNESS_STEPS.length, 10);
+
+  // Snap helpers
+  assert.equal(snapHexToPalette('#fe4040').name, 'Rosso');
+  assert.equal(snapHexToPalette('#2462ea').name, 'Blu');
+  assert.equal(snapKelvinToPreset(2100).kelvin, 2200);
+  assert.equal(snapKelvinToPreset(2800).kelvin, 2700);
+  assert.equal(snapKelvinToPreset(4100).kelvin, 4000);
+  assert.equal(snapKelvinToPreset(6400).kelvin, 6500);
+  assert.equal(snapBrightnessToStep(3).valueOf(), 10);
+  assert.equal(snapBrightnessToStep(54).valueOf(), 50);
+  assert.equal(snapBrightnessToStep(96).valueOf(), 100);
+
+  // 3 script YAML
+  const scripts = generateGoogleHomeScripts();
+  assert.equal(scripts.powerSync.rulesCount, 16);
+  assert.equal(scripts.colorsAndWhites.rulesCount, 16);
+  assert.equal(scripts.brightness.rulesCount, 10);
+  assert.ok(scripts.powerSync.yaml.includes('Bridge Nessino 1 - Bridge Home OS'));
+  assert.ok(scripts.powerSync.yaml.includes('Comodino Cinzia 1 - Camera da letto'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('spectrumRGB: EF4444'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('temperature: 2700K'));
+  assert.ok(scripts.brightness.yaml.includes('brightness: 60'));
+
+  // Bridge instance with mocks
+  let savedDoc = null;
+  let nowMs = 1_700_000_000_000;
+  const reports = [];
+  const emitted = [];
+  const logs = [];
+  const bridge = new NessinoBridge({
+    db: { async get() { return savedDoc; }, async set(_k, v) { savedDoc = v; } },
+    homeGraph: {
+      getStatus: () => ({ configured: true, ready: true }),
+      async reportState(states) { reports.push(states); return { ok: true }; }
+    },
+    eventBus: { emit: (e, d) => emitted.push({ e, d }) },
+    eventLogger: { log: (cat, msg) => logs.push({ cat, msg }) },
+    nowFn: () => nowMs,
+    offCorrectiveDelayMs: 5000
+  });
+
+  await bridge.init();
+  // Eco-Step
+  const rEco1 = await bridge.setMode('eco1', 60);
+  assert.equal(rEco1.activeBulbs, 1);
+  assert.equal(bridge._pendingTimers.size, 1, 'timer correttivo OFF schedulato per eco1');
+  bridge.pause();
+  assert.equal(bridge._pendingTimers.size, 0, 'pause() deve cancellare i timer pendenti senza cancellare DB');
+  assert.ok(savedDoc !== null, 'configurazione/stato DB preservata dopo pause()');
+
+  const rEco2 = await bridge.setMode('eco2', 70);
+  assert.equal(rEco2.activeBulbs, 2);
+  assert.equal(rEco2.bulbs[0].isOn, true);
+  assert.equal(rEco2.bulbs[1].isOn, false);
+  assert.equal(rEco2.bulbs[2].isOn, true);
+  assert.equal(rEco2.bulbs[3].isOn, false);
+
+  const rEco3 = await bridge.setMode('eco3', 80);
+  assert.equal(rEco3.activeBulbs, 3);
+  const rFull = await bridge.setMode('full', 90);
+  assert.equal(rFull.activeBulbs, 4);
+  const rOff = await bridge.setMode('off');
+  assert.equal(rOff.activeBulbs, 0);
+  assert.equal(rOff.isOn, false);
+
+  // Toggle singolo bulbo
+  const rToggle = await bridge.toggleBulb('Comodino Cinzia 2', true);
+  assert.equal(rToggle.isOn, true);
+  assert.equal(rToggle.activeBulbs, 1);
+
+  // Colore & temperatura
+  const rColor = await bridge.setColorHex('#ef4444');
+  assert.equal(rColor.colorMode, 'rgb');
+  assert.equal(rColor.colorName, 'Rosso');
+  assert.equal(rColor.colorHex, '#ef4444');
+
+  // Anti-loop 4000ms: eco dello stesso reportState viene ignorato senza duplicare log
+  const logsBeforeEcho = logs.length;
+  const echoRes = await bridge.handleGoogleExecute('nessino-master', 'action.devices.commands.ColorAbsolute', {
+    color: { spectrumRGB: 15680580 }
+  });
+  assert.equal(echoRes.status, 'SUCCESS');
+  assert.equal(logs.length, logsBeforeEcho, 'eco dentro 4000ms non deve duplicare log');
+
+  // Dopo 4001ms il comando Google viene processato normalmente
+  nowMs += 4001;
+  const realExec = await bridge.handleGoogleExecute('nessino-master', 'action.devices.commands.OnOff', { on: false });
+  assert.equal(realExec.status, 'SUCCESS');
+  assert.equal(bridge.getState().isOn, false);
+  assert.ok(logs.length > logsBeforeEcho);
+  bridge.stop();
+});
+
+test('#391 GoogleSmartHome, SpatialEngine, ModuleRegistry & ServiceStatus conformità #244', async () => {
+  const { GoogleSmartHomeManager } = require('../src/google-smarthome');
+  const { NessinoBridge } = require('../src/nessino-bridge');
+  const moduleRegistry = require('../src/module-registry');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+  const spatialEngine = require('../src/spatial-engine');
+
+  // Module registry
+  const nessinoMod = moduleRegistry.getModuleById('nessino_bridge');
+  assert.ok(nessinoMod, 'modulo nessino_bridge censito');
+  assert.deepEqual(nessinoMod.pins, [1]);
+  assert.ok(nessinoMod.serviceStatusIds.includes('google_homegraph'));
+  const hueMod = moduleRegistry.getModuleById('hue_lights');
+  assert.ok(!hueMod.pins.includes(1), 'Pin #1 rimosso da hue_lights');
+
+  // Service status
+  const srvs = evaluateServicesSnapshot({
+    moduleRegistry,
+    googleHomeGraph: { getStatus: () => ({ configured: true, ready: true, lastReportAt: '2026-12-27T00:00:00Z' }) }
+  });
+  const hgSrv = srvs.find((s) => s.id === 'google_homegraph');
+  assert.ok(hgSrv, 'google_homegraph presente in service-status');
+  assert.equal(hgSrv.status, 'operational');
+
+  // Spatial engine Pin #1
+  const pin1 = spatialEngine.pins.find((p) => p.pin === 1);
+  assert.equal(pin1.category, 'chandelier');
+  assert.equal(pin1.chandelierId, 'nessino');
+  assert.equal(pin1.hueNames.length, 4);
+  assert.equal(pin1.isMatterBridge, true);
+  assert.equal(typeof spatialEngine.roomOff, 'function');
+
+  // Google Smart Home SYNC/QUERY/EXECUTE
+  const fakeBridge = new NessinoBridge({
+    db: { async get() { return null; }, async set() {} },
+    homeGraph: { getStatus: () => ({ configured: false, ready: false }), async reportState() { return { ok: false }; } },
+    eventBus: { emit() {} },
+    eventLogger: { log() {} }
+  });
+  const gsh = new GoogleSmartHomeManager({
+    moduleRegistry: { isEnabled: () => true },
+    nessinoBridge: fakeBridge,
+    evClimateHub: { getUnifiedStatus: () => ({ bosch: { zones: [] } }) },
+    twinklyLocal: { isVisible: () => false }
+  });
+  const syncRes = await gsh.handleFulfillment({
+    requestId: 'req-sync',
+    inputs: [{ intent: 'action.devices.SYNC' }]
+  });
+  const nessinoDevs = syncRes.payload.devices.filter((d) => d.id.startsWith('nessino-'));
+  assert.equal(nessinoDevs.length, 5, '5 dispositivi virtuali Nessino esposti in SYNC');
+  assert.ok(nessinoDevs.every((d) => d.willReportState === true && d.roomHint === 'Bridge Home OS'));
+
+  const execRes = await gsh.handleFulfillment({
+    requestId: 'req-exec',
+    inputs: [{
+      intent: 'action.devices.EXECUTE',
+      payload: {
+        commands: [{
+          devices: [{ id: 'nessino-bulb-1' }],
+          execution: [{ command: 'action.devices.commands.OnOff', params: { on: true } }]
+        }]
+      }
+    }]
+  });
+  assert.equal(execRes.payload.commands[0].status, 'SUCCESS');
+
+  const queryRes = await gsh.handleFulfillment({
+    requestId: 'req-query',
+    inputs: [{
+      intent: 'action.devices.QUERY',
+      payload: { devices: [{ id: 'nessino-bulb-1' }, { id: 'nessino-master' }] }
+    }]
+  });
+  assert.equal(queryRes.payload.devices['nessino-bulb-1'].on, true);
+  assert.equal(queryRes.payload.devices['nessino-master'].on, true);
+});
+
