@@ -96,6 +96,33 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const hgRef = modules.googleHomeGraph;
+  const hgStatusObj = safeCall(() => hgRef?.getStatus?.(), null);
+  let hgStatus = 'degraded';
+  let hgDetail = 'Service Account GCP non configurato';
+  if (hgStatusObj) {
+    if (hgStatusObj.configured && hgStatusObj.lastErrorCode === 403) {
+      hgStatus = 'degraded';
+      hgDetail = hgStatusObj.lastError || 'HomeGraph API non abilitata o ruolo HomeGraph Admin mancante sul Service Account GCP.';
+    } else if (hgStatusObj.configured && hgStatusObj.ready) {
+      hgStatus = 'operational';
+      hgDetail = hgStatusObj.lastReportAt
+        ? `Bridge HomeGraph attivo (ultimo report: ${hgStatusObj.lastReportAt})`
+        : 'Bridge HomeGraph pronto';
+    } else if (hgStatusObj.lastError) {
+      hgStatus = 'degraded';
+      hgDetail = hgStatusObj.lastError;
+    }
+  }
+  services.push({
+    id: 'google_homegraph',
+    category: 'ai',
+    name: 'Google HomeGraph Bridge',
+    status: hgStatus,
+    detail: hgDetail,
+    actionArea: 'admin'
+  });
+
   // Telegram Bot & Web Push
   const tgStatusObj = safeCall(() => modules.telegramBot?.getStatus(), null);
   let tgStatus = 'degraded';

@@ -77,6 +77,17 @@ export const ADMIN_SEARCH_CATALOG = [
     keywords: 'philips hue luci bridge lan scene lampadari pairing'
   },
   {
+    id: 'nessino-bridge',
+    title: 'Lampada Nessino (4x IKEA Matter)',
+    subtitle: 'Comodino Cinzia, Google HomeGraph e script YAML Script Editor',
+    tab: 'lights',
+    tabLabel: 'Luci & Scenari',
+    moduleId: 'nessino_bridge',
+    targetSelector: '[data-admin-card="nessino-bridge"]',
+    icon: 'fa-lightbulb',
+    keywords: 'nessino artemide comodino cinzia ikea matter kajplats homegraph script editor rgb colori bianchi luminosita'
+  },
+  {
     id: 'hue-sensor',
     title: 'Sensore Corridoio & Scia Notturna',
     subtitle: 'Sensibilità movimento Hue, lux e luce guida notturna',

@@ -12,6 +12,7 @@ const twinklyLocal = require('./twinkly-local');
 const smartthings = require('./smartthings');
 const samsungTvLocal = require('./samsung-tv-local');
 const moduleRegistry = require('./module-registry');
+const nessinoBridge = require('./nessino-bridge');
 const {
   FURNITURE_CATEGORIES,
   FURNITURE_CATALOG,
@@ -56,12 +57,17 @@ class SpatialEngine {
         name: 'Comodino Cinzia',
         room: 'Camera da letto',
         microZone: 'lato_cinzia',
-        category: 'light',
-        vendor: 'Philips Hue',
-        hueNames: ['Comodino cinzia'],
+        category: 'chandelier',
+        chandelierId: 'nessino',
+        matterBridgeId: 'nessino',
+        isMatterBridge: true,
+        vendor: 'Artemide Nessino · 4x IKEA Matter',
+        supportsColor: true,
+        supportsColorTemp: true,
+        hueNames: ['Comodino Cinzia 1', 'Comodino Cinzia 2', 'Comodino Cinzia 3', 'Comodino Cinzia 4'],
         x: 27.6,
         y: 7.4,
-        lightRadius: 11,
+        lightRadius: 14,
         lightColor: '#fde047',
         nearbyPins: [2, 3, 4]
       },
@@ -1566,6 +1572,23 @@ class SpatialEngine {
         const syncActive = Boolean(hueSyncBox.getState()?.syncActive);
         clone.inCinemaSyncArea = AREA_CINEMA_PINS.has(p.pin);
         clone.syncTvActive = clone.inCinemaSyncArea && syncActive;
+      } else if (p.category === 'chandelier' && p.matterBridgeId === 'nessino') {
+        const nSt = nessinoBridge.getState();
+        clone.bulbs = nSt.bulbs;
+        clone.totalBulbs = 4;
+        clone.activeBulbs = nSt.activeBulbs;
+        clone.isOn = nSt.isOn;
+        clone.brightness = nSt.brightness;
+        clone.colorHex = nSt.colorHex;
+        clone.colorMode = nSt.colorMode;
+        clone.colorName = nSt.colorName;
+        clone.temperatureK = nSt.temperatureK;
+        clone.supportsColor = true;
+        clone.supportsColorTemp = true;
+        clone.capabilities = { color: true, colorTemp: true };
+        clone.rgbPalette = nSt.rgbPalette;
+        clone.whitePresets = nSt.whitePresets;
+        clone.homegraphReady = Boolean(nSt.homegraph?.ready);
       } else if (p.category === 'chandelier') {
         const bulbs = p.hueNames.map(bName => {
           const hSt = hueLocal.getLightStateByName(bName);
@@ -1959,6 +1982,9 @@ class SpatialEngine {
    * Controlla i 3 Lampadari Multi-Bulbo (#21 Giunone 6x, #12 Eglo 3x, #29 Cucina 3x) con modalità Eco-Step
    */
   async setChandelierMode(chandelierId, mode = 'full', brightness = 85) {
+    if (chandelierId === 'nessino') {
+      return nessinoBridge.setMode(mode, brightness);
+    }
     const chPin = this.pins.find(p => p.category === 'chandelier' && p.chandelierId === chandelierId);
     if (!chPin) throw new Error(`Lampadario "${chandelierId}" non trovato.`);
 
@@ -2004,6 +2030,9 @@ class SpatialEngine {
    * Accende o spegne una singola lampadina di un lampadario multi-bulbo
    */
   async toggleChandelierBulb(chandelierId, bulbName, targetState, deps = {}) {
+    if (chandelierId === 'nessino') {
+      return nessinoBridge.toggleBulb(bulbName, targetState);
+    }
     const chPin = this.pins.find(p => p.category === 'chandelier' && p.chandelierId === chandelierId);
     if (!chPin) throw new Error(`Lampadario "${chandelierId}" non trovato.`);
 
@@ -2177,7 +2206,9 @@ class SpatialEngine {
         break;
 
       case 'lato_cinzia':
-        await hueLocal.setBrightnessByName('Comodino cinzia', 25);
+        if (moduleRegistry.isEnabled('nessino_bridge')) {
+          await nessinoBridge.setMode('eco1', 30);
+        }
         await hueLocal.toggleLightByName('Nuvoletta', false);
         await hueLocal.toggleLightByName('Comodino alex', false);
         break;
@@ -2185,7 +2216,9 @@ class SpatialEngine {
       case 'lato_alex':
         await hueLocal.setBrightnessByName('Comodino alex', 25);
         await hueLocal.toggleLightByName('Nuvoletta', false);
-        await hueLocal.toggleLightByName('Comodino cinzia', false);
+        if (moduleRegistry.isEnabled('nessino_bridge')) {
+          await nessinoBridge.setMode('off');
+        }
         break;
 
       case 'studio_focus':
@@ -2200,6 +2233,14 @@ class SpatialEngine {
     const z = this.microZones.find(m => m.id === zoneId);
     eventLogger.log('micro_zone', `✨ Attivata Micro-Zona Spaziale: ${z ? z.name : zoneId}`);
     return { success: true, zoneId, zone: z };
+  }
+
+  async roomOff(roomName) {
+    const clean = String(roomName || '').trim().toLowerCase();
+    if (clean === 'camera da letto' && moduleRegistry.isEnabled('nessino_bridge')) {
+      await nessinoBridge.setMode('off');
+    }
+    return { success: true, room: roomName };
   }
 
   /**

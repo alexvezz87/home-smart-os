@@ -539,6 +539,83 @@ function buildSculpturalPetalLamp(cx, cy, yBase, pinObj, parentGroup) {
   parentGroup.add(lampGroup);
 }
 
+function buildNessinoLamp(cx, cy, yBase, pinObj, parentGroup) {
+  const lp = svgToWorld3D(cx, cy);
+  const isOn = Boolean(pinObj?.isOn);
+  const hex = pinObj?.colorHex || pinObj?.lightColor || '#ffd9a0';
+  const bri = Math.max(0.15, Math.min(1, (Number(pinObj?.brightness) || 80) / 100));
+
+  const lampGroup = new THREE.Group();
+  lampGroup.name = 'ArtemideNessinoLamp';
+  lampGroup.position.set(lp.x, yBase, lp.z);
+
+  const shellColor = isOn ? new THREE.Color(hex) : new THREE.Color(0xf8fafc);
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: shellColor,
+    roughness: 0.22,
+    metalness: 0.05,
+    transparent: true,
+    opacity: isOn ? 0.94 : 0.9,
+    emissive: isOn ? new THREE.Color(hex) : new THREE.Color(0x000000),
+    emissiveIntensity: isOn ? 0.55 + bri * 0.75 : 0
+  });
+
+  // Base a calice / tromba iconica Artemide Nessino
+  const baseFoot = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 5.2, 2.2, 20), shellMat);
+  baseFoot.position.y = 1.1;
+  lampGroup.add(baseFoot);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 3.6, 6.2, 20), shellMat);
+  stem.position.y = 5.3;
+  lampGroup.add(stem);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 2.1, 1.8, 20), shellMat);
+  collar.position.y = 9.0;
+  lampGroup.add(collar);
+
+  // Cupola semisferica a fungo traslucida
+  const domeMat = new THREE.MeshStandardMaterial({
+    color: shellColor,
+    roughness: 0.18,
+    metalness: 0.02,
+    transparent: true,
+    opacity: isOn ? 0.92 : 0.88,
+    emissive: isOn ? new THREE.Color(hex) : new THREE.Color(0x000000),
+    emissiveIntensity: isOn ? 0.75 + bri * 0.95 : 0,
+    side: THREE.DoubleSide
+  });
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(7.2, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    domeMat
+  );
+  dome.position.y = 9.5;
+  lampGroup.add(dome);
+
+  if (isOn) {
+    const pl = new THREE.PointLight(new THREE.Color(hex), 8.5 + bri * 13.0, 280, 0.5);
+    pl.position.set(0, 14, 0);
+    lampGroup.add(pl);
+    const haloTex = getLightHaloTexture();
+    if (haloTex) {
+      const haloMat = new THREE.SpriteMaterial({
+        map: haloTex,
+        color: new THREE.Color(hex),
+        transparent: true,
+        opacity: +(0.26 + bri * 0.25).toFixed(2),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const halo = new THREE.Sprite(haloMat);
+      const s = 42 + bri * 26;
+      halo.scale.set(s, s, 1);
+      halo.position.set(0, 11, 0);
+      lampGroup.add(halo);
+    }
+  }
+
+  parentGroup.add(lampGroup);
+}
+
 /**
  * Ricostruzione 3D fotorealistica della Camera da letto (Verde Ottanio & Bianco caldo)
  * con Lampadario Nuvoletta Hue (#3) e dispositivi live (#1, #2, #4, #5, #6, #35).
@@ -807,8 +884,8 @@ export function buildBedroom3DScene(pins = [], opts = {}) {
   // Comodino Nord — Comodino Cinzia (x=246..282, y=76..108, h=34)
   placeBoxSvg(group, 246, 76, 282, 108, 0, 34, birchMat);
   placeBoxSvg(group, 281.5, 78, 283, 106, 16, 17.5, honeyTrimMat, false);
-  // Lampada scultorea a petali bianchi Pin #1
-  buildSculpturalPetalLamp(258, 86, 34, pin1, group);
+  // Lampada Artemide Nessino (4x IKEA Matter) Pin #1
+  buildNessinoLamp(258, 86, 34, pin1, group);
   // Google Nest Hub Pin #2 rivolto verso il letto
   const nhPos = svgToWorld3D(268, 100);
   const nhGroup = new THREE.Group();
