@@ -4,6 +4,7 @@ Questo documento registra in ordine cronologico tutti gli interventi eseguiti su
 
 | Data | Issue | Categoria | Branch / PR | Descrizione Intervento |
 | :--- | :--- | :---: | :--- | :--- |
+| 28/12/2026 | `#393` | 🐛 `bug` | `fix/#393-nessino-color-bridge-sync` | Fix canale colore deterministico Artemide Nessino tramite 6° dispositivo virtuale `nessino-color` (`Bridge Nessino Colore`, `Brightness` `5..80` + azioni `color.name`/`color.temperature` su Google Home Script Editor) e sync UI immediato `4/4` bulbi in `public/js/device-sheet.js` (`applyNessinoStateToPin`). |
 | 08/11/2026 | `#1` | 🔧 `chore` | `main` | Fondazione repository pubblico `home-smart-os`, sanitizzazione credenziali/dati sensibili, setup `DEVELOPMENT.md`, `AGENTS.md`, template GitHub e struttura iniziale `wiki/`. |
 | 08/11/2026 | `#2` | ♻️ `refactor` | `refactor/#2-migrazione-storage-tidb` | Creazione modulo `src/db.js` con client `mysql2/promise` e SSL su TiDB Cloud (`db_home_os`). Tabelle `kv_store`, `energy_history_store`, `activity_logs`. Cifratura trasparente AES-256-GCM per secret, sincronizzazione bidirezionale, seed automatico e fallback resiliente. |
 | 09/11/2026 | `#3` | ✨ `feature` | `feature/#3-autenticazione-sicura-kiosk` | Implementazione layer di sicurezza e modulo `src/auth.js`: Google OAuth2 con whitelist email obbligatoria, sessione PIN Tablet Kiosk (90 giorni HttpOnly), rate limiting anti brute-force, header Helmet e blocco 401 per API non autorizzate. |

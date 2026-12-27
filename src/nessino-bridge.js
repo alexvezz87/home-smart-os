@@ -9,6 +9,8 @@ const DEFAULT_OFF_CORRECTIVE_DELAY_MS = 600;
 
 const NESSINO_MASTER_ID = 'nessino-master';
 const NESSINO_MASTER_VIRTUAL_NAME = 'Bridge Nessino Master';
+const NESSINO_COLOR_ID = 'nessino-color';
+const NESSINO_COLOR_VIRTUAL_NAME = 'Bridge Nessino Colore';
 
 const NESSINO_BULBS = [
   { index: 0, id: 'nessino-bulb-1', name: 'Comodino Cinzia 1', virtualName: 'Bridge Nessino 1' },
@@ -18,25 +20,25 @@ const NESSINO_BULBS = [
 ];
 
 const NESSINO_RGB_PALETTE = [
-  { name: 'Rosso', hex: '#ef4444', rgbInt: 15680580, hexNoHash: 'EF4444' },
-  { name: 'Arancione', hex: '#f97316', rgbInt: 16347926, hexNoHash: 'F97316' },
-  { name: 'Ambra', hex: '#f59e0b', rgbInt: 16096779, hexNoHash: 'F59E0B' },
-  { name: 'Giallo', hex: '#eab308', rgbInt: 15381256, hexNoHash: 'EAB308' },
-  { name: 'Verde', hex: '#22c55e', rgbInt: 2278750, hexNoHash: '22C55E' },
-  { name: 'Turchese', hex: '#14b8a6', rgbInt: 1357990, hexNoHash: '14B8A6' },
-  { name: 'Ciano', hex: '#06b6d4', rgbInt: 439988, hexNoHash: '06B6D4' },
-  { name: 'Blu', hex: '#2563eb', rgbInt: 2450411, hexNoHash: '2563EB' },
-  { name: 'Indaco', hex: '#6366f1', rgbInt: 6514417, hexNoHash: '6366F1' },
-  { name: 'Viola', hex: '#8b5cf6', rgbInt: 9133558, hexNoHash: '8B5CF6' },
-  { name: 'Magenta', hex: '#d946ef', rgbInt: 14239471, hexNoHash: 'D946EF' },
-  { name: 'Rosa', hex: '#ec4899', rgbInt: 15485081, hexNoHash: 'EC4899' }
+  { name: 'Rosso', hex: '#ef4444', rgbInt: 15680580, hexNoHash: 'EF4444', googleColorName: 'red', colorCode: 5 },
+  { name: 'Arancione', hex: '#f97316', rgbInt: 16347926, hexNoHash: 'F97316', googleColorName: 'orange', colorCode: 10 },
+  { name: 'Ambra', hex: '#f59e0b', rgbInt: 16096779, hexNoHash: 'F59E0B', googleColorName: 'amber', colorCode: 15 },
+  { name: 'Giallo', hex: '#eab308', rgbInt: 15381256, hexNoHash: 'EAB308', googleColorName: 'yellow', colorCode: 20 },
+  { name: 'Verde', hex: '#22c55e', rgbInt: 2278750, hexNoHash: '22C55E', googleColorName: 'green', colorCode: 25 },
+  { name: 'Turchese', hex: '#14b8a6', rgbInt: 1357990, hexNoHash: '14B8A6', googleColorName: 'turquoise', colorCode: 30 },
+  { name: 'Ciano', hex: '#06b6d4', rgbInt: 439988, hexNoHash: '06B6D4', googleColorName: 'cyan', colorCode: 35 },
+  { name: 'Blu', hex: '#2563eb', rgbInt: 2450411, hexNoHash: '2563EB', googleColorName: 'blue', colorCode: 40 },
+  { name: 'Indaco', hex: '#6366f1', rgbInt: 6514417, hexNoHash: '6366F1', googleColorName: 'indigo', colorCode: 45 },
+  { name: 'Viola', hex: '#8b5cf6', rgbInt: 9133558, hexNoHash: '8B5CF6', googleColorName: 'purple', colorCode: 50 },
+  { name: 'Magenta', hex: '#d946ef', rgbInt: 14239471, hexNoHash: 'D946EF', googleColorName: 'magenta', colorCode: 55 },
+  { name: 'Rosa', hex: '#ec4899', rgbInt: 15485081, hexNoHash: 'EC4899', googleColorName: 'pink', colorCode: 60 }
 ];
 
 const NESSINO_WHITE_PRESETS = [
-  { name: 'Notte', kelvin: 2200, hex: '#ffb366' },
-  { name: 'Calda', kelvin: 2700, hex: '#ffd9a0' },
-  { name: 'Naturale', kelvin: 4000, hex: '#fff4e0' },
-  { name: 'Fredda', kelvin: 6500, hex: '#e0f2fe' }
+  { name: 'Notte', kelvin: 2200, hex: '#ffb366', colorCode: 65 },
+  { name: 'Calda', kelvin: 2700, hex: '#ffd9a0', colorCode: 70 },
+  { name: 'Naturale', kelvin: 4000, hex: '#fff4e0', colorCode: 75 },
+  { name: 'Fredda', kelvin: 6500, hex: '#e0f2fe', colorCode: 80 }
 ];
 
 const NESSINO_BRIGHTNESS_STEPS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
@@ -120,6 +122,7 @@ function generateGoogleHomeScripts(options = {}) {
   const realBulbs = NESSINO_BULBS.map((b) => `${b.name} - ${realRoom}`);
   const virtualBulbs = NESSINO_BULBS.map((b) => `${b.virtualName} - ${bridgeRoom}`);
   const virtualMaster = `${NESSINO_MASTER_VIRTUAL_NAME} - ${bridgeRoom}`;
+  const virtualColor = `${NESSINO_COLOR_VIRTUAL_NAME} - ${bridgeRoom}`;
 
   const indentList = (items, spaces = 12) => {
     const pad = ' '.repeat(spaces);
@@ -165,27 +168,27 @@ function generateGoogleHomeScripts(options = {}) {
 automations:
 ${powerRules.join('\n')}`;
 
-  // 2. Colors & Whites (16 regole: 12 RGB + 4 bianchi Kelvin)
+  // 2. Colors & Whites (16 regole deterministiche via Brightness 5..80 su Bridge Nessino Colore)
   const colorRules = [];
   for (const c of NESSINO_RGB_PALETTE) {
     colorRules.push(`    - starters:
-        - type: device.state.ColorSetting
-          device: ${virtualMaster}
-          state: color.spectrumRgb
-          is: "${c.hexNoHash}"
+        - type: device.state.Brightness
+          device: ${virtualColor}
+          state: brightness
+          is: ${c.colorCode}
       actions:
         - type: device.command.ColorAbsolute
           devices:
 ${indentList(realBulbs, 12)}
           color:
-            spectrumRGB: ${c.hexNoHash} # ${c.name}`);
+            name: ${c.googleColorName} # ${c.name}`);
   }
   for (const w of NESSINO_WHITE_PRESETS) {
     colorRules.push(`    - starters:
-        - type: device.state.ColorSetting
-          device: ${virtualMaster}
-          state: color.colorTemperature
-          is: ${w.kelvin}K
+        - type: device.state.Brightness
+          device: ${virtualColor}
+          state: brightness
+          is: ${w.colorCode}
       actions:
         - type: device.command.ColorAbsolute
           devices:
@@ -195,7 +198,7 @@ ${indentList(realBulbs, 12)}
   }
   const colorsAndWhitesYaml = `metadata:
   name: Nessino - Colori Multicolor e Bianchi
-  description: Sincronia 12 colori RGB e 4 bianchi Kelvin da Bridge Nessino Master verso Comodino Cinzia 1..4
+  description: Sincronia 12 colori (color.name) e 4 bianchi Kelvin via codice Brightness deterministico 5..80 su Bridge Nessino Colore
 automations:
 ${colorRules.join('\n')}`;
 
@@ -264,6 +267,7 @@ class NessinoBridge {
       colorName: 'Calda',
       spectrumRgb: null,
       temperatureK: 2700,
+      colorCode: 70,
       updatedAt: null
     };
   }
@@ -320,6 +324,7 @@ class NessinoBridge {
         colorName: this.state.colorName,
         spectrumRgb: this.state.spectrumRgb,
         temperatureK: this.state.temperatureK,
+        colorCode: this.state.colorCode,
         updatedAt: this.state.updatedAt
       }, false);
     } catch (_) {}
@@ -362,6 +367,13 @@ class NessinoBridge {
     if (deviceId === NESSINO_MASTER_ID) {
       return this._buildMasterGoogleState();
     }
+    if (deviceId === NESSINO_COLOR_ID) {
+      return {
+        on: this._isActiveOn(),
+        online: true,
+        brightness: this.state.colorCode
+      };
+    }
     const bulb = BULB_BY_ID.get(deviceId);
     if (!bulb) return null;
     return {
@@ -402,6 +414,7 @@ class NessinoBridge {
       colorName: this.state.colorName,
       spectrumRgb: this.state.spectrumRgb,
       temperatureK: this.state.temperatureK,
+      colorCode: this.state.colorCode,
       rgbPalette: NESSINO_RGB_PALETTE.map((c) => ({ ...c })),
       whitePresets: NESSINO_WHITE_PRESETS.map((w) => ({ ...w })),
       brightnessSteps: [...NESSINO_BRIGHTNESS_STEPS],
@@ -436,6 +449,13 @@ class NessinoBridge {
         if (saved.temperatureK !== undefined && Number.isFinite(Number(saved.temperatureK))) {
           this.state.temperatureK = snapKelvinToPreset(saved.temperatureK).kelvin;
         }
+        if (saved.colorCode !== undefined && Number.isFinite(Number(saved.colorCode))) {
+          this.state.colorCode = Number(saved.colorCode);
+        } else if (this.state.colorMode === 'rgb') {
+          this.state.colorCode = snapHexToPalette(this.state.colorHex).colorCode;
+        } else {
+          this.state.colorCode = snapKelvinToPreset(this.state.temperatureK).colorCode;
+        }
         if (typeof saved.updatedAt === 'string') {
           this.state.updatedAt = saved.updatedAt;
         }
@@ -458,7 +478,7 @@ class NessinoBridge {
   }
 
   _isKnownDevice(deviceId) {
-    return deviceId === NESSINO_MASTER_ID || BULB_IDS.has(deviceId);
+    return deviceId === NESSINO_MASTER_ID || deviceId === NESSINO_COLOR_ID || BULB_IDS.has(deviceId);
   }
 
   async setMode(mode = 'full', brightness) {
@@ -623,6 +643,7 @@ class NessinoBridge {
     this.state.colorHex = entry.hex.toLowerCase();
     this.state.colorName = entry.name;
     this.state.spectrumRgb = entry.rgbInt;
+    this.state.colorCode = entry.colorCode;
     const wasOff = !this._isActiveOn();
     if (wasOff) {
       this.state.bulbsOn = [true, true, true, true];
@@ -642,8 +663,15 @@ class NessinoBridge {
       ...masterState,
       color: { spectrumRgb: entry.rgbInt }
     };
+    states[NESSINO_COLOR_ID] = {
+      on: true,
+      online: true,
+      brightness: entry.colorCode
+    };
     this._markOutbound(NESSINO_MASTER_ID, `rgb:${entry.rgbInt}`);
     this._markOutbound(NESSINO_MASTER_ID, `on:${masterState.on}`);
+    this._markOutbound(NESSINO_COLOR_ID, 'on:true');
+    this._markOutbound(NESSINO_COLOR_ID, `brightness:${entry.colorCode}`);
     await this._homeGraph?.reportState?.(states);
 
     return { success: true, snapped: entry, hex: this.state.colorHex, ...this.getState() };
@@ -656,6 +684,7 @@ class NessinoBridge {
     this.state.colorHex = preset.hex.toLowerCase();
     this.state.colorName = preset.name;
     this.state.spectrumRgb = null;
+    this.state.colorCode = preset.colorCode;
     const wasOff = !this._isActiveOn();
     if (wasOff) {
       this.state.bulbsOn = [true, true, true, true];
@@ -675,8 +704,15 @@ class NessinoBridge {
       ...masterState,
       color: { temperatureK: preset.kelvin }
     };
+    states[NESSINO_COLOR_ID] = {
+      on: true,
+      online: true,
+      brightness: preset.colorCode
+    };
     this._markOutbound(NESSINO_MASTER_ID, `temp:${preset.kelvin}`);
     this._markOutbound(NESSINO_MASTER_ID, `on:${masterState.on}`);
+    this._markOutbound(NESSINO_COLOR_ID, 'on:true');
+    this._markOutbound(NESSINO_COLOR_ID, `brightness:${preset.colorCode}`);
     await this._homeGraph?.reportState?.(states);
 
     return { success: true, snapped: preset, hex: this.state.colorHex, ...this.getState() };
@@ -685,6 +721,31 @@ class NessinoBridge {
   async handleGoogleExecute(deviceId, command, params = {}) {
     if (!this._isKnownDevice(deviceId)) {
       return { ids: [deviceId], status: 'ERROR', errorCode: 'deviceNotFound' };
+    }
+
+    if (deviceId === NESSINO_COLOR_ID) {
+      if (command === 'action.devices.commands.OnOff') {
+        const turnOn = Boolean(params.on);
+        const sig = `on:${turnOn}`;
+        if (this._isLoopEcho(deviceId, sig)) {
+          return { ids: [deviceId], status: 'SUCCESS', states: this.getGoogleQueryState(deviceId) };
+        }
+        return { ids: [deviceId], status: 'SUCCESS', states: this.getGoogleQueryState(deviceId) };
+      }
+      if (command === 'action.devices.commands.BrightnessAbsolute') {
+        const code = Number(params.brightness);
+        const sig = `brightness:${code}`;
+        if (this._isLoopEcho(deviceId, sig)) {
+          return { ids: [deviceId], status: 'SUCCESS', states: this.getGoogleQueryState(deviceId) };
+        }
+        if (Number.isFinite(code)) {
+          this.state.colorCode = code;
+          await this._persist();
+          this._emitSpatialUpdated(`google:${deviceId}:${sig}`);
+        }
+        return { ids: [deviceId], status: 'SUCCESS', states: this.getGoogleQueryState(deviceId) };
+      }
+      return { ids: [deviceId], status: 'ERROR', errorCode: 'functionNotSupported' };
     }
 
     if (command === 'action.devices.commands.OnOff') {
@@ -790,6 +851,8 @@ module.exports = nessinoBridge;
 module.exports.NessinoBridge = NessinoBridge;
 module.exports.NESSINO_BULBS = NESSINO_BULBS;
 module.exports.NESSINO_MASTER_ID = NESSINO_MASTER_ID;
+module.exports.NESSINO_COLOR_ID = NESSINO_COLOR_ID;
+module.exports.NESSINO_COLOR_VIRTUAL_NAME = NESSINO_COLOR_VIRTUAL_NAME;
 module.exports.NESSINO_RGB_PALETTE = NESSINO_RGB_PALETTE;
 module.exports.NESSINO_WHITE_PRESETS = NESSINO_WHITE_PRESETS;
 module.exports.NESSINO_BRIGHTNESS_STEPS = NESSINO_BRIGHTNESS_STEPS;
