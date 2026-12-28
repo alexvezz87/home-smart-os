@@ -222,7 +222,7 @@ class GoogleSmartHomeManager {
   }
 
   _isNessinoDeviceId(deviceId) {
-    return deviceId === 'nessino-master' || /^nessino-bulb-[1-4]$/.test(String(deviceId || ''));
+    return deviceId === 'nessino-master' || deviceId === 'nessino-color' || /^nessino-bulb-[1-4]$/.test(String(deviceId || ''));
   }
 
   _getNessinoGoogleDevices() {
@@ -262,6 +262,18 @@ class GoogleSmartHomeManager {
             temperatureMaxK: 6500
           }
         }
+      },
+      {
+        id: 'nessino-color',
+        type: 'action.devices.types.LIGHT',
+        traits: ['action.devices.traits.OnOff', 'action.devices.traits.Brightness'],
+        name: {
+          defaultNames: ['Bridge Nessino Colore'],
+          name: 'Bridge Nessino Colore',
+          nicknames: ['Bridge Nessino Colore', 'Nessino Colore']
+        },
+        willReportState: true,
+        roomHint: 'Bridge Home OS'
       }
     ];
   }

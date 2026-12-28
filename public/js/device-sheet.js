@@ -1564,6 +1564,23 @@ async function setLightBrightnessPin(pinNum, value) {
   }
 }
 
+function applyNessinoStateToPin(p, data) {
+  if (!p || !data || typeof data !== 'object') return p;
+  if (Array.isArray(data.bulbs)) p.bulbs = data.bulbs;
+  if (data.activeBulbs !== undefined) p.activeBulbs = data.activeBulbs;
+  if (data.totalBulbs !== undefined) p.totalBulbs = data.totalBulbs;
+  if (data.isOn !== undefined) p.isOn = Boolean(data.isOn);
+  if (data.brightness !== undefined) p.brightness = data.brightness;
+  if (data.colorHex) {
+    const hex = String(data.colorHex).toLowerCase();
+    p.colorHex = hex;
+    p.lightColor = hex;
+  }
+  if (data.colorName !== undefined) p.colorName = data.colorName;
+  if (data.temperatureK !== undefined) p.temperatureK = data.temperatureK;
+  return p;
+}
+
 async function setLightColorTemperature(pinNum, tempK) {
   const pins = window.homeData?.spatial?.pins || [];
   const p = pins.find(item => item.pin === Number(pinNum));
@@ -1589,9 +1606,12 @@ async function setLightColorTemperature(pinNum, tempK) {
       const kelvinHexMap = { 2200: '#ffb366', 2700: '#ffd9a0', 4000: '#fff4e0', 6500: '#e0f2fe' };
       const finalHex = json.data?.colorHex || json.data?.hex || kelvinHexMap[Number(tempK)] || '#ffd9a0';
       if (p) {
-        p.isOn = true;
-        p.colorHex = finalHex;
-        if (isNessino && json.data?.temperatureK) p.temperatureK = json.data.temperatureK;
+        if (isNessino && json.data) {
+          applyNessinoStateToPin(p, json.data);
+        } else {
+          p.isOn = true;
+          p.colorHex = finalHex;
+        }
         if (window.floorplan) window.floorplan.render();
         if (window.deviceSheet?.currentPin?.pin === Number(pinNum)) {
           window.deviceSheet.open(p);
@@ -1705,6 +1725,9 @@ async function sendHueHexColorRequest(pinNum, hex, { toastLabel = null, reopenSh
     });
     const json = await res.json();
     if (json.success) {
+      if (isNessino && json.data && p) {
+        applyNessinoStateToPin(p, json.data);
+      }
       const snappedHex = String(json.data?.colorHex || json.data?.hex || cleanHex).toLowerCase();
       const snappedName = json.data?.snapped?.name || json.data?.colorName || null;
       const curState = _hueColorThrottleMap.get(Number(pinNum));

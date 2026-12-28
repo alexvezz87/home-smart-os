@@ -18149,7 +18149,11 @@ test('#391 NessinoBridge: Eco-Step 4 bulbi, toggle, snap colore/kelvin/brightnes
   assert.equal(scripts.brightness.rulesCount, 10);
   assert.ok(scripts.powerSync.yaml.includes('Bridge Nessino 1 - Bridge Home OS'));
   assert.ok(scripts.powerSync.yaml.includes('Comodino Cinzia 1 - Camera da letto'));
-  assert.ok(scripts.colorsAndWhites.yaml.includes('spectrumRGB: EF4444'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('Bridge Nessino Colore - Bridge Home OS'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('type: device.state.Brightness'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('is: 5'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('name: red'));
+  assert.ok(scripts.colorsAndWhites.yaml.includes('is: 70'));
   assert.ok(scripts.colorsAndWhites.yaml.includes('temperature: 2700K'));
   assert.ok(scripts.brightness.yaml.includes('brightness: 60'));
 
@@ -18205,6 +18209,13 @@ test('#391 NessinoBridge: Eco-Step 4 bulbi, toggle, snap colore/kelvin/brightnes
   assert.equal(rColor.colorMode, 'rgb');
   assert.equal(rColor.colorName, 'Rosso');
   assert.equal(rColor.colorHex, '#ef4444');
+  assert.equal(rColor.colorCode, 5);
+  assert.equal(reports[reports.length - 1]['nessino-color']?.brightness, 5, 'reportState include nessino-color con colorCode 5');
+
+  const rTemp = await bridge.setColorTemperature(2700);
+  assert.equal(rTemp.colorMode, 'temperature');
+  assert.equal(rTemp.colorCode, 70);
+  assert.equal(reports[reports.length - 1]['nessino-color']?.brightness, 70, 'reportState include nessino-color con colorCode 70');
 
   // Anti-loop 4000ms: eco dello stesso reportState viene ignorato senza duplicare log
   const logsBeforeEcho = logs.length;
@@ -18273,8 +18284,15 @@ test('#391 GoogleSmartHome, SpatialEngine, ModuleRegistry & ServiceStatus confor
     inputs: [{ intent: 'action.devices.SYNC' }]
   });
   const nessinoDevs = syncRes.payload.devices.filter((d) => d.id.startsWith('nessino-'));
-  assert.equal(nessinoDevs.length, 5, '5 dispositivi virtuali Nessino esposti in SYNC');
+  assert.equal(nessinoDevs.length, 6, '6 dispositivi virtuali Nessino esposti in SYNC (incluso nessino-color)');
   assert.ok(nessinoDevs.every((d) => d.willReportState === true && d.roomHint === 'Bridge Home OS'));
+  assert.ok(nessinoDevs.some((d) => d.id === 'nessino-color' && d.traits.includes('action.devices.traits.Brightness')));
+
+  // Verifica helper sync UI 4/4 in public/js/device-sheet.js
+  const fs = require('fs');
+  const path = require('path');
+  const sheetSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'device-sheet.js'), 'utf8');
+  assert.ok(sheetSrc.includes('function applyNessinoStateToPin('), 'device-sheet deve definire applyNessinoStateToPin');
 
   const execRes = await gsh.handleFulfillment({
     requestId: 'req-exec',
