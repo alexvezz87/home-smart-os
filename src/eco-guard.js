@@ -421,8 +421,20 @@ function getRomePartsFallback(date) {
 }
 
 function isValidMode(mode) {
-  return mode === 'excluded' || mode === 'learning' || mode === 'active';
+  return mode === 'excluded' || mode === 'learning' || mode === 'active' || mode === 'dry_run';
 }
+
+function normalizeDomain(domain) {
+  const d = String(domain || '').trim().toLowerCase();
+  if (d === 'plug' || d === 'plugs') return 'plugs';
+  if (d === 'light' || d === 'lights') return 'lights';
+  return d;
+}
+
+const PLUG_NAME_ALIASES = {
+  'angolo lettura': ['angolo lettura', 'angolo bar'],
+  'spina forno': ['spina forno', 'spina freezer']
+};
 
 function estimateLightPowerW(isOn, briPct, maxW = 9) {
   if (!isOn) return 0.3;
@@ -1043,13 +1055,30 @@ class EcoGuardService {
       return { found: false, isOn: false, powerW: 0 };
     }
 
-    // Meross lookup (defensive across different mock/service shapes)
+    // Meross lookup (defensive across different mock/service shapes + aliases)
     try {
       const m = this.merossEnergy;
       if (!m) return { found: false, isOn: false, powerW: 0 };
       const targetKey = normalizeNameKey(plugCfg.name);
+      const aliasKeys = PLUG_NAME_ALIASES[targetKey] || [targetKey];
+      const matchesName = (candidate) => aliasKeys.includes(normalizeNameKey(candidate));
+
+      if (m.metricsByName) {
+        const entries = m.metricsByName instanceof Map
+          ? Array.from(m.metricsByName.entries())
+          : (typeof m.metricsByName === 'object' ? Object.entries(m.metricsByName) : []);
+        for (const [k, v] of entries) {
+          if (v && (matchesName(k) || matchesName(v.name) || matchesName(v.displayName))) {
+            return {
+              found: true,
+              isOn: v.isOn !== undefined ? Boolean(v.isOn) : Boolean(v.relayOn ?? v.on),
+              powerW: Number(v.powerW ?? v.power ?? 0) || 0
+            };
+          }
+        }
+      }
       if (Array.isArray(m.plugs)) {
-        const found = m.plugs.find((p) => normalizeNameKey(p.name) === targetKey || normalizeNameKey(p.displayName) === targetKey);
+        const found = m.plugs.find((p) => matchesName(p.name) || matchesName(p.displayName));
         if (found) {
           return {
             found: true,
@@ -1059,18 +1088,20 @@ class EcoGuardService {
         }
       }
       if (typeof m.getPlugState === 'function') {
-        const found = m.getPlugState(plugCfg.name);
-        if (found) {
-          return {
-            found: true,
-            isOn: found.isOn !== undefined ? Boolean(found.isOn) : Boolean(found.relayOn),
-            powerW: Number(found.powerW ?? found.power ?? 0) || 0
-          };
+        for (const ak of aliasKeys) {
+          const found = m.getPlugState(ak);
+          if (found) {
+            return {
+              found: true,
+              isOn: found.isOn !== undefined ? Boolean(found.isOn) : Boolean(found.relayOn),
+              powerW: Number(found.powerW ?? found.power ?? 0) || 0
+            };
+          }
         }
       }
       if (m.liveTelemetry && typeof m.liveTelemetry === 'object') {
         for (const [k, v] of Object.entries(m.liveTelemetry)) {
-          if (normalizeNameKey(k) === targetKey || normalizeNameKey(v?.name) === targetKey) {
+          if (matchesName(k) || matchesName(v?.name)) {
             return {
               found: true,
               isOn: v.isOn !== undefined ? Boolean(v.isOn) : Boolean(v.relayOn),
@@ -1082,7 +1113,7 @@ class EcoGuardService {
       if (typeof m.getStatus === 'function') {
         const st = m.getStatus();
         const plugs = Array.isArray(st?.plugs) ? st.plugs : [];
-        const found = plugs.find((p) => normalizeNameKey(p.name) === targetKey || normalizeNameKey(p.displayName) === targetKey);
+        const found = plugs.find((p) => matchesName(p.name) || matchesName(p.displayName));
         if (found) {
           return {
             found: true,
@@ -1132,6 +1163,29 @@ class EcoGuardService {
     try {
       const hue = this.hueLocal;
       if (hue) {
+        // Build hueId -> roomName map from groupsByName (preferring type === 'Room')
+        const roomByHueId = new Map();
+        const rawGroups = hue.groupsByName;
+        const groupEntries = rawGroups instanceof Map
+          ? Array.from(rawGroups.entries())
+          : (rawGroups && typeof rawGroups === 'object' ? Object.entries(rawGroups) : []);
+        // Pass 1: non-Room groups (fallback)
+        for (const [gKey, g] of groupEntries) {
+          if (!g || g.type === 'Room' || !Array.isArray(g.lights)) continue;
+          const rName = g.name || gKey;
+          for (const lid of g.lights) {
+            if (!roomByHueId.has(String(lid))) roomByHueId.set(String(lid), rName);
+          }
+        }
+        // Pass 2: type === 'Room' groups (authoritative)
+        for (const [gKey, g] of groupEntries) {
+          if (!g || g.type !== 'Room' || !Array.isArray(g.lights)) continue;
+          const rName = g.name || gKey;
+          for (const lid of g.lights) {
+            roomByHueId.set(String(lid), rName);
+          }
+        }
+
         const list = [];
         if (hue.lightsById && hue.lightsById instanceof Map && hue.lightsById.size > 0) {
           for (const [id, l] of hue.lightsById.entries()) list.push({ id: String(id), ...l });
@@ -1149,7 +1203,7 @@ class EcoGuardService {
           if (!lid || seen.has(lid)) continue;
           seen.add(lid);
           const name = l.name || l.metadata?.name || lid;
-          const room = l.roomName || l.room || 'Casa';
+          const room = l.roomName || l.room || roomByHueId.get(lid) || 'Casa';
           const isOn = Boolean(l.on?.on ?? l.state?.on ?? l.isOn ?? l.on);
           const briPct = Number(l.dimming?.brightness ?? l.brightness ?? (l.state?.bri != null ? (l.state.bri / 254) * 100 : 100));
           const maxW = Number(overrides[lid] ?? overrides[name] ?? maxDefs.hue ?? 9);
@@ -1369,16 +1423,21 @@ class EcoGuardService {
   async _runWarmStartOnce() {
     let rows = [];
     try {
-      if (typeof this.db?.getElectricityHourlyRange === 'function') {
-        const end = new Date(this._now());
-        const start = new Date(this._now() - 30 * 24 * 60 * 60 * 1000);
-        const startKey = this._getRomeParts(start.getTime()).dateKey;
-        const endKey = this._getRomeParts(end.getTime()).dateKey;
-        rows = await this.db.getElectricityHourlyRange(startKey, endKey);
+      const end = new Date(this._now());
+      const start = new Date(this._now() - 30 * 24 * 60 * 60 * 1000);
+      const startDate = this._getRomeParts(start.getTime()).dateKey;
+      const endDate = this._getRomeParts(end.getTime()).dateKey;
+
+      if (typeof this.db?.queryElectricityHourly === 'function') {
+        rows = await this.db.queryElectricityHourly({ startDate, endDate });
+      } else if (typeof this.db?.getElectricityHourlyRange === 'function') {
+        rows = await this.db.getElectricityHourlyRange(startDate, endDate);
       } else if (typeof this.db?.query === 'function') {
         rows = await this.db.query(
-          'SELECT device_name, date_key, hour, avg_power_w, wh FROM electricity_hourly_stats WHERE date_key >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) LIMIT 5000'
+          'SELECT device_name, date_key, hour_num, avg_w, kwh FROM electricity_hourly_stats WHERE date_key >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) LIMIT 5000'
         );
+      } else if (this.db?.memoryElectricityHourly instanceof Map) {
+        rows = Array.from(this.db.memoryElectricityHourly.values());
       } else if (Array.isArray(this.db?.memoryElectricityHourly)) {
         rows = this.db.memoryElectricityHourly;
       }
@@ -1389,7 +1448,11 @@ class EcoGuardService {
     if (Array.isArray(rows) && rows.length > 0) {
       const byName = new Map();
       for (const def of DEFAULT_PLUG_CATALOG) {
-        byName.set(normalizeNameKey(def.name), def.id);
+        const key = normalizeNameKey(def.name);
+        byName.set(key, def.id);
+        for (const alias of (PLUG_NAME_ALIASES[key] || [])) {
+          byName.set(alias, def.id);
+        }
       }
       let seeded = 0;
       for (const r of rows) {
@@ -1398,9 +1461,10 @@ class EcoGuardService {
         const pCfg = this.config.plugs[plugId];
         const pt = this.training.plugs[plugId];
         if (!pCfg || !pt) continue;
-        const h = Number(r.hour);
+        const h = Number(r.hour_num ?? r.hour);
         if (!Number.isFinite(h) || h < 0 || h > 23) continue;
-        const powerW = Number(r.avg_power_w ?? r.avgPowerW ?? r.powerW ?? r.wh ?? 0);
+        const rawPower = r.avg_w ?? r.avg_power_w ?? r.avgPowerW ?? r.powerW ?? (r.kwh !== undefined && r.kwh !== null ? Number(r.kwh) * 1000 : r.wh ?? 0);
+        const powerW = Number(rawPower);
         if (!Number.isFinite(powerW) || powerW < 0) continue;
 
         let isWknd = false;
@@ -1717,8 +1781,10 @@ class EcoGuardService {
 
     const actions = [];
 
-    // Record sample in RAM (never writes to TiDB)
-    this.observeSample(nowMs);
+    // Pure dry-run MUST NOT mutate observedMinutes or set _trainingDirty
+    if (!dryRun) {
+      this.observeSample(nowMs);
+    }
 
     // Handle occupancy return (false -> true)
     if (prevOcc === false && occ.occupied === true && this.config.enabled) {
@@ -1736,14 +1802,49 @@ class EcoGuardService {
       const isAwayLongEnough = !occ.occupied && this._lastAwaySince !== null && (nowMs - this._lastAwaySince) >= awayPlugMs;
 
       for (const plugCfg of Object.values(this.config.plugs)) {
-        if (plugCfg.lockedAlwaysOn || plugCfg.mode !== 'active') continue;
+        if (plugCfg.lockedAlwaysOn || (plugCfg.mode !== 'active' && plugCfg.mode !== 'dry_run')) continue;
         const rt = this._plugRuntime.get(plugCfg.id);
         const pt = this.training.plugs[plugCfg.id];
         if (!rt || !pt) continue;
         if (rt.snoozeUntil > nowMs) continue;
 
-        const live = rt.lastKnownState || this._readPlugLiveState(plugCfg);
-        if (!live.isOn) continue;
+        const isPlugDryRun = dryRun || plugCfg.mode === 'dry_run';
+        const live = dryRun ? this._readPlugLiveState(plugCfg) : (rt.lastKnownState || this._readPlugLiveState(plugCfg));
+        const nw = plugCfg.nightWindow || DEFAULT_NIGHT_WINDOW;
+        const inNightWindowNow = isMinutesInWindow(currentMinutes, nw.start, nw.end);
+
+        // Switch-ON mattutino (autoOnMorning): fine fascia notturna con casa occupata e carico nominale
+        if (!live.isOn) {
+          if (
+            plugCfg.autoOnMorning &&
+            rt.lastOffByEcoGuardAt !== null &&
+            !inNightWindowNow &&
+            occ.occupied === true &&
+            this._isLoadSheddingNominal()
+          ) {
+            const reason = 'Riattivazione mattutina fine fascia notturna';
+            if (isPlugDryRun) {
+              actions.push({ domain: 'plugs', action: 'dry_run_on', targetId: plugCfg.id, reason });
+              continue;
+            }
+            const okOn = await this._setPlugPower(plugCfg, true);
+            if (okOn) {
+              rt.lastOffByEcoGuardAt = null;
+              rt.lastOffReason = null;
+              rt.lastObservedOn = true;
+              this._recordEvent({
+                domain: 'plugs',
+                action: 'on',
+                targetId: plugCfg.id,
+                targetName: plugCfg.name,
+                reason
+              }, { persist: true });
+              this._publish('eco_guard:action', { domain: 'plugs', action: 'on', targetId: plugCfg.id, reason });
+              actions.push({ domain: 'plugs', action: 'on', targetId: plugCfg.id, reason });
+            }
+          }
+          continue;
+        }
 
         // Cycle Guard protection
         if (plugCfg.cycleGuard && (rt.cycleState === 'running' || rt.cycleState === 'finishing')) {
@@ -1765,8 +1866,7 @@ class EcoGuardService {
         const minCooldownMs = Number(plugCfg.safeCooldownMinutes ?? 0) * 60000;
         if (minCooldownMs > 0 && standbyMs < minCooldownMs) continue;
 
-        const nw = plugCfg.nightWindow || DEFAULT_NIGHT_WINDOW;
-        const inNight = Boolean(plugCfg.autoOffNight && isMinutesInWindow(currentMinutes, nw.start, nw.end));
+        const inNight = Boolean(plugCfg.autoOffNight && inNightWindowNow);
         const inAway = Boolean(plugCfg.autoOffAway && isAwayLongEnough);
         const autoOffStandbyMs = Number(plugCfg.autoOffStandbyMinutes ?? 0) * 60000;
         const inStandbyTimeout = autoOffStandbyMs > 0 && standbyMs >= autoOffStandbyMs;
@@ -1778,7 +1878,7 @@ class EcoGuardService {
         else if (inAway) reason = `Casa vuota da ${Math.round((nowMs - this._lastAwaySince) / 60000)} min`;
         else if (inStandbyTimeout) reason = `Standby da ${Math.round(standbyMs / 60000)} min`;
 
-        if (dryRun) {
+        if (isPlugDryRun) {
           actions.push({ domain: 'plugs', action: 'dry_run_off', targetId: plugCfg.id, reason, powerW: live.powerW });
           continue;
         }
@@ -1909,8 +2009,9 @@ class EcoGuardService {
   async restoreTarget({ domain, targetId, snoozeMinutes = DEFAULT_SNOOZE_MINUTES, source = 'app' } = {}) {
     const nowMs = this._now();
     const snoozeMs = Math.max(0, Number(snoozeMinutes || 0)) * 60000;
+    const normDomain = normalizeDomain(domain);
 
-    if (domain === 'plugs') {
+    if (normDomain === 'plugs') {
       const plugCfg = this.config.plugs[targetId];
       if (!plugCfg) {
         return { ok: false, error: `Presa "${targetId}" non trovata` };
@@ -1933,7 +2034,7 @@ class EcoGuardService {
       return { ok, domain: 'plugs', targetId, snoozeUntil: rt?.snoozeUntil || 0 };
     }
 
-    if (domain === 'lights') {
+    if (normDomain === 'lights') {
       const lights = this._collectLights(nowMs);
       const light = lights.find((l) => l.targetId === targetId || l.rawId === targetId);
       if (!light) {
@@ -1970,6 +2071,7 @@ class EcoGuardService {
     let totalSavedKwh = Number(this.training.lightEnergy?.savedKwh || 0);
     let totalSavedEur = Number(this.training.lightEnergy?.savedEur || 0);
     let activePlugsCount = 0;
+    let dryRunPlugsCount = 0;
     let learningPlugsCount = 0;
     let excludedPlugsCount = 0;
 
@@ -1979,6 +2081,7 @@ class EcoGuardService {
       totalSavedKwh += Number(pt.savedKwh || 0);
       totalSavedEur += Number(pt.savedEur || 0);
       if (cfg.mode === 'active') activePlugsCount++;
+      else if (cfg.mode === 'dry_run') dryRunPlugsCount++;
       else if (cfg.mode === 'learning') learningPlugsCount++;
       else excludedPlugsCount++;
 
@@ -2032,6 +2135,7 @@ class EcoGuardService {
         savedKwh: +totalSavedKwh.toFixed(4),
         savedEur: +totalSavedEur.toFixed(4),
         activePlugsCount,
+        dryRunPlugsCount,
         learningPlugsCount,
         excludedPlugsCount,
         lightsOnCount,
@@ -2114,8 +2218,9 @@ class EcoGuardService {
 
   getEvents({ limit = 100, domain = 'all' } = {}) {
     const safeLimit = Math.max(1, Math.min(MAX_EVENTS, Number(limit) || 100));
-    const filtered = domain && domain !== 'all'
-      ? this.events.filter((e) => e.domain === domain)
+    const normDomain = domain && domain !== 'all' ? normalizeDomain(domain) : 'all';
+    const filtered = normDomain !== 'all'
+      ? this.events.filter((e) => e.domain === normDomain)
       : this.events;
     return filtered.slice(0, safeLimit);
   }

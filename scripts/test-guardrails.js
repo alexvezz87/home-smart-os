@@ -18621,16 +18621,106 @@ test('#222 Parte 1: Eco-Guard backend (Ospiti Fidi, Frigo lock, Cycle Guard, TV/
     const h = createHarness();
     await h.svc.init();
     h.dbWrites.length = 0; // azzera scrittura warm-start iniziale
+    const prevMinutes = h.svc.training.observedMinutes;
     for (let i = 0; i < 6; i++) {
       h.advanceMin(1);
       await h.svc.evaluateTick({ dryRun: true });
     }
     assert.equal(h.dbWrites.length, 0, 'Dry-run e campionamento a riposo generano 0 scritture TiDB');
+    assert.equal(h.svc.training.observedMinutes, prevMinutes, 'evaluateTick({ dryRun: true }) non altera observedMinutes');
     h.svc.stop();
   }
 
   // 12. server.js < 400 righe
   const serverLines = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').split(/\r?\n/).length;
   assert.ok(serverLines < 400, `server.js deve avere < 400 righe (attuali: ${serverLines})`);
+
+  // 13. Regressione Review: autoOnMorning alle 07:00 Europe/Rome
+  {
+    const h = createHarness({ initialNowMs: Date.parse('2026-12-15T01:00:00.000Z') }); // 02:00 CET
+    await h.svc.init();
+    await h.svc.updateConfig({
+      plugs: { 'Presa cucina': { mode: 'active', autoOffNight: true, autoOnMorning: true } }
+    });
+    await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Presa cucina').isOn, false, 'Presa cucina spenta di notte');
+    assert.ok(h.svc._plugRuntime.get('Presa cucina').lastOffByEcoGuardAt !== null);
+
+    // 07:00 Europe/Rome (06:00 UTC in inverno)
+    h.setNow(Date.parse('2026-12-15T06:00:00.000Z'));
+    const morningRes = await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Presa cucina').isOn, true, 'Presa cucina riaccesa alle 07:00 con autoOnMorning');
+    assert.equal(h.svc._plugRuntime.get('Presa cucina').lastOffByEcoGuardAt, null, 'lastOffByEcoGuardAt azzerato');
+    assert.ok(morningRes.actions.some((a) => a.targetId === 'Presa cucina' && a.action === 'on'));
+    // Normalizzazione domain in getEvents()
+    assert.ok(h.svc.getEvents({ domain: 'plug' }).length > 0, 'getEvents normalizza plug -> plugs');
+    h.svc.stop();
+  }
+
+  // 14. Regressione Review: Warm-Start con queryElectricityHourly (hour_num / avg_w)
+  {
+    const dbStore = new Map();
+    const db = {
+      async get(k) { return dbStore.has(k) ? dbStore.get(k) : null; },
+      async set(k, v) { dbStore.set(k, JSON.parse(JSON.stringify(v))); },
+      async queryElectricityHourly() {
+        return [
+          { device_name: 'Ciabatta salotto', date_key: '2026-12-11', hour_num: 3, avg_w: 6.5, kwh: 0.0065 },
+          { device_name: 'Spina Freezer', date_key: '2026-12-11', hour_num: 19, avg_w: 4.0, kwh: 0.004 }
+        ];
+      }
+    };
+    const svc = new EcoGuardService({ db, nowFn: () => Date.parse('2026-12-15T01:00:00.000Z') });
+    await svc.init();
+    assert.equal(svc.training.warmStarted, true, 'warm-start via queryElectricityHourly');
+    assert.equal(svc.training.plugs['Ciabatta salotto'].baselineStandbyW, 6.5);
+    assert.equal(svc.training.plugs['Spina Forno'].baselineStandbyW, 4.0, 'alias Spina Freezer -> Spina Forno');
+    svc.stop();
+  }
+
+  // 15. Regressione Review: stanza luci Hue da groupsByName + alias Meross metricsByName + presa dry_run + restoreTarget normalizzato
+  {
+    const h = createHarness({ initialNowMs: Date.parse('2026-12-15T10:00:00.000Z') }); // 11:00 CET
+    await h.svc.init();
+    // Rimuove roomName diretto e testa risoluzione da groupsByName (type: 'Room')
+    const corrLight = h.lightMap.get('corr');
+    delete corrLight.roomName;
+    corrLight.on.on = true;
+    h.hueLocal.groupsByName = new Map([
+      ['zona_generica', { name: 'Casa', type: 'Zone', lights: ['corr'] }],
+      ['corridoio', { name: 'Corridoio', type: 'Room', lights: ['corr'] }]
+    ]);
+    await h.svc.evaluateTick();
+    const status = h.svc.getStatus();
+    assert.equal(status.lights.items.find((l) => l.rawId === 'corr').room, 'Corridoio', 'stanza risolta da groupsByName Room');
+
+    // Alias Meross metricsByName: Angolo lettura -> Angolo bar
+    h.svc.merossEnergy = {
+      ...h.svc.merossEnergy,
+      metricsByName: new Map([
+        ['Angolo bar', { isOn: true, powerW: 5.5 }],
+        ['Spina Freezer', { isOn: true, powerW: 2.0 }]
+      ])
+    };
+    assert.equal(h.svc._readPlugLiveState(h.svc.config.plugs['Angolo lettura']).powerW, 5.5, 'alias Angolo lettura -> Angolo bar');
+    assert.equal(h.svc._readPlugLiveState(h.svc.config.plugs['Spina Forno']).powerW, 2.0, 'alias Spina Forno -> Spina Freezer');
+
+    // Presa in mode: 'dry_run'
+    await h.svc.updateConfig({
+      plugs: { 'Angolo lettura': { mode: 'dry_run', autoOffNight: true, autoOffAway: true, autoOffStandbyMinutes: 1 } }
+    });
+    assert.equal(h.svc.getStatus().summary.dryRunPlugsCount, 1, 'dryRunPlugsCount conteggiato in summary');
+    h.dbWrites.length = 0;
+    h.advanceMin(5);
+    const drRes = await h.svc.evaluateTick();
+    assert.ok(drRes.actions.some((a) => a.targetId === 'Angolo lettura' && a.action === 'dry_run_off'));
+    assert.equal(h.dbWrites.length, 0, 'presa dry_run non scrive su TiDB');
+
+    // Normalizzazione restoreTarget('light' -> 'lights')
+    const restRes = await h.svc.restoreTarget({ domain: 'light', targetId: 'hue:corr', snoozeMinutes: 10, source: 'test' });
+    assert.equal(restRes.ok, true);
+    assert.equal(restRes.domain, 'lights');
+    h.svc.stop();
+  }
 });
 
