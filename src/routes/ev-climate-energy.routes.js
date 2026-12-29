@@ -1082,4 +1082,97 @@ module.exports = function registerEvClimateEnergyRoutes(app, services) {
       res.status(500).json({ success: false, error: error.message });
     }
   });
+
+  // Eco-Guard & Antispreco (#222)
+  app.get('/api/eco-guard/status', (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      res.json({ success: true, data: services.ecoGuard.getStatus() });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/eco-guard/analytics', (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      const days = req.query.days ? Number(req.query.days) : 30;
+      const plug = req.query.plug ? String(req.query.plug) : null;
+      res.json({ success: true, data: services.ecoGuard.getAnalytics({ days, plug }) });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.get('/api/eco-guard/events', (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      const limit = req.query.limit ? Number(req.query.limit) : 100;
+      const domain = req.query.domain ? String(req.query.domain) : 'all';
+      res.json({ success: true, data: services.ecoGuard.getEvents({ limit, domain }) });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/eco-guard/config', async (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      const data = await services.ecoGuard.updateConfig(req.body || {});
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/eco-guard/restore', async (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      const { domain, targetId, snoozeMinutes } = req.body || {};
+      const data = await services.ecoGuard.restoreTarget({
+        domain,
+        targetId,
+        snoozeMinutes: snoozeMinutes !== undefined ? Number(snoozeMinutes) : 180,
+        source: req.user?.email || 'app'
+      });
+      res.json({ success: Boolean(data.ok), data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/eco-guard/recompute', (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      const data = services.ecoGuard.recomputeTraining();
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post('/api/eco-guard/evaluate', async (req, res) => {
+    if (!services.ecoGuard) {
+      return res.status(503).json({ success: false, error: 'EcoGuardService non inizializzato' });
+    }
+    try {
+      const dryRun = Boolean(req.body?.dryRun);
+      const data = await services.ecoGuard.evaluateTick({ dryRun });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
 };

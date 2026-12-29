@@ -46,7 +46,9 @@ module.exports = function registerAdminSystemRoutes(app, services) {
       'spatial:layout_changed',
       'energy:load_shed',
       'energy:wallbox_balanced',
-      'energy:shelly_restored'
+      'energy:shelly_restored',
+      'eco_guard:action',
+      'eco_guard:state_changed'
     ]);
 
     const onEvent = (evt) => {

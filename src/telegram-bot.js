@@ -770,6 +770,25 @@ class TelegramBotManager {
       return { handled: true };
     }
 
+    if (data.startsWith('eco_restore:')) {
+      const [, domain = '', ...idParts] = data.split(':');
+      const targetId = decodeURIComponent(idParts.join(':'));
+      try {
+        const ecoGuard = this.deps.ecoGuard || require('./eco-guard');
+        const res = await ecoGuard.restoreTarget({ domain, targetId, snoozeMinutes: 180, source: 'telegram' });
+        if (res && res.ok) {
+          await this.answerCallbackQuery(cb.id, `Riattivato "${targetId}" (snooze 3h)`);
+        } else {
+          await this.answerCallbackQuery(cb.id, `Impossibile riattivare: ${res?.error || 'errore'}`);
+        }
+        return { handled: true, result: res };
+      } catch (err) {
+        await this.answerCallbackQuery(cb.id, 'Errore ripristino Eco-Guard');
+        await this.sendMessage(`❌ Errore ripristino Eco-Guard: ${this._escapeHtml(err.message)}`, { chatId });
+        return { handled: true, error: err.message };
+      }
+    }
+
     await this.answerCallbackQuery(cb.id, 'Ricevuto');
     return { handled: true };
   }

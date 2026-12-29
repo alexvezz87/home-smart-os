@@ -242,6 +242,21 @@ const MODULES_CATALOG = [
     adminCard: 'load-shedding'
   },
   {
+    id: 'eco_guard',
+    name: 'Eco-Guard & Antispreco',
+    description: 'Motore antispreco prese smart (training 14gg + cycle guard) e spegnimento luci dimenticate Hue/Nessino/Twinkly.',
+    icon: 'fa-leaf',
+    group: 'energy',
+    tier: 'ecosystem',
+    toggleable: true,
+    pins: [],
+    serviceStatusIds: ['eco_guard'],
+    aiTools: [],
+    serviceKeys: ['ecoGuard'],
+    adminTab: 'energy',
+    adminCard: 'eco-guard'
+  },
+  {
     id: 'volvo_ev',
     name: 'Volvo EX30 Connected',
     description: 'Telemetria SoC, autonomia, climatizzazione remota, diario viaggi, mappa EV e presenza spaziale in Box Auto (Pin #57).',

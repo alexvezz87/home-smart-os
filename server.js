@@ -91,7 +91,7 @@ const services = {
   deliveryBillingParser: null,
   calendarHub: null,
   emailSender: null,
-  powerWatchdog: null, loadShedding: null,
+  powerWatchdog: null, loadShedding: null, ecoGuard: null,
   moduleRegistry: null
 };
 
@@ -259,7 +259,7 @@ async function bootstrap() {
   services.calendarHub = require('./src/calendar-hub');
   services.emailSender = require('./src/email-sender');
   services.powerWatchdog = require('./src/power-watchdog');
-  services.loadShedding = require('./src/load-shedding');
+  services.loadShedding = require('./src/load-shedding'); services.ecoGuard = require('./src/eco-guard');
 
   logger.setDbPersister((action, message, meta) => db.addLog(action, message, meta));
   logArchiver.startScheduler();
@@ -315,7 +315,7 @@ async function bootstrap() {
   if (modOn('hue_lights')) services.hueLocal.init();
   services.securitySystem.initHueSentinel(services.hueLocal, services.iliadboxClient);
   bgInit(true, () => services.webPushManager.init(), 'WebPush');
-  bgInit(modOn('telegram_bot'), () => services.telegramBot.init({ go2rtc: require('./src/go2rtc-manager'), notifier: services.notifier, calendarHub: services.calendarHub }), 'Telegram');
+  bgInit(modOn('telegram_bot'), () => services.telegramBot.init({ go2rtc: require('./src/go2rtc-manager'), notifier: services.notifier, calendarHub: services.calendarHub, ecoGuard: services.ecoGuard }), 'Telegram');
   services.sandboxManager.init({
     evClimateHub: services.evClimateHub, hueLocal: services.hueLocal, merossEnergy: services.merossEnergy,
     securitySystem: services.securitySystem, telegramBot: services.telegramBot, climateOptimizer: services.climateOptimizer,
@@ -359,6 +359,7 @@ async function bootstrap() {
     wallboxSync: services.wallboxSync
   }), 'ElectricityHistory');
   bgInit(modOn('load_shedding'), () => services.loadShedding.init(services), 'LoadShedding');
+  bgInit(modOn('eco_guard'), () => services.ecoGuard.init(services), 'EcoGuard');
 
   // Avvia il server TCP solo a bootstrap completato con successo
   tcpServer.listen(PORT, () => {
