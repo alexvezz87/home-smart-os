@@ -18,6 +18,7 @@ import { useEnergyStore } from '../stores/energyStore';
 import { useAdminStore } from '../stores/adminStore';
 import BillsAnalyticsTab from '../components/BillsAnalyticsTab.vue';
 import LoadAnalyticsTab from '../components/LoadAnalyticsTab.vue';
+import EcoGuardTab from '../components/EcoGuardTab.vue';
 
 ChartJS.register(
   CategoryScale,
@@ -64,6 +65,9 @@ const tabs = computed(() => {
   }
   if (isModOn('load_shedding')) {
     list.push({ id: 'loads', label: 'Analisi Carichi & Blackout', icon: 'fa-bolt', color: 'text-rose-400' });
+  }
+  if (isModOn('eco_guard')) {
+    list.push({ id: 'ecoguard', label: 'Eco-Guard & Antispreco', icon: 'fa-leaf', color: 'text-emerald-400' });
   }
   list.push({ id: 'bills', label: 'Bollette & Scadenze', icon: 'fa-file-invoice-dollar', color: 'text-amber-300' });
   return list;
@@ -1941,6 +1945,11 @@ function activePlugLive(plug) {
             <!-- 6. ANALISI CARICHI & BLACKOUT -->
             <template v-else-if="tab.id === 'loads'">
               <LoadAnalyticsTab />
+            </template>
+
+            <!-- 6-bis. ECO-GUARD & ANTISPRECO -->
+            <template v-else-if="tab.id === 'ecoguard'">
+              <EcoGuardTab />
             </template>
 
             <!-- 7. SCADENZARIO EXTRA & BOLLETTE DOLOMITI ENERGIA -->

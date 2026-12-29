@@ -18724,3 +18724,49 @@ test('#222 Parte 1: Eco-Guard backend (Ospiti Fidi, Frigo lock, Cycle Guard, TV/
   }
 });
 
+test('#222 Parte 2: EcoGuardTab.vue, EnergyView, energyStore, card Admin e adminSearchCatalog', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. EnergyView.vue importa e monta EcoGuardTab, tab 'ecoguard' protetto da isModOn('eco_guard')
+  const energyViewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+  assert.ok(energyViewSrc.includes("import EcoGuardTab from '../components/EcoGuardTab.vue'"), 'EnergyView deve importare EcoGuardTab');
+  assert.ok(energyViewSrc.includes("isModOn('eco_guard')"), 'Tab ecoguard protetto da isModOn(eco_guard)');
+  assert.ok(energyViewSrc.includes("id: 'ecoguard'"), 'Tab ecoguard definito in EnergyView');
+  assert.ok(energyViewSrc.includes('<EcoGuardTab'), 'EnergyView monta EcoGuardTab');
+
+  // 2. EcoGuardTab.vue: vincolo Docker (zero import ../../src/), KPI, grafico 24h, sezioni prese/luci, SSE cleanup
+  const tabSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EcoGuardTab.vue'), 'utf8');
+  assert.ok(!tabSrc.includes('../../src/'), 'EcoGuardTab.vue non deve importare nulla da ../../src/');
+  assert.ok(tabSrc.includes('Standby Live Prese'), 'KPI Standby Live Prese presente');
+  assert.ok(tabSrc.includes('Luci Accese Live'), 'KPI Luci Accese Live presente');
+  assert.ok(tabSrc.includes('Risparmio Certificato'), 'KPI Risparmio Certificato presente');
+  assert.ok(tabSrc.includes('Profilo Orario 24h'), 'Grafico Profilo Orario 24h presente');
+  assert.ok(tabSrc.includes('Feriali') && tabSrc.includes('Weekend'), 'Switch Feriali/Weekend presente');
+  assert.ok(tabSrc.includes('Illuminazione Antispreco'), 'Sezione Illuminazione Antispreco presente');
+  assert.ok(tabSrc.includes('Timeline Interventi'), 'Timeline Interventi presente');
+  assert.ok(tabSrc.includes("addEventListener('eco_guard:action'"), 'Listener SSE eco_guard:action registrato');
+  assert.ok(tabSrc.includes("addEventListener('eco_guard:state_changed'"), 'Listener SSE eco_guard:state_changed registrato');
+  assert.ok(tabSrc.includes("removeEventListener('eco_guard:action'"), 'Cleanup SSE eco_guard:action presente');
+  assert.ok(tabSrc.includes("removeEventListener('eco_guard:state_changed'"), 'Cleanup SSE eco_guard:state_changed presente');
+
+  // 3. energyStore.js integra /api/eco-guard/* e activeTab === 'ecoguard'
+  const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+  for (const ep of ['status', 'analytics', 'events', 'config', 'restore', 'recompute', 'evaluate']) {
+    assert.ok(storeSrc.includes(`/api/eco-guard/${ep}`), `energyStore integra /api/eco-guard/${ep}`);
+  }
+  assert.ok(storeSrc.includes("this.activeTab === 'ecoguard'"), "energyStore gestisce activeTab === 'ecoguard'");
+
+  // 4. Card Admin data-admin-card="eco-guard" + toggle master + adminSearchCatalog.js
+  const adminSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+  assert.ok(adminSrc.includes('data-admin-card="eco-guard"'), 'Card data-admin-card="eco-guard" presente');
+  assert.ok(adminSrc.includes('/api/modules/eco_guard/toggle'), 'Interruttore Master chiama /api/modules/eco_guard/toggle');
+
+  const catalogUrl = pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href;
+  const { ADMIN_SEARCH_CATALOG } = await import(catalogUrl);
+  const entry = ADMIN_SEARCH_CATALOG.find((x) => x.id === 'eco-guard');
+  assert.ok(entry && entry.moduleId === 'eco_guard' && entry.tab === 'energy', 'Entry eco-guard registrata in adminSearchCatalog.js');
+});
+
