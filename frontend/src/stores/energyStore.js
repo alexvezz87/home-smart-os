@@ -65,6 +65,15 @@ export const useEnergyStore = defineStore('energy', {
     loadWhatIfResult: null,
     loadWhatIfLoading: false,
     loadConfigSaving: false,
+    ecoGuardStatus: null,
+    ecoGuardAnalytics: null,
+    ecoGuardEvents: [],
+    ecoGuardSelectedPlug: null,
+    ecoGuardDomainFilter: 'all',
+    ecoGuardLoading: false,
+    ecoGuardError: null,
+    ecoGuardSaving: false,
+    ecoGuardSimulating: false,
     plugDetailModal: {
       open: false,
       loading: false,
@@ -482,6 +491,8 @@ export const useEnergyStore = defineStore('energy', {
         await this.loadThermalAnalytics({ silent: true });
       } else if (this.activeTab === 'loads') {
         await this.loadLoadAnalytics({ force: false, silent: Boolean(this.loadAnalytics) });
+      } else if (this.activeTab === 'ecoguard') {
+        await this.loadEcoGuard({ force: false, silent: Boolean(this.ecoGuardStatus) });
       } else if (this.activeTab === 'bills') {
         await Promise.all([
           this.loadExtraBills(this.extraBillsFilter, { silent: true }),
@@ -506,6 +517,8 @@ export const useEnergyStore = defineStore('energy', {
           await this.loadThermalAnalytics({ silent: true });
         } else if (this.activeTab === 'loads') {
           await this.loadLoadAnalytics({ force: true, silent: true });
+        } else if (this.activeTab === 'ecoguard') {
+          await this.loadEcoGuard({ force: true, silent: true });
         } else if (this.activeTab === 'bills') {
           await Promise.all([
             this.loadExtraBills(this.extraBillsFilter, { silent: true }),
@@ -1133,6 +1146,146 @@ export const useEnergyStore = defineStore('energy', {
         }
       }
       return null;
+    },
+
+    async loadEcoGuard({ days = 30, plug = this.ecoGuardSelectedPlug, force = false, silent = false } = {}) {
+      if (this.ecoGuardLoading && !force) return;
+      if (!silent) {
+        this.ecoGuardLoading = true;
+        this.ecoGuardError = null;
+      }
+      try {
+        const params = new URLSearchParams();
+        params.set('days', String(days || 30));
+        if (plug) params.set('plug', String(plug));
+        const [stRes, anRes, evRes] = await Promise.all([
+          fetch('/api/eco-guard/status'),
+          fetch(`/api/eco-guard/analytics?${params.toString()}`),
+          fetch('/api/eco-guard/events?limit=100')
+        ]);
+        if (stRes.status === 503 || anRes.status === 503) {
+          if (!silent) this.ecoGuardError = 'Modulo Eco-Guard disattivato o non inizializzato.';
+          return;
+        }
+        const [stJson, anJson, evJson] = await Promise.all([
+          stRes.json().catch(() => null),
+          anRes.json().catch(() => null),
+          evRes.json().catch(() => null)
+        ]);
+        if (!stRes.ok || !stJson?.success) {
+          if (!silent) this.ecoGuardError = stJson?.error || 'Errore caricamento stato Eco-Guard.';
+          return;
+        }
+        this.ecoGuardStatus = stJson.data || null;
+        if (anRes.ok && anJson?.success) this.ecoGuardAnalytics = anJson.data || null;
+        if (evRes.ok && evJson?.success) this.ecoGuardEvents = Array.isArray(evJson.data) ? evJson.data : [];
+        this.ecoGuardError = null;
+      } catch (err) {
+        if (!silent) this.ecoGuardError = err?.message || 'Errore di rete Eco-Guard.';
+      } finally {
+        if (!silent) this.ecoGuardLoading = false;
+      }
+    },
+
+    async updateEcoGuardConfig(patch) {
+      this.ecoGuardSaving = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/eco-guard/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch || {})
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore salvataggio configurazione Eco-Guard.');
+          return null;
+        }
+        this.ecoGuardStatus = json.data || this.ecoGuardStatus;
+        this.setFeedback('success', '✅ Configurazione Eco-Guard salvata.');
+        await this.loadEcoGuard({ force: true, silent: true });
+        return json.data;
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete salvataggio Eco-Guard.');
+        return null;
+      } finally {
+        this.ecoGuardSaving = false;
+      }
+    },
+
+    async restoreEcoGuardTarget({ domain, targetId, snoozeMinutes = 180 }) {
+      this.busyActionKey = `eg:restore:${domain}:${targetId}`;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/eco-guard/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ domain, targetId, snoozeMinutes })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore ripristino dispositivo.');
+          return null;
+        }
+        this.setFeedback('success', `🔄 Dispositivo "${targetId}" riattivato (snooze ${snoozeMinutes} min).`);
+        await this.loadEcoGuard({ force: true, silent: true });
+        return json.data;
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete ripristino Eco-Guard.');
+        return null;
+      } finally {
+        this.busyActionKey = null;
+      }
+    },
+
+    async recomputeEcoGuardTraining() {
+      this.busyActionKey = 'eg:recompute';
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/eco-guard/recompute', { method: 'POST' });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore ricalcolo profili Eco-Guard.');
+          return null;
+        }
+        this.setFeedback('success', '📊 Profili orari e raccomandazioni ROI ricalcolati.');
+        await this.loadEcoGuard({ force: true, silent: true });
+        return json.data;
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete ricalcolo Eco-Guard.');
+        return null;
+      } finally {
+        this.busyActionKey = null;
+      }
+    },
+
+    async runEcoGuardDryRun() {
+      this.ecoGuardSimulating = true;
+      this.clearFeedback();
+      try {
+        const res = await fetch('/api/eco-guard/evaluate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dryRun: true })
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          this.setFeedback('error', json?.error || 'Errore simulazione Eco-Guard.');
+          return null;
+        }
+        const actions = Array.isArray(json.data?.actions) ? json.data.actions : [];
+        const msg = actions.length > 0
+          ? `🧪 Simulazione Dry-Run: ${actions.length} azioni previste (nessun relè modificato).`
+          : '🧪 Simulazione Dry-Run: nessun intervento previsto al momento.';
+        this.setFeedback('info', msg);
+        await this.loadEcoGuard({ force: true, silent: true });
+        return json.data;
+      } catch (err) {
+        this.setFeedback('error', err?.message || 'Errore di rete simulazione Eco-Guard.');
+        return null;
+      } finally {
+        this.ecoGuardSimulating = false;
+      }
     },
 
     async controlWallbox(action, value = null) {

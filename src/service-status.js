@@ -345,6 +345,34 @@ function evaluateServicesSnapshot(modules = {}) {
     actionArea: 'admin'
   });
 
+  const egSvc = modules.ecoGuard;
+  const egSt = safeCall(() => egSvc?.getStatus?.(), null);
+  let egStatus = 'degraded';
+  let egDetail = 'Eco-Guard non inizializzato';
+  if (egSt) {
+    if (egSt.paused) {
+      egStatus = 'degraded';
+      egDetail = 'Modulo in pausa';
+    } else if (!egSt.enabled) {
+      egStatus = 'degraded';
+      egDetail = 'Motore antispreco disabilitato';
+    } else {
+      egStatus = 'operational';
+      const pct = egSt.training?.progressPct ?? 0;
+      const saved = Number(egSt.summary?.savedEur || 0).toFixed(2);
+      const lMode = egSt.lights?.mode || 'active';
+      egDetail = `Training ${pct}% · Luci ${lMode} · Risparmio €${saved}`;
+    }
+  }
+  services.push({
+    id: 'eco_guard',
+    category: 'lan',
+    name: 'Eco-Guard & Antispreco',
+    status: egStatus,
+    detail: egDetail,
+    actionArea: 'admin'
+  });
+
   const bthomeSvc = modules.shellyBthome;
   const bthomeSt = safeCall(() => bthomeSvc?.getStatus?.(), null);
   let bthomeStatus = 'degraded';

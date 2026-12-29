@@ -347,6 +347,7 @@ Object.assign(window.AdminManager.prototype, {
   renderEnergyPane(data) {
     const modOn = (id) => (typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled(id) : true);
     const loadSheddingMarkup = modOn('load_shedding') ? this.renderLoadSheddingPane(data) : '';
+    const ecoGuardMarkup = this.renderEcoGuardPane(data);
     const merossMarkup = modOn('meross_plugs') ? this.renderPlugsPane(data) : '';
     const shellyMarkup = modOn('shelly_energy') ? this.renderShellyGen3Pane(data) : '';
     const dolomitiEnabled = modOn('dolomiti_bills');
@@ -380,7 +381,68 @@ Object.assign(window.AdminManager.prototype, {
         </div>
       </div>
     ` : '';
-    return `<div class="space-y-5">${loadSheddingMarkup}${merossMarkup}${shellyMarkup}${dolomitiMarkup}</div>`;
+    return `<div class="space-y-5">${loadSheddingMarkup}${ecoGuardMarkup}${merossMarkup}${shellyMarkup}${dolomitiMarkup}</div>`;
+  },
+
+  renderEcoGuardPane() {
+    setTimeout(() => {
+      if (typeof window.loadEcoGuardAdminPanel === 'function') window.loadEcoGuardAdminPanel();
+    }, 0);
+    const enabled = typeof window.isModuleEnabled === 'function' ? window.isModuleEnabled('eco_guard') : true;
+    return `
+      <div data-admin-card="eco-guard" class="glass-card rounded-2xl p-6 border border-emerald-500/25 space-y-5 transition-all">
+        <div class="flex items-center justify-between flex-wrap gap-4 border-b border-slate-800 pb-4">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-2xl">
+              <i class="fa-solid fa-leaf"></i>
+            </div>
+            <div>
+              <h4 class="text-base font-bold text-white">Eco-Guard &amp; Antispreco</h4>
+              <p class="text-xs text-slate-400">Training 14gg prese smart, Cycle Guard e spegnimento luci dimenticate</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <label class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
+              <input id="eg-admin-master-toggle" type="checkbox" ${enabled ? 'checked' : ''} onchange="window.toggleEcoGuardMaster?.(this.checked)" class="accent-emerald-500" />
+              <span>Abilitato</span>
+            </label>
+            <button type="button" onclick="window.openEcoGuardTab?.()" class="px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-semibold">
+              Apri Eco-Guard &amp; Antispreco →
+            </button>
+          </div>
+        </div>
+        <div id="eg-admin-summary" class="text-xs text-slate-400">
+          ${enabled ? 'Caricamento stato Eco-Guard...' : 'Modulo disattivato: riattivalo con l\'interruttore sopra senza perdere i dati salvati su TiDB.'}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <label class="space-y-1">
+            <span class="text-slate-400">Giorni Training</span>
+            <select id="eg-admin-training-days" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white">
+              <option value="7">7 giorni</option>
+              <option value="14" selected>14 giorni</option>
+              <option value="30">30 giorni</option>
+            </select>
+          </label>
+          <label class="space-y-1">
+            <span class="text-slate-400">Soglia minima ROI (W)</span>
+            <input id="eg-admin-min-roi-w" type="number" step="0.5" value="1.5" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white" />
+          </label>
+          <label class="space-y-1">
+            <span class="text-slate-400">Modalità Luci</span>
+            <select id="eg-admin-lights-mode" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white">
+              <option value="active">Attivo</option>
+              <option value="dry_run">Dry-Run</option>
+              <option value="paused">Pausa</option>
+            </select>
+          </label>
+        </div>
+        <div class="flex justify-end">
+          <button type="button" onclick="window.saveEcoGuardAdminConfig?.()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+            <i class="fa-solid fa-floppy-disk mr-1"></i>Salva
+          </button>
+        </div>
+      </div>
+    `;
   },
 
   renderLoadSheddingPane() {
@@ -1820,5 +1882,79 @@ window.simulateLoadShedding = async function() {
     await window.loadLoadSheddingPanel();
   } catch (err) {
     if (typeof showToast === 'function') showToast(`Errore simulazione: ${err.message}`, 'error');
+  }
+};
+
+window.openEcoGuardTab = function() {
+  localStorage.setItem('energy_active_tab', 'ecoguard');
+  if (typeof switchArea === 'function') switchArea('energy');
+};
+
+window.toggleEcoGuardMaster = async function(enabled) {
+  try {
+    const res = await fetch('/api/system/modules/eco_guard/toggle', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: Boolean(enabled) })
+    });
+    const json = await res.json();
+    if (!res.ok || !json?.success) throw new Error(json?.error || 'Toggle fallito');
+    if (json.data) {
+      if (typeof window.homeData === 'object' && window.homeData !== null) {
+        window.homeData.modules = json.data;
+      }
+      window.applyModuleVisibilityToNav?.();
+      window.dispatchEvent(new CustomEvent('modules:changed', { detail: json.data }));
+    }
+    if (typeof showToast === 'function') {
+      showToast(enabled ? '✅ Eco-Guard abilitato' : '⏸️ Eco-Guard disabilitato (dati preservati su TiDB)', 'success');
+    }
+    await window.loadEcoGuardAdminPanel?.();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore toggle Eco-Guard: ${err.message}`, 'error');
+  }
+};
+
+window.loadEcoGuardAdminPanel = async function() {
+  const sumEl = document.getElementById('eg-admin-summary');
+  if (!sumEl) return;
+  try {
+    const res = await fetch('/api/eco-guard/status');
+    if (res.status === 503) {
+      sumEl.textContent = 'Modulo Eco-Guard in pausa o non inizializzato.';
+      return;
+    }
+    const json = await res.json();
+    if (!json?.success || !json.data) return;
+    const d = json.data;
+    const td = document.getElementById('eg-admin-training-days');
+    const mr = document.getElementById('eg-admin-min-roi-w');
+    const lm = document.getElementById('eg-admin-lights-mode');
+    if (td) td.value = String(d.config?.trainingDays || 14);
+    if (mr) mr.value = String(d.config?.minRoiStandbyW ?? 1.5);
+    if (lm) lm.value = d.config?.lights?.mode || 'active';
+    const pct = d.training?.progressPct ?? 0;
+    const saved = Number(d.summary?.savedEur || 0).toFixed(2);
+    sumEl.innerHTML = `Training: <strong class="text-white">${d.training?.daysObserved || 0}/${d.training?.trainingDays || 14} gg (${pct}%)</strong> · Luci: <strong class="text-emerald-300">${d.lights?.mode || 'active'}</strong> · Risparmio certificato: <strong class="text-emerald-400">€${saved}</strong>`;
+  } catch (_) {}
+};
+
+window.saveEcoGuardAdminConfig = async function() {
+  try {
+    const trainingDays = Number(document.getElementById('eg-admin-training-days')?.value || 14);
+    const minRoiStandbyW = Number(document.getElementById('eg-admin-min-roi-w')?.value ?? 1.5);
+    const lightsMode = document.getElementById('eg-admin-lights-mode')?.value || 'active';
+    const res = await fetch('/api/eco-guard/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trainingDays, minRoiStandbyW, lights: { mode: lightsMode } })
+    });
+    const json = await res.json();
+    if (!res.ok || !json?.success) throw new Error(json?.error || 'Salvataggio fallito');
+    if (typeof showToast === 'function') showToast('✅ Configurazione Eco-Guard salvata', 'success');
+    await window.loadEcoGuardAdminPanel();
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Errore salvataggio Eco-Guard: ${err.message}`, 'error');
   }
 };

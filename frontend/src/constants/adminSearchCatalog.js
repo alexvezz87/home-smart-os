@@ -253,6 +253,17 @@ export const ADMIN_SEARCH_CATALOG = [
     keywords: 'load shedding distacco contatore 3kw 6kw carichi priorità taglio automatico dry run nest'
   },
   {
+    id: 'eco-guard',
+    title: 'Eco-Guard & Antispreco',
+    subtitle: 'Training 14gg prese smart, cycle guard e spegnimento luci dimenticate',
+    tab: 'energy',
+    tabLabel: 'Energia',
+    moduleId: 'eco_guard',
+    targetSelector: '[data-admin-card="eco-guard"]',
+    icon: 'fa-leaf',
+    keywords: 'eco guard antispreco vampire standby prese luci hue training risparmio bolletta'
+  },
+  {
     id: 'shelly-gen3',
     title: 'Shelly Gen3 (RPC LAN)',
     subtitle: 'Presa Cappa Cucina (Pin #59) e carichi Shelly locali',

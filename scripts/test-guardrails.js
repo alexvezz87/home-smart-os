@@ -10428,7 +10428,7 @@ test('#244 Fase 1: ModuleRegistry, copertura 52 Pin, hot-toggle backend, AI, spa
 
   // 1. Catalogo e copertura integrale dei 52 Pin di spatialEngine.defaultPins
   assert.equal(MODULE_GROUPS.length, 8, 'Devono esistere 8 gruppi (Core + 7 domini)');
-  assert.equal(MODULES_CATALOG.length, 24, 'Devono esistere 24 moduli nel catalogo (incluso nessino_bridge #391)');
+  assert.equal(MODULES_CATALOG.length, 25, 'Devono esistere 25 moduli nel catalogo (incluso eco_guard #222)');
   const allDefaultPins = spatialEngine.defaultPins || spatialEngine.pins || [];
   assert.equal(allDefaultPins.length, 59, 'spatialEngine.defaultPins deve contenere 59 pin');
   for (const p of allDefaultPins) {
@@ -18317,5 +18317,456 @@ test('#391 GoogleSmartHome, SpatialEngine, ModuleRegistry & ServiceStatus confor
   });
   assert.equal(queryRes.payload.devices['nessino-bulb-1'].on, true);
   assert.equal(queryRes.payload.devices['nessino-master'].on, true);
+});
+
+test('#222 Parte 1: Eco-Guard backend (Ospiti Fidi, Frigo lock, Cycle Guard, TV/Ciabatta, LoadShedding veto, Warm-Start, Luci, Snooze 3h, #244, RU TiDB)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const { EcoGuardService, estimateLightPowerW } = require('../src/eco-guard');
+  const moduleRegistry = require('../src/module-registry');
+  const { evaluateServicesSnapshot } = require('../src/service-status');
+
+  // Helper mock factory
+  const createHarness = (overrides = {}) => {
+    let nowMs = overrides.initialNowMs || Date.parse('2026-12-15T01:00:00.000Z'); // 02:00 Europe/Rome (winter CET)
+    const dbWrites = [];
+    const dbStore = new Map(overrides.initialDb || []);
+    const db = {
+      async get(k) { return dbStore.has(k) ? JSON.parse(JSON.stringify(dbStore.get(k))) : null; },
+      async set(k, v) { dbWrites.push({ key: k, value: v }); dbStore.set(k, JSON.parse(JSON.stringify(v))); },
+      memoryElectricityHourly: overrides.hourlyRows || []
+    };
+
+    const emitter = new EventEmitter();
+    const bus = {
+      on: (e, fn) => emitter.on(e, fn),
+      off: (e, fn) => emitter.off(e, fn),
+      publish: (e, data) => emitter.emit(e, { event: e, data }),
+      emit: (e, p) => emitter.emit(e, p)
+    };
+
+    const plugStates = new Map([
+      ['Spina Frigo', { name: 'Spina Frigo', isOn: true, powerW: 65 }],
+      ['Presa Cappa Cucina', { id: 'cappa_cucina', name: 'Presa Cappa Cucina', isOn: true, powerW: 5 }],
+      ['Spina Dyson', { name: 'Spina Dyson', isOn: true, powerW: 15 }],
+      ['Spina lavatrice', { name: 'Spina lavatrice', isOn: true, powerW: 5 }],
+      ['Spina asciugatrice', { name: 'Spina asciugatrice', isOn: true, powerW: 5 }],
+      ['Presa lavastoviglie', { name: 'Presa lavastoviglie', isOn: true, powerW: 5 }],
+      ['Spina Forno', { name: 'Spina Forno', isOn: true, powerW: 4 }],
+      ['Presa cucina', { name: 'Presa cucina', isOn: true, powerW: 6 }],
+      ['Presa televisione', { name: 'Presa televisione', isOn: true, powerW: 10 }],
+      ['Ciabatta salotto', { name: 'Ciabatta salotto', isOn: true, powerW: 8 }],
+      ['Angolo lettura', { name: 'Angolo lettura', isOn: true, powerW: 7 }],
+      ['Presa Condizionatore Cameretta', { name: 'Presa Condizionatore Cameretta', isOn: true, powerW: 6 }]
+    ]);
+
+    const plugActions = [];
+    const merossEnergy = {
+      getCurrentTariffBand: () => 'F3',
+      getEffectiveTariffs: () => ({ F1: 0.30, F2: 0.25, F3: 0.20 }),
+      getStatus: () => ({ plugs: Array.from(plugStates.values()) }),
+      togglePlugByName: async (name, on) => {
+        plugActions.push({ source: 'meross', name, on, at: nowMs });
+        const cur = plugStates.get(name);
+        if (cur) cur.isOn = Boolean(on);
+      }
+    };
+    const shellyEnergy = {
+      getStatus: () => ({ devices: [plugStates.get('Presa Cappa Cucina')] }),
+      setSwitch: async (id, on) => {
+        plugActions.push({ source: 'shelly', id, on, at: nowMs });
+        const cur = plugStates.get('Presa Cappa Cucina');
+        if (cur) cur.isOn = Boolean(on);
+      }
+    };
+
+    const lightMap = new Map([
+      ['tv1', { id: 'tv1', name: 'TV 1', roomName: 'Salone', on: { on: false }, dimming: { brightness: 100 } }],
+      ['tv2', { id: 'tv2', name: 'TV 2', roomName: 'Salone', on: { on: false }, dimming: { brightness: 100 } }],
+      ['corr', { id: 'corr', name: 'Corridoio Luce', roomName: 'Corridoio', on: { on: false }, dimming: { brightness: 80 } }],
+      ['cuc', { id: 'cuc', name: 'Cucina Luce', roomName: 'Cucina', on: { on: false }, dimming: { brightness: 100 } }]
+    ]);
+    const lightActions = [];
+    const hueLocal = {
+      lightsById: lightMap,
+      motionSensor: { motion: false, motionChanged: null, lux: 40 },
+      setLightState: async (id, payload) => {
+        lightActions.push({ source: 'hue', id, payload, at: nowMs });
+        const l = lightMap.get(id);
+        if (l) l.on.on = Boolean(payload.on);
+      }
+    };
+
+    const presence = { anyHome: true, anyTrustedGuestHome: false, activeTrustedGuestNames: [] };
+    const iliadboxClient = { getPresenceState: () => ({ ...presence }) };
+    const securitySystem = { isTrustedGuestActive: () => false };
+    let lsState = 'nominal';
+    const loadShedding = { getStatus: () => ({ state: lsState }) };
+    const notifications = [];
+    const notifier = { send: async (n) => { notifications.push(n); return { sent: true }; } };
+
+    const svc = new EcoGuardService({
+      db,
+      eventBus: bus,
+      merossEnergy,
+      shellyEnergy,
+      hueLocal,
+      iliadboxClient,
+      securitySystem,
+      loadShedding,
+      notifier,
+      nowFn: () => nowMs
+    });
+
+    return {
+      svc, db, dbWrites, bus, plugStates, plugActions, lightMap, lightActions,
+      hueLocal, presence, notifications,
+      setNow: (ms) => { nowMs = ms; },
+      advanceMin: (m) => { nowMs += m * 60000; },
+      setLsState: (s) => { lsState = s; }
+    };
+  };
+
+  // 1. Occupancy inclusiva di Ospiti Fidi + ingresso riattiva autoOnOnHome
+  {
+    const h = createHarness();
+    await h.svc.init();
+    await h.svc.updateConfig({
+      plugs: {
+        'Presa cucina': { mode: 'active', autoOnOnHome: true },
+        'Ciabatta salotto': { mode: 'active', autoOnOnHome: false }
+      }
+    });
+    h.presence.anyHome = false;
+    h.presence.anyTrustedGuestHome = true;
+    h.presence.activeTrustedGuestNames = ['Ospite Fidato'];
+    assert.equal(h.svc.getEffectiveOccupancy().occupied, true, 'Ospite Fidato mantiene occupied=true');
+
+    // Simula transizione false -> true via ingresso Ospite Fidato
+    h.presence.anyTrustedGuestHome = false;
+    h.bus.publish('presence:changed', {});
+    assert.equal(h.svc._lastOccupied, false);
+
+    h.plugStates.get('Presa cucina').isOn = false;
+    h.plugStates.get('Ciabatta salotto').isOn = false;
+    h.presence.anyTrustedGuestHome = true;
+    h.bus.publish('presence:trusted_guest_wifi_changed', {});
+    await new Promise((r) => setImmediate(r));
+    assert.equal(h.plugStates.get('Presa cucina').isOn, true, 'Presa cucina riaccesa su ingresso Ospite Fidato');
+    assert.equal(h.plugStates.get('Ciabatta salotto').isOn, false, 'Ciabatta salotto (Solo Auto-OFF) NON riaccesa');
+    h.svc.stop();
+  }
+
+  // 2 & 3. Spina Frigo bloccata + Cappa Shelly & Spina Dyson protette di default
+  {
+    const h = createHarness();
+    await h.svc.init();
+    assert.equal(h.svc.config.plugs['Spina Frigo'].mode, 'excluded');
+    assert.equal(h.svc.config.plugs['Spina Frigo'].lockedAlwaysOn, true);
+    assert.equal(h.svc.config.plugs['Presa Cappa Cucina'].mode, 'excluded');
+    assert.equal(h.svc.config.plugs['Spina Dyson'].mode, 'excluded');
+
+    await h.svc.updateConfig({
+      plugs: { 'Spina Frigo': { mode: 'active', autoOffNight: true, autoOffAway: true } }
+    });
+    assert.equal(h.svc.config.plugs['Spina Frigo'].mode, 'excluded', 'Spina Frigo deve restare excluded');
+    assert.equal(h.svc.config.plugs['Spina Frigo'].lockedAlwaysOn, true, 'Spina Frigo resta lockedAlwaysOn');
+    h.svc.stop();
+  }
+
+  // 4. Cycle Guard lavastoviglie notturno (grazia 25 min)
+  {
+    const h = createHarness();
+    await h.svc.init();
+    await h.svc.updateConfig({
+      plugs: { 'Presa lavastoviglie': { mode: 'active', cycleGuard: true, cycleStartW: 60, cycleIdleW: 12, cycleEndGraceMinutes: 25 } }
+    });
+    const dw = h.plugStates.get('Presa lavastoviglie');
+    dw.powerW = 1800;
+    await h.svc.evaluateTick();
+    assert.equal(h.svc._plugRuntime.get('Presa lavastoviglie').cycleState, 'running');
+
+    dw.powerW = 5;
+    await h.svc.evaluateTick();
+    assert.equal(h.svc._plugRuntime.get('Presa lavastoviglie').cycleState, 'finishing');
+    assert.equal(dw.isOn, true, 'Non stacca appena scende sotto cycleIdleW');
+
+    h.advanceMin(20);
+    await h.svc.evaluateTick();
+    assert.equal(dw.isOn, true, 'Non stacca durante finestra grazia < 25 min');
+
+    h.advanceMin(6);
+    await h.svc.evaluateTick();
+    assert.equal(dw.isOn, false, 'Stacca dopo 25 min di grazia in fascia notturna');
+    h.svc.stop();
+  }
+
+  // 5 & 6. Presa TV Safe Cooldown + guardia TV 1/TV 2 + Ciabatta salotto Solo Auto-OFF
+  {
+    const h = createHarness({ initialNowMs: Date.parse('2026-12-15T19:00:00.000Z') }); // 20:00 CET (giorno/sera)
+    await h.svc.init();
+    await h.svc.updateConfig({
+      plugs: {
+        'Presa televisione': { mode: 'active', safeCooldownMinutes: 25, autoOffStandbyMinutes: 25, autoOnOnHome: false },
+        'Ciabatta salotto': { mode: 'active', autoOffStandbyMinutes: 40, autoOnOnHome: false }
+      }
+    });
+    h.lightMap.get('tv1').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(30);
+    await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Presa televisione').isOn, true, 'TV non stacca se luce TV 1 accesa');
+
+    h.lightMap.get('tv1').on.on = false;
+    h.advanceMin(30);
+    await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Presa televisione').isOn, false, 'TV stacca dopo cooldown con luci spente');
+
+    h.advanceMin(15);
+    await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Ciabatta salotto').isOn, false, 'Ciabatta salotto stacca dopo standby 40 min');
+    h.svc.stop();
+  }
+
+  // 7. Veto Load Shedding
+  {
+    const h = createHarness();
+    await h.svc.init();
+    await h.svc.updateConfig({ plugs: { 'Presa cucina': { mode: 'active', autoOnOnHome: true } } });
+    h.presence.anyHome = false;
+    h.bus.publish('presence:changed', {});
+    h.plugStates.get('Presa cucina').isOn = false;
+    h.setLsState('critical');
+    h.presence.anyHome = true;
+    h.bus.publish('presence:changed', {});
+    await new Promise((r) => setImmediate(r));
+    assert.equal(h.plugStates.get('Presa cucina').isOn, false, 'Load Shedding critical blocca Auto-ON');
+    h.svc.stop();
+  }
+
+  // 8. Warm-Start + Anti-self-censoring + Risparmio certificato
+  {
+    const hourlyRows = [
+      { device_name: 'Presa televisione', date_key: '2026-12-10', hour: 3, avg_power_w: 8.5, wh: 8.5 },
+      { device_name: 'Presa televisione', date_key: '2026-12-10', hour: 21, avg_power_w: 95, wh: 95 }
+    ];
+    const h = createHarness({ hourlyRows });
+    await h.svc.init();
+    assert.equal(h.svc.training.warmStartCompleted, true, 'warmStartCompleted marcato true');
+    assert.equal(h.svc.training.warmStarted, true, 'warmStart caricato da hourlyRows');
+    const pt = h.svc.training.plugs['Presa televisione'];
+    assert.equal(pt.baselineStandbyW, 8.5, 'baselineStandbyW appresa da warm-start');
+
+    const prevOffManual = pt.weekday[2].offManual;
+    h.plugStates.get('Presa televisione').isOn = false;
+    h.plugStates.get('Presa televisione').powerW = 0;
+    h.svc._plugRuntime.get('Presa televisione').lastOffByEcoGuardAt = Date.parse('2026-12-15T00:50:00.000Z');
+    h.svc.observeSample(Date.parse('2026-12-15T01:00:00.000Z'));
+    assert.equal(pt.weekday[2].offManual, prevOffManual, 'OFF_ECOGUARD non inquina i bucket');
+    assert.ok(pt.savedKwh > 0 && pt.savedEur > 0, 'OFF_ECOGUARD accumula risparmio certificato');
+    h.svc.stop();
+  }
+
+  // 9. Virtual Wattmeter luci + regole Away/Daytime/Night + notifica eco_restore + snooze 3h
+  {
+    assert.equal(estimateLightPowerW(false, 100, 9), 0.3);
+    assert.equal(estimateLightPowerW(true, 100, 9), 9.3);
+
+    const h = createHarness({ initialNowMs: Date.parse('2026-12-15T10:00:00.000Z') }); // 11:00 CET (daytime)
+    await h.svc.init();
+    h.lightMap.get('corr').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(31);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('corr').on.on, false, 'Luce corridoio spenta di giorno dopo 30 min');
+    const notif = h.notifications.find((n) => n.dedupKey === 'eco_guard:lights:hue:corr');
+    assert.ok(notif && notif.level === 'warning', 'Notifica warning inviata per luce spenta');
+    assert.ok(
+      notif.actionButtons?.some((b) => String(b.callback_data).startsWith('eco_restore:lights:')),
+      'Bottone Telegram eco_restore presente'
+    );
+
+    // Override manuale entro 15 min -> snooze 3h
+    h.lightMap.get('corr').on.on = true;
+    h.advanceMin(5);
+    h.svc.observeSample();
+    assert.ok(h.svc._lightRuntime.get('hue:corr').snoozeUntil > Date.parse('2026-12-15T12:00:00.000Z'));
+    h.svc.stop();
+  }
+
+  // 10. Pausa/Ripresa a caldo #244 + Registrazione module-registry / service-status
+  {
+    const mod = moduleRegistry.getModuleById('eco_guard');
+    assert.ok(mod && mod.group === 'energy' && mod.toggleable === true);
+    const snap = evaluateServicesSnapshot({
+      moduleRegistry,
+      ecoGuard: { getStatus: () => ({ paused: false, enabled: true, training: { progressPct: 50 }, summary: { savedEur: 1.2 }, lights: { mode: 'active' } }) }
+    });
+    assert.ok(snap.some((s) => s.id === 'eco_guard' && s.status === 'operational'));
+
+    const h = createHarness();
+    await h.svc.init();
+    h.svc.setModuleActive(false);
+    assert.equal(h.svc._paused, true);
+    assert.equal(h.svc._evalTimer, null);
+    h.svc.setModuleActive(true);
+    assert.equal(h.svc._paused, false);
+    assert.ok(h.svc._evalTimer !== null);
+    h.svc.stop();
+  }
+
+  // 11. Throttling RU TiDB Cloud (#381): 5+ tick a riposo / dryRun generano 0 scritture su db.set
+  {
+    const h = createHarness();
+    await h.svc.init();
+    h.dbWrites.length = 0; // azzera scrittura warm-start iniziale
+    const prevMinutes = h.svc.training.observedMinutes;
+    for (let i = 0; i < 6; i++) {
+      h.advanceMin(1);
+      await h.svc.evaluateTick({ dryRun: true });
+    }
+    assert.equal(h.dbWrites.length, 0, 'Dry-run e campionamento a riposo generano 0 scritture TiDB');
+    assert.equal(h.svc.training.observedMinutes, prevMinutes, 'evaluateTick({ dryRun: true }) non altera observedMinutes');
+    h.svc.stop();
+  }
+
+  // 12. server.js < 400 righe
+  const serverLines = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').split(/\r?\n/).length;
+  assert.ok(serverLines < 400, `server.js deve avere < 400 righe (attuali: ${serverLines})`);
+
+  // 13. Regressione Review: autoOnMorning alle 07:00 Europe/Rome
+  {
+    const h = createHarness({ initialNowMs: Date.parse('2026-12-15T01:00:00.000Z') }); // 02:00 CET
+    await h.svc.init();
+    await h.svc.updateConfig({
+      plugs: { 'Presa cucina': { mode: 'active', autoOffNight: true, autoOnMorning: true } }
+    });
+    await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Presa cucina').isOn, false, 'Presa cucina spenta di notte');
+    assert.ok(h.svc._plugRuntime.get('Presa cucina').lastOffByEcoGuardAt !== null);
+
+    // 07:00 Europe/Rome (06:00 UTC in inverno)
+    h.setNow(Date.parse('2026-12-15T06:00:00.000Z'));
+    const morningRes = await h.svc.evaluateTick();
+    assert.equal(h.plugStates.get('Presa cucina').isOn, true, 'Presa cucina riaccesa alle 07:00 con autoOnMorning');
+    assert.equal(h.svc._plugRuntime.get('Presa cucina').lastOffByEcoGuardAt, null, 'lastOffByEcoGuardAt azzerato');
+    assert.ok(morningRes.actions.some((a) => a.targetId === 'Presa cucina' && a.action === 'on'));
+    // Normalizzazione domain in getEvents()
+    assert.ok(h.svc.getEvents({ domain: 'plug' }).length > 0, 'getEvents normalizza plug -> plugs');
+    h.svc.stop();
+  }
+
+  // 14. Regressione Review: Warm-Start con queryElectricityHourly (hour_num / avg_w)
+  {
+    const dbStore = new Map();
+    const db = {
+      async get(k) { return dbStore.has(k) ? dbStore.get(k) : null; },
+      async set(k, v) { dbStore.set(k, JSON.parse(JSON.stringify(v))); },
+      async queryElectricityHourly() {
+        return [
+          { device_name: 'Ciabatta salotto', date_key: '2026-12-11', hour_num: 3, avg_w: 6.5, kwh: 0.0065 },
+          { device_name: 'Spina Freezer', date_key: '2026-12-11', hour_num: 19, avg_w: 4.0, kwh: 0.004 }
+        ];
+      }
+    };
+    const svc = new EcoGuardService({ db, nowFn: () => Date.parse('2026-12-15T01:00:00.000Z') });
+    await svc.init();
+    assert.equal(svc.training.warmStarted, true, 'warm-start via queryElectricityHourly');
+    assert.equal(svc.training.plugs['Ciabatta salotto'].baselineStandbyW, 6.5);
+    assert.equal(svc.training.plugs['Spina Forno'].baselineStandbyW, 4.0, 'alias Spina Freezer -> Spina Forno');
+    svc.stop();
+  }
+
+  // 15. Regressione Review: stanza luci Hue da groupsByName + alias Meross metricsByName + presa dry_run + restoreTarget normalizzato
+  {
+    const h = createHarness({ initialNowMs: Date.parse('2026-12-15T10:00:00.000Z') }); // 11:00 CET
+    await h.svc.init();
+    // Rimuove roomName diretto e testa risoluzione da groupsByName (type: 'Room')
+    const corrLight = h.lightMap.get('corr');
+    delete corrLight.roomName;
+    corrLight.on.on = true;
+    h.hueLocal.groupsByName = new Map([
+      ['zona_generica', { name: 'Casa', type: 'Zone', lights: ['corr'] }],
+      ['corridoio', { name: 'Corridoio', type: 'Room', lights: ['corr'] }]
+    ]);
+    await h.svc.evaluateTick();
+    const status = h.svc.getStatus();
+    assert.equal(status.lights.items.find((l) => l.rawId === 'corr').room, 'Corridoio', 'stanza risolta da groupsByName Room');
+
+    // Alias Meross metricsByName: Angolo lettura -> Angolo bar
+    h.svc.merossEnergy = {
+      ...h.svc.merossEnergy,
+      metricsByName: new Map([
+        ['Angolo bar', { isOn: true, powerW: 5.5 }],
+        ['Spina Freezer', { isOn: true, powerW: 2.0 }]
+      ])
+    };
+    assert.equal(h.svc._readPlugLiveState(h.svc.config.plugs['Angolo lettura']).powerW, 5.5, 'alias Angolo lettura -> Angolo bar');
+    assert.equal(h.svc._readPlugLiveState(h.svc.config.plugs['Spina Forno']).powerW, 2.0, 'alias Spina Forno -> Spina Freezer');
+
+    // Presa in mode: 'dry_run'
+    await h.svc.updateConfig({
+      plugs: { 'Angolo lettura': { mode: 'dry_run', autoOffNight: true, autoOffAway: true, autoOffStandbyMinutes: 1 } }
+    });
+    assert.equal(h.svc.getStatus().summary.dryRunPlugsCount, 1, 'dryRunPlugsCount conteggiato in summary');
+    h.dbWrites.length = 0;
+    h.advanceMin(5);
+    const drRes = await h.svc.evaluateTick();
+    assert.ok(drRes.actions.some((a) => a.targetId === 'Angolo lettura' && a.action === 'dry_run_off'));
+    assert.equal(h.dbWrites.length, 0, 'presa dry_run non scrive su TiDB');
+
+    // Normalizzazione restoreTarget('light' -> 'lights')
+    const restRes = await h.svc.restoreTarget({ domain: 'light', targetId: 'hue:corr', snoozeMinutes: 10, source: 'test' });
+    assert.equal(restRes.ok, true);
+    assert.equal(restRes.domain, 'lights');
+    h.svc.stop();
+  }
+});
+
+test('#222 Parte 2: EcoGuardTab.vue, EnergyView, energyStore, card Admin e adminSearchCatalog', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { pathToFileURL } = require('url');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. EnergyView.vue importa e monta EcoGuardTab, tab 'ecoguard' protetto da isModOn('eco_guard')
+  const energyViewSrc = fs.readFileSync(path.join(root, 'frontend/src/views/EnergyView.vue'), 'utf8');
+  assert.ok(energyViewSrc.includes("import EcoGuardTab from '../components/EcoGuardTab.vue'"), 'EnergyView deve importare EcoGuardTab');
+  assert.ok(energyViewSrc.includes("isModOn('eco_guard')"), 'Tab ecoguard protetto da isModOn(eco_guard)');
+  assert.ok(energyViewSrc.includes("id: 'ecoguard'"), 'Tab ecoguard definito in EnergyView');
+  assert.ok(energyViewSrc.includes('<EcoGuardTab'), 'EnergyView monta EcoGuardTab');
+
+  // 2. EcoGuardTab.vue: vincolo Docker (zero import ../../src/), KPI, grafico 24h, sezioni prese/luci, SSE cleanup
+  const tabSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EcoGuardTab.vue'), 'utf8');
+  assert.ok(!tabSrc.includes('../../src/'), 'EcoGuardTab.vue non deve importare nulla da ../../src/');
+  assert.ok(tabSrc.includes('Standby Live Prese'), 'KPI Standby Live Prese presente');
+  assert.ok(tabSrc.includes('Luci Accese Live'), 'KPI Luci Accese Live presente');
+  assert.ok(tabSrc.includes('Risparmio Certificato'), 'KPI Risparmio Certificato presente');
+  assert.ok(tabSrc.includes('Profilo Orario 24h'), 'Grafico Profilo Orario 24h presente');
+  assert.ok(tabSrc.includes('Feriali') && tabSrc.includes('Weekend'), 'Switch Feriali/Weekend presente');
+  assert.ok(tabSrc.includes('Illuminazione Antispreco'), 'Sezione Illuminazione Antispreco presente');
+  assert.ok(tabSrc.includes('Timeline Interventi'), 'Timeline Interventi presente');
+  assert.ok(tabSrc.includes("addEventListener('eco_guard:action'"), 'Listener SSE eco_guard:action registrato');
+  assert.ok(tabSrc.includes("addEventListener('eco_guard:state_changed'"), 'Listener SSE eco_guard:state_changed registrato');
+  assert.ok(tabSrc.includes("removeEventListener('eco_guard:action'"), 'Cleanup SSE eco_guard:action presente');
+  assert.ok(tabSrc.includes("removeEventListener('eco_guard:state_changed'"), 'Cleanup SSE eco_guard:state_changed presente');
+
+  // 3. energyStore.js integra /api/eco-guard/* e activeTab === 'ecoguard'
+  const storeSrc = fs.readFileSync(path.join(root, 'frontend/src/stores/energyStore.js'), 'utf8');
+  for (const ep of ['status', 'analytics', 'events', 'config', 'restore', 'recompute', 'evaluate']) {
+    assert.ok(storeSrc.includes(`/api/eco-guard/${ep}`), `energyStore integra /api/eco-guard/${ep}`);
+  }
+  assert.ok(storeSrc.includes("this.activeTab === 'ecoguard'"), "energyStore gestisce activeTab === 'ecoguard'");
+
+  // 4. Card Admin data-admin-card="eco-guard" + toggle master + adminSearchCatalog.js
+  const adminSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
+  assert.ok(adminSrc.includes('data-admin-card="eco-guard"'), 'Card data-admin-card="eco-guard" presente');
+  assert.ok(adminSrc.includes('/api/system/modules/eco_guard/toggle'), 'Interruttore Master chiama /api/system/modules/eco_guard/toggle');
+
+  const catalogUrl = pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href;
+  const { ADMIN_SEARCH_CATALOG } = await import(catalogUrl);
+  const entry = ADMIN_SEARCH_CATALOG.find((x) => x.id === 'eco-guard');
+  assert.ok(entry && entry.moduleId === 'eco_guard' && entry.tab === 'energy', 'Entry eco-guard registrata in adminSearchCatalog.js');
 });
 
