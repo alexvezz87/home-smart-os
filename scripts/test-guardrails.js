@@ -18762,7 +18762,7 @@ test('#222 Parte 2: EcoGuardTab.vue, EnergyView, energyStore, card Admin e admin
   // 4. Card Admin data-admin-card="eco-guard" + toggle master + adminSearchCatalog.js
   const adminSrc = fs.readFileSync(path.join(root, 'public/js/admin/admin-devices-ev.js'), 'utf8');
   assert.ok(adminSrc.includes('data-admin-card="eco-guard"'), 'Card data-admin-card="eco-guard" presente');
-  assert.ok(adminSrc.includes('/api/modules/eco_guard/toggle'), 'Interruttore Master chiama /api/modules/eco_guard/toggle');
+  assert.ok(adminSrc.includes('/api/system/modules/eco_guard/toggle'), 'Interruttore Master chiama /api/system/modules/eco_guard/toggle');
 
   const catalogUrl = pathToFileURL(path.join(root, 'frontend/src/constants/adminSearchCatalog.js')).href;
   const { ADMIN_SEARCH_CATALOG } = await import(catalogUrl);

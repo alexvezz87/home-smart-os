@@ -1892,13 +1892,21 @@ window.openEcoGuardTab = function() {
 
 window.toggleEcoGuardMaster = async function(enabled) {
   try {
-    const res = await fetch('/api/modules/eco_guard/toggle', {
+    const res = await fetch('/api/system/modules/eco_guard/toggle', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: Boolean(enabled) })
     });
     const json = await res.json();
     if (!res.ok || !json?.success) throw new Error(json?.error || 'Toggle fallito');
+    if (json.data) {
+      if (typeof window.homeData === 'object' && window.homeData !== null) {
+        window.homeData.modules = json.data;
+      }
+      window.applyModuleVisibilityToNav?.();
+      window.dispatchEvent(new CustomEvent('modules:changed', { detail: json.data }));
+    }
     if (typeof showToast === 'function') {
       showToast(enabled ? '✅ Eco-Guard abilitato' : '⏸️ Eco-Guard disabilitato (dati preservati su TiDB)', 'success');
     }

@@ -45,6 +45,10 @@ const summary = computed(() => status.value?.summary || {
 const occupancy = computed(() => status.value?.occupancy || {});
 const plugs = computed(() => (Array.isArray(status.value?.plugs) ? status.value.plugs : []));
 const lightsInfo = computed(() => status.value?.lights || { mode: 'active', totalW: 0, onCount: 0, items: [] });
+const activeOrSnoozedLights = computed(() => (
+  (Array.isArray(lightsInfo.value?.items) ? lightsInfo.value.items : [])
+    .filter((l) => l.isOn || l.snoozeUntil)
+));
 const lightsCfg = computed(() => status.value?.config?.lights || {
   mode: 'active',
   awayEnabled: true,
@@ -477,6 +481,23 @@ onUnmounted(() => {
         <div v-for="(mins, room) in lightsCfg.daytimeThresholdsMinutes" :key="room" class="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1">
           <div class="text-slate-300 truncate">{{ room }}</div>
           <input type="number" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono" :value="mins" @change="updateRoomDaytimeThreshold(room, $event.target.value)" />
+        </div>
+      </div>
+
+      <!-- Luci attualmente accese o in snooze -->
+      <div v-if="activeOrSnoozedLights.length > 0" class="pt-2 border-t border-slate-800 space-y-2 text-xs">
+        <div class="font-bold text-slate-300">Luci Accese / In Snooze ({{ activeOrSnoozedLights.length }})</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          <div v-for="l in activeOrSnoozedLights" :key="l.targetId" class="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-semibold text-white truncate">
+                {{ l.name }}
+                <span v-if="l.snoozeUntil" class="ml-1 px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[9px] font-bold">Snooze</span>
+              </div>
+              <div class="text-[10px] text-slate-400 truncate">{{ l.room }} · {{ l.isOn ? `${l.onMinutes || 0} min ON` : 'Spenta' }}</div>
+            </div>
+            <div class="font-mono text-[11px] text-amber-300 shrink-0">{{ Number(l.estimatedW || 0).toFixed(1) }} W</div>
+          </div>
         </div>
       </div>
 
