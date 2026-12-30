@@ -348,7 +348,7 @@ class ClimateOptimizer {
     this._haierEvalTimer = null;
   }
 
-  getScheduledProgramSetpoint(zoneIdOrName, nowMs = Date.now()) {
+  _getZoneScheduleSlots(zoneIdOrName) {
     const key = String(zoneIdOrName || '').trim().toLowerCase();
     if (!key) return null;
 
@@ -387,7 +387,12 @@ class ClimateOptimizer {
     }
 
     const schedule = programId ? SCHEDULES[programId] : null;
-    if (!schedule || schedule.length === 0) return null;
+    return (schedule && schedule.length > 0) ? schedule : null;
+  }
+
+  getScheduledProgramSetpoint(zoneIdOrName, nowMs = Date.now()) {
+    const schedule = this._getZoneScheduleSlots(zoneIdOrName);
+    if (!schedule) return null;
 
     const clk = getRomeClock(new Date(nowMs));
     const nowMin = clk.totalMinutes;
@@ -396,6 +401,31 @@ class ClimateOptimizer {
       if (nowMin >= slot.min) selected = slot.temp;
     }
     return selected;
+  }
+
+  isBoschPredictivePreheat(zoneIdOrName, setpointC, nowMs = Date.now(), windowMinutes = 90) {
+    const sp = Number(setpointC);
+    if (!Number.isFinite(sp)) return false;
+    const schedule = this._getZoneScheduleSlots(zoneIdOrName);
+    if (!schedule || schedule.length === 0) return false;
+
+    const currentScheduledC = this.getScheduledProgramSetpoint(zoneIdOrName, nowMs);
+    if (currentScheduledC === null || !Number.isFinite(currentScheduledC)) return false;
+    if (sp <= currentScheduledC + 0.25) return false;
+
+    const clk = getRomeClock(new Date(nowMs));
+    const nowMin = clk.totalMinutes;
+    let nextSlot = schedule.find((slot) => slot.min > nowMin);
+    let minutesUntilNext = nextSlot ? (nextSlot.min - nowMin) : null;
+    if (!nextSlot) {
+      nextSlot = schedule[0];
+      minutesUntilNext = (24 * 60 - nowMin) + nextSlot.min;
+    }
+
+    if (!nextSlot || !Number.isFinite(minutesUntilNext) || minutesUntilNext <= 0 || minutesUntilNext > windowMinutes) {
+      return false;
+    }
+    return nextSlot.temp > (currentScheduledC + 0.25) && Math.abs(sp - nextSlot.temp) < 0.25;
   }
 
   async _restoreZoneToScheduledSetpoint(zoneId, { reason = 'auto_restore', nowMs = Date.now(), force = false } = {}) {
@@ -1426,9 +1456,21 @@ class ClimateOptimizer {
       const isHybridStandbySp = isHybridManagedZone
         && Number.isFinite(Number(z.tempSetpoint))
         && Math.abs(Number(z.tempSetpoint) - 18.5) < 0.25;
+      const isBoschPreheatSp = Number.isFinite(Number(z.tempSetpoint))
+        && this.isBoschPredictivePreheat(z.id, Number(z.tempSetpoint), nowMs);
+      if (
+        tracked
+        && isBoschPreheatSp
+        && !isHybridStandbySp
+        && !hasActiveOrRecentWinPause
+        && !this.isManualOverrideActive(z.id, nowMs)
+      ) {
+        this.baselineByZone.delete(zIdStr);
+      }
       if (
         tracked
         && !isHybridStandbySp
+        && !isBoschPreheatSp
         && !hasActiveOrRecentWinPause
         && !isStalePreviousReading
         && Number.isFinite(Number(z.tempSetpoint))
@@ -1466,7 +1508,8 @@ class ClimateOptimizer {
         && Number.isFinite(Number(z.tempSetpoint))
       ) {
         const rawSp = Number(z.tempSetpoint);
-        const isUnscheduledHighSp = rawSp > maxComfort || (scheduledC !== null && rawSp >= (scheduledC + 2.0));
+        const isUnscheduledHighSp = rawSp > maxComfort
+          || (scheduledC !== null && rawSp >= (scheduledC + 2.0) && !isBoschPreheatSp);
         if (isUnscheduledHighSp) {
           if (rawSp > maxComfort && typeof this.evClimateHub?.setBoschZoneSetpoint === 'function') {
             await this.evClimateHub.setBoschZoneSetpoint(z.id, maxComfort).catch(() => {});
