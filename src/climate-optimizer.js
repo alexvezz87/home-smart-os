@@ -1077,13 +1077,22 @@ class ClimateOptimizer {
       ? Number(this.config.maxComfortTempC)
       : DEFAULT_MAX_COMFORT_TEMP_C;
 
-    // Priorità 2: Eco Assente (Fascia mite costante: 19.5°C Cameretta, 19.0°C altre zone)
+    // Priorità 2: Eco Assente (19.0°C Cameretta, 17.0°C Camera da letto / Bagno Cinzia, 18.0°C altre zone)
     if (!badge && this.config.enablePresenceTrim && context.allAway) {
-      const ecoFloor = nameLower.includes('cameretta') ? 19.5 : 19.0;
+      let ecoFloor = 18.0;
+      if (nameLower.includes('cameretta')) {
+        ecoFloor = 19.0;
+      } else if (
+        nameLower.includes('camera da letto')
+        || nameLower.includes('bagno cinzia')
+        || (!nameLower && (zoneIdStr === 'zn7' || zoneIdStr === 'zn4'))
+      ) {
+        ecoFloor = 17.0;
+      }
       proposed = Math.min(baseline, ecoFloor);
       if (proposed < baseline) {
         badge = 'eco_away';
-        reason = `Casa vuota (presenza Iliadbox assente): riduzione Eco mite a ${proposed}°C`;
+        reason = `Casa vuota (presenza Iliadbox assente): riduzione Eco a ${proposed}°C`;
       }
     }
 
@@ -1198,11 +1207,13 @@ class ClimateOptimizer {
     };
   }
 
-  applyBoilerCoalescing(pendingProposals = []) {
+  applyBoilerCoalescing(pendingProposals = [], nowMs = Date.now()) {
     if (!Array.isArray(pendingProposals) || pendingProposals.length === 0) return;
     const maxComfort = Number.isFinite(Number(this.config.maxComfortTempC))
       ? Number(this.config.maxComfortTempC)
       : DEFAULT_MAX_COMFORT_TEMP_C;
+    const clk = getRomeClock(new Date(nowMs));
+    const isDaytime = clk.totalMinutes >= (7 * 60 + 30) && clk.totalMinutes < (19 * 60 + 30);
 
     const strongList = [];
     const weakList = [];
@@ -1230,7 +1241,8 @@ class ClimateOptimizer {
       ) {
         const nl = String(z.name || '').toLowerCase();
         const isBagnoCinziaExcluded = this.config.enableBagnoCinziaEco !== false && nl.includes('bagno cinzia');
-        if (!nl.includes('bagno alex') && !isBagnoCinziaExcluded && (nl.includes('cameretta') || nl.includes('salone') || nl.includes('camera da letto') || nl.includes('cucina'))) {
+        const isCameraDayExcluded = isDaytime && (nl.includes('camera da letto') || (!nl && String(z.id || '').toLowerCase() === 'zn7'));
+        if (!nl.includes('bagno alex') && !isBagnoCinziaExcluded && !isCameraDayExcluded && (nl.includes('cameretta') || nl.includes('salone') || nl.includes('camera da letto') || nl.includes('cucina'))) {
           piggybackList.push(item);
         }
       }
@@ -1361,6 +1373,13 @@ class ClimateOptimizer {
         && Number(z.tempSetpoint) === Number(tracked.previousSetpoint)
         && (nowMs - (tracked.appliedAt || 0)) < 20 * 60 * 1000
       );
+      const scheduledC = this.getScheduledProgramSetpoint(z.id, nowMs);
+      const maxComfort = Number.isFinite(Number(this.config.maxComfortTempC))
+        ? Number(this.config.maxComfortTempC)
+        : DEFAULT_MAX_COMFORT_TEMP_C;
+      const overrideTtlMs = Number.isFinite(Number(this.config.comfortOverrideMinutes))
+        ? Math.round(Number(this.config.comfortOverrideMinutes)) * 60 * 1000
+        : 60 * 60 * 1000;
       if (
         tracked
         && !hasActiveOrRecentWinPause
@@ -1369,7 +1388,18 @@ class ClimateOptimizer {
         && Math.abs(Number(z.tempSetpoint) - tracked.lastAppliedTarget) >= 0.5
         && !this.isManualOverrideActive(z.id, nowMs)
       ) {
-        this.recordManualOverride(z.id, MANUAL_OVERRIDE_TTL_MS, nowMs);
+        const rawExternalSp = Number(z.tempSetpoint);
+        const shouldRestoreOnExpire = scheduledC !== null && rawExternalSp > (scheduledC + 0.25);
+        this.recordManualOverride(
+          z.id,
+          shouldRestoreOnExpire ? overrideTtlMs : MANUAL_OVERRIDE_TTL_MS,
+          nowMs,
+          { restoreOnExpire: shouldRestoreOnExpire, source: 'bosch_external' }
+        );
+        if (!dryRun && rawExternalSp > maxComfort && typeof this.evClimateHub?.setBoschZoneSetpoint === 'function') {
+          await this.evClimateHub.setBoschZoneSetpoint(z.id, maxComfort).catch(() => {});
+          z.tempSetpoint = maxComfort;
+        }
         this.baselineByZone.delete(zIdStr);
         eventBus.publish('climate:manual_override', {
           ts: nowMs,
@@ -1379,6 +1409,32 @@ class ClimateOptimizer {
           previousTemp: tracked.lastAppliedTarget,
           source: 'bosch_external'
         });
+      } else if (
+        !tracked
+        && !allAway
+        && !hasActiveOrRecentWinPause
+        && !this.isManualOverrideActive(z.id, nowMs)
+        && !this.overrideMetaByZone.has(zIdStr)
+        && !dryRun
+        && Number.isFinite(Number(z.tempSetpoint))
+      ) {
+        const rawSp = Number(z.tempSetpoint);
+        const isUnscheduledHighSp = rawSp > maxComfort || (scheduledC !== null && rawSp >= (scheduledC + 2.0));
+        if (isUnscheduledHighSp) {
+          if (rawSp > maxComfort && typeof this.evClimateHub?.setBoschZoneSetpoint === 'function') {
+            await this.evClimateHub.setBoschZoneSetpoint(z.id, maxComfort).catch(() => {});
+            z.tempSetpoint = maxComfort;
+          }
+          this.recordManualOverride(z.id, overrideTtlMs, nowMs, { restoreOnExpire: true, source: 'bosch_external' });
+          eventBus.publish('climate:manual_override', {
+            ts: nowMs,
+            zoneId: z.id,
+            room: z.name,
+            targetTemp: Number(z.tempSetpoint),
+            previousTemp: scheduledC,
+            source: 'bosch_external'
+          });
+        }
       }
 
       if (this.isManualOverrideActive(z.id, nowMs)) {
@@ -1427,6 +1483,7 @@ class ClimateOptimizer {
     if (this.config.enableHybridAc === true && !dryRun) {
       const otherStrongBoschRequests = (excludeZoneId) => {
         let count = 0;
+        const countedIds = new Set();
         for (const item of pendingProposals) {
           if (String(item.z.id) === String(excludeZoneId)) continue;
           if (!item.prop || item.prop.badge === 'window_pause') continue;
@@ -1434,7 +1491,19 @@ class ClimateOptimizer {
             ? Number(item.z.valvePosition)
             : (typeof item.z.valve?.position === 'number' ? Number(item.z.valve.position) : 0);
           const delta = item.prop.currentTemp !== null ? (item.prop.targetSetpoint - item.prop.currentTemp) : 0;
-          if (delta >= 0.5 || vPos >= 25) count += 1;
+          if (delta >= 0.5 || vPos >= 25) {
+            count += 1;
+            countedIds.add(String(item.z.id));
+          }
+        }
+        // Includi anche eventuali zone in override manuale la cui valvola sta effettivamente chiamando calore
+        for (const z of zones) {
+          const zId = String(z.id);
+          if (zId === String(excludeZoneId) || countedIds.has(zId)) continue;
+          const vPos = typeof z.valvePosition === 'number'
+            ? Number(z.valvePosition)
+            : (typeof z.valve?.position === 'number' ? Number(z.valve.position) : 0);
+          if (vPos >= 25) count += 1;
         }
         return count;
       };
@@ -1594,7 +1663,7 @@ class ClimateOptimizer {
       }
     }
 
-    this.applyBoilerCoalescing(pendingProposals);
+    this.applyBoilerCoalescing(pendingProposals, nowMs);
 
     const results = [];
     for (const { z, prop } of pendingProposals) {
