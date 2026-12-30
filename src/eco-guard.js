@@ -40,8 +40,32 @@ const DEFAULT_LIGHT_DAYTIME_THRESHOLDS = {
   'Camera da letto': 90,
   Ingresso: 90,
   Salone: 120,
-  Cameretta: 180
+  Cameretta: 90
 };
+
+const WEATHER_CACHE_TTL_MS = 60 * 60 * 1000;
+const CLIMATE_WEATHER_MAX_AGE_MS = 90 * 60 * 1000;
+const WEATHER_FETCH_TIMEOUT_MS = 4000;
+
+function extractHhMm(value) {
+  if (!value) return null;
+  const s = String(value).trim();
+  const isoMatch = /T(\d{2}:\d{2})/.exec(s);
+  if (isoMatch) return isoMatch[1];
+  const plainMatch = /^(\d{1,2}:\d{2})$/.exec(s);
+  if (plainMatch) {
+    const [h, m] = plainMatch[1].split(':');
+    return `${String(Number(h)).padStart(2, '0')}:${m}`;
+  }
+  return null;
+}
+
+function formatMinutesToHhMm(totalMinutes) {
+  const safe = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
 const DEFAULT_PLUG_CATALOG = [
   {
@@ -283,12 +307,18 @@ function createDefaultConfig() {
       awayDelayMinutes: 15,
       daytimeEnabled: true,
       daytimeWindow: { start: '09:00', end: '17:30' },
+      useSolarWeatherFilter: true,
+      solarMarginMinutes: 45,
+      maxDaytimeCloudCover: 70,
+      saloneTvActiveThresholdW: 30,
+      daytimeEnabledRooms: ['Cameretta'],
       useLuxFilter: true,
       minDaytimeLux: 15,
       daytimeThresholdsMinutes: { ...DEFAULT_LIGHT_DAYTIME_THRESHOLDS },
       nightEnabled: true,
       nightWindow: { start: '01:30', end: '06:30' },
-      nightMaxMinutes: 45,
+      nightEnabledRooms: ['Cameretta', 'Cucina'],
+      nightMaxMinutes: 60,
       protectedLights: [],
       wattOverrides: {},
       maxWDefaults: {
@@ -458,6 +488,12 @@ class EcoGuardService {
     this.notifier = deps.notifier || null;
     this.electricityHistory = deps.electricityHistory || defaultElectricityHistory;
     this.moduleRegistry = deps.moduleRegistry || null;
+    this.climateOptimizer = deps.climateOptimizer || null;
+    this.hueSyncBox = deps.hueSyncBox || null;
+    this._weatherFetchFn = typeof deps.weatherFetchFn === 'function' ? deps.weatherFetchFn : null;
+    this._cachedWeather = null;
+    this._cachedWeatherAt = 0;
+    this._weatherFetchInFlight = false;
     this.nowFn = typeof deps.nowFn === 'function' ? deps.nowFn : () => Date.now();
 
     this.config = createDefaultConfig();
@@ -663,6 +699,9 @@ class EcoGuardService {
     if (deps.notifier) this.notifier = deps.notifier;
     if (deps.electricityHistory) this.electricityHistory = deps.electricityHistory;
     if (deps.moduleRegistry) this.moduleRegistry = deps.moduleRegistry;
+    if (deps.climateOptimizer) this.climateOptimizer = deps.climateOptimizer;
+    if (deps.hueSyncBox) this.hueSyncBox = deps.hueSyncBox;
+    if (typeof deps.weatherFetchFn === 'function') this._weatherFetchFn = deps.weatherFetchFn;
     if (typeof deps.nowFn === 'function') this.nowFn = deps.nowFn;
 
     try {
@@ -869,6 +908,22 @@ class EcoGuardService {
         };
       }
       if (typeof l.useLuxFilter === 'boolean') this.config.lights.useLuxFilter = l.useLuxFilter;
+      if (typeof l.useSolarWeatherFilter === 'boolean') this.config.lights.useSolarWeatherFilter = l.useSolarWeatherFilter;
+      if (Number.isFinite(Number(l.solarMarginMinutes))) {
+        this.config.lights.solarMarginMinutes = Math.max(0, Math.min(180, Math.round(Number(l.solarMarginMinutes))));
+      }
+      if (Number.isFinite(Number(l.maxDaytimeCloudCover))) {
+        this.config.lights.maxDaytimeCloudCover = Math.max(0, Math.min(100, Math.round(Number(l.maxDaytimeCloudCover))));
+      }
+      if (Number.isFinite(Number(l.saloneTvActiveThresholdW)) && Number(l.saloneTvActiveThresholdW) >= 5) {
+        this.config.lights.saloneTvActiveThresholdW = Number(l.saloneTvActiveThresholdW);
+      }
+      if (Array.isArray(l.daytimeEnabledRooms)) {
+        this.config.lights.daytimeEnabledRooms = l.daytimeEnabledRooms.map((x) => String(x || '').trim()).filter(Boolean);
+      }
+      if (Array.isArray(l.nightEnabledRooms)) {
+        this.config.lights.nightEnabledRooms = l.nightEnabledRooms.map((x) => String(x || '').trim()).filter(Boolean);
+      }
       if (Number.isFinite(Number(l.minDaytimeLux)) && Number(l.minDaytimeLux) >= 0) {
         this.config.lights.minDaytimeLux = Number(l.minDaytimeLux);
       }
@@ -1370,6 +1425,191 @@ class EcoGuardService {
       return false;
     }
     return false;
+  }
+
+  _triggerBackgroundWeatherFetch() {
+    if (this._weatherFetchInFlight) return;
+    this._weatherFetchInFlight = true;
+    const lat = Number(process.env.HOME_LAT || 45.4642);
+    const lon = Number(process.env.HOME_LON || 9.1900);
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=cloud_cover,weather_code&daily=sunrise,sunset&forecast_days=1&timezone=Europe%2FRome`;
+
+    const run = async () => {
+      try {
+        let data = null;
+        if (this._weatherFetchFn) {
+          data = await this._weatherFetchFn(url);
+        } else if (typeof fetch === 'function') {
+          const controller = typeof AbortController === 'function' ? new AbortController() : null;
+          const timer = controller ? setTimeout(() => controller.abort(), WEATHER_FETCH_TIMEOUT_MS) : null;
+          if (timer && typeof timer.unref === 'function') timer.unref();
+          try {
+            const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+            if (res && res.ok) data = await res.json();
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
+        if (data && typeof data === 'object') {
+          const cloudCover = data.current?.cloud_cover ?? data.cloudCover ?? null;
+          const weatherCode = data.current?.weather_code ?? data.weatherCode ?? null;
+          const sunrise = (Array.isArray(data.daily?.sunrise) ? data.daily.sunrise[0] : data.sunrise) || null;
+          const sunset = (Array.isArray(data.daily?.sunset) ? data.daily.sunset[0] : data.sunset) || null;
+          this._cachedWeather = {
+            cloudCover: cloudCover !== null && Number.isFinite(Number(cloudCover)) ? Number(cloudCover) : null,
+            weatherCode: weatherCode !== null && Number.isFinite(Number(weatherCode)) ? Number(weatherCode) : null,
+            sunrise: extractHhMm(sunrise),
+            sunset: extractHhMm(sunset),
+            updatedAt: this._now()
+          };
+          this._cachedWeatherAt = this._now();
+        }
+      } catch (_) {
+        // Non-blocking fallback: keep previous cache or default window
+      } finally {
+        this._weatherFetchInFlight = false;
+      }
+    };
+    run().catch(() => {});
+  }
+
+  getDaylightContext(nowMs = this._now()) {
+    const lightsCfg = this.config.lights;
+    const parts = this._getRomeParts(nowMs);
+    const currentMinutes = parts.hour * 60 + parts.minute;
+    const marginMin = Math.max(0, Math.min(180, Number(lightsCfg.solarMarginMinutes ?? 45)));
+    const maxCloud = Math.max(0, Math.min(100, Number(lightsCfg.maxDaytimeCloudCover ?? 70)));
+
+    let weather = null;
+    let source = 'fallback_window';
+
+    const coSummary = this.climateOptimizer?.metrics?.weatherSummary || null;
+    if (coSummary && typeof coSummary === 'object') {
+      const updatedAt = coSummary.updatedAt != null ? Number(coSummary.updatedAt) : null;
+      const isFresh = updatedAt === null
+        ? (coSummary.sunrise != null || coSummary.sunset != null || coSummary.cloudCover != null || coSummary.weatherCode != null)
+        : (Number.isFinite(updatedAt) && (nowMs - updatedAt) < CLIMATE_WEATHER_MAX_AGE_MS);
+      if (isFresh) {
+        weather = coSummary;
+        source = 'climate_optimizer';
+      }
+    }
+
+    if (!weather && this._cachedWeather && (nowMs - this._cachedWeatherAt) < WEATHER_CACHE_TTL_MS) {
+      weather = this._cachedWeather;
+      source = 'eco_guard_cache';
+    }
+
+    if (!weather) {
+      this._triggerBackgroundWeatherFetch();
+    }
+
+    const sunrise = extractHhMm(weather?.sunrise);
+    const sunset = extractHhMm(weather?.sunset);
+    let effectiveStart = lightsCfg.daytimeWindow?.start || '09:00';
+    let effectiveEnd = lightsCfg.daytimeWindow?.end || '17:30';
+    let inSolarWindow = isMinutesInWindow(currentMinutes, effectiveStart, effectiveEnd);
+
+    if (sunrise && sunset) {
+      const srMin = parseTimeToMinutes(sunrise, 8 * 60);
+      const ssMin = parseTimeToMinutes(sunset, 18 * 60);
+      const effStartMin = Math.min(ssMin, srMin + marginMin);
+      const effEndMin = Math.max(effStartMin, ssMin - marginMin);
+      effectiveStart = formatMinutesToHhMm(effStartMin);
+      effectiveEnd = formatMinutesToHhMm(effEndMin);
+      inSolarWindow = effEndMin > effStartMin && currentMinutes >= effStartMin && currentMinutes < effEndMin;
+    }
+
+    const rawCloud = weather?.cloudCover;
+    const cloudCover = rawCloud !== null && rawCloud !== undefined && Number.isFinite(Number(rawCloud))
+      ? Number(rawCloud)
+      : null;
+    const rawCode = weather?.weatherCode;
+    const weatherCode = rawCode !== null && rawCode !== undefined && Number.isFinite(Number(rawCode))
+      ? Number(rawCode)
+      : null;
+
+    const weatherBright = !(
+      (cloudCover !== null && cloudCover >= maxCloud) ||
+      (weatherCode !== null && weatherCode >= 51)
+    );
+
+    const luxRaw = this.hueLocal?.motionSensor?.lux;
+    const luxOk = !lightsCfg.useLuxFilter || luxRaw === null || luxRaw === undefined || Number(luxRaw) >= Number(lightsCfg.minDaytimeLux ?? 15);
+
+    const useSolar = lightsCfg.useSolarWeatherFilter !== false;
+    let daylightAllowed = false;
+    let reason = 'ok';
+
+    if (useSolar) {
+      if (!inSolarWindow) {
+        reason = 'outside_solar_window';
+      } else if (!weatherBright) {
+        reason = 'cloudy_or_rain';
+      } else if (!luxOk) {
+        reason = 'low_lux';
+      } else {
+        daylightAllowed = true;
+        reason = 'ok';
+      }
+    } else {
+      const inFallback = isMinutesInWindow(currentMinutes, lightsCfg.daytimeWindow?.start || '09:00', lightsCfg.daytimeWindow?.end || '17:30');
+      if (!inFallback) {
+        reason = 'outside_solar_window';
+      } else if (!luxOk) {
+        reason = 'low_lux';
+      } else {
+        daylightAllowed = true;
+        reason = 'ok';
+      }
+    }
+
+    return {
+      sunrise,
+      sunset,
+      effectiveStart,
+      effectiveEnd,
+      cloudCover,
+      weatherCode,
+      sunny: weatherBright,
+      weatherBright,
+      inSolarWindow,
+      luxOk,
+      daylightAllowed,
+      reason,
+      source
+    };
+  }
+
+  getSaloneMediaGuard() {
+    let cinemaActive = false;
+    try {
+      cinemaActive = Boolean(this.hueSyncBox?.state?.syncActive || this.hueSyncBox?.getStatus?.()?.syncActive);
+    } catch (_) {}
+    const tvPlugCfg = this.config.plugs['Presa televisione'];
+    const tvPlugLive = tvPlugCfg ? this._readPlugLiveState(tvPlugCfg) : null;
+    const tvPowerW = Number(tvPlugLive?.powerW || 0);
+    const thresholdW = Number(this.config.lights.saloneTvActiveThresholdW ?? 30);
+    const tvActive = Boolean(tvPlugLive?.isOn && tvPowerW > thresholdW);
+    return {
+      cinemaActive,
+      tvActive,
+      tvPowerW: +tvPowerW.toFixed(1),
+      thresholdW,
+      active: cinemaActive || tvActive
+    };
+  }
+
+  _isLightInSaloneOrTv(light) {
+    const roomKey = normalizeNameKey(light?.room);
+    const nameKey = normalizeNameKey(light?.name);
+    return roomKey === 'salone' || nameKey === 'tv 1' || nameKey === 'tv 2';
+  }
+
+  _isRoomInList(roomName, list) {
+    if (!Array.isArray(list) || list.length === 0) return false;
+    const key = normalizeNameKey(roomName);
+    return list.some((r) => normalizeNameKey(r) === key);
   }
 
   _isLightProtected(light) {
@@ -1917,12 +2157,9 @@ class EcoGuardService {
       const awayLightMs = Number(lightsCfg.awayDelayMinutes ?? 15) * 60000;
       const isAwayLights = Boolean(lightsCfg.awayEnabled && !occ.occupied && this._lastAwaySince !== null && (nowMs - this._lastAwaySince) >= awayLightMs);
 
-      const inDaytime = Boolean(
-        lightsCfg.daytimeEnabled &&
-        isMinutesInWindow(currentMinutes, lightsCfg.daytimeWindow.start, lightsCfg.daytimeWindow.end)
-      );
-      const luxRaw = this.hueLocal?.motionSensor?.lux;
-      const luxOk = !lightsCfg.useLuxFilter || luxRaw === null || luxRaw === undefined || Number(luxRaw) >= Number(lightsCfg.minDaytimeLux ?? 15);
+      const daylightCtx = this.getDaylightContext(nowMs);
+      const saloneMediaGuard = this.getSaloneMediaGuard();
+      const inDaytime = Boolean(lightsCfg.daytimeEnabled && daylightCtx.daylightAllowed);
 
       const inNightLights = Boolean(
         lightsCfg.nightEnabled &&
@@ -1945,17 +2182,20 @@ class EcoGuardService {
         if (!rt || rt.snoozeUntil > nowMs) continue;
 
         const onMinutes = rt.onSince ? (nowMs - rt.onSince) / 60000 : 0;
+        const isSaloneOrTv = this._isLightInSaloneOrTv(light);
+        const dayRoomAllowed = this._isRoomInList(light.room, lightsCfg.daytimeEnabledRooms);
+        const nightRoomAllowed = this._isRoomInList(light.room, lightsCfg.nightEnabledRooms);
         let reason = null;
 
         if (isAwayLights) {
           reason = `Casa vuota da ${Math.round((nowMs - this._lastAwaySince) / 60000)} min`;
-        } else if (inDaytime && luxOk) {
-          const maxMins = Number(lightsCfg.daytimeThresholdsMinutes?.[light.room] ?? 120);
+        } else if (inDaytime && dayRoomAllowed && (!isSaloneOrTv || !saloneMediaGuard.active)) {
+          const maxMins = Number(lightsCfg.daytimeThresholdsMinutes?.[light.room] ?? 90);
           if (onMinutes >= maxMins) {
             reason = `Luce dimenticata di giorno in ${light.room} (${Math.round(onMinutes)} min)`;
           }
-        } else if (inNightLights && !corridorActive20m) {
-          const maxNight = Number(lightsCfg.nightMaxMinutes ?? 45);
+        } else if (inNightLights && !corridorActive20m && nightRoomAllowed && (!isSaloneOrTv || !saloneMediaGuard.active)) {
+          const maxNight = Number(lightsCfg.nightMaxMinutes ?? 60);
           if (onMinutes >= maxNight) {
             reason = `Luce dimenticata di notte in ${light.room} (${Math.round(onMinutes)} min)`;
           }
@@ -2151,6 +2391,8 @@ class EcoGuardService {
         totalW: lightsTotalW,
         onCount: lightsOnCount,
         estimated: true,
+        daylight: this.getDaylightContext(nowMs),
+        saloneMediaGuard: this.getSaloneMediaGuard(),
         items: lights
       },
       config: this.config

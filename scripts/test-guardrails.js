@@ -18574,7 +18574,20 @@ test('#222 Parte 1: Eco-Guard backend (Ospiti Fidi, Frigo lock, Cycle Guard, TV/
     assert.equal(estimateLightPowerW(true, 100, 9), 9.3);
 
     const h = createHarness({ initialNowMs: Date.parse('2026-12-15T10:00:00.000Z') }); // 11:00 CET (daytime)
-    await h.svc.init();
+    await h.svc.init({
+      climateOptimizer: {
+        metrics: {
+          weatherSummary: {
+            sunrise: '2026-12-15T07:55',
+            sunset: '2026-12-15T16:45',
+            cloudCover: 15,
+            weatherCode: 0,
+            updatedAt: Date.parse('2026-12-15T10:00:00.000Z')
+          }
+        }
+      }
+    });
+    await h.svc.updateConfig({ lights: { daytimeEnabledRooms: ['Corridoio', 'Cameretta'] } });
     h.lightMap.get('corr').on.on = true;
     await h.svc.evaluateTick();
     h.advanceMin(31);
@@ -18768,6 +18781,207 @@ test('#222 Parte 2: EcoGuardTab.vue, EnergyView, energyStore, card Admin e admin
   const { ADMIN_SEARCH_CATALOG } = await import(catalogUrl);
   const entry = ADMIN_SEARCH_CATALOG.find((x) => x.id === 'eco-guard');
   assert.ok(entry && entry.moduleId === 'eco_guard' && entry.tab === 'energy', 'Entry eco-guard registrata in adminSearchCatalog.js');
+});
+
+test('#398: Eco-Guard luci intelligente (alba/tramonto, meteo, guardia Cinema/TV Salone, filtri per stanza)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const { EcoGuardService } = require('../src/eco-guard');
+
+  const createHarness = ({ initialNowMs, weatherSummary = null, syncActive = false, tvPowerW = 10, tvIsOn = true, motion = false, anyHome = true } = {}) => {
+    let nowMs = initialNowMs;
+    const dbStore = new Map();
+    const db = {
+      async get(k) { return dbStore.has(k) ? JSON.parse(JSON.stringify(dbStore.get(k))) : null; },
+      async set(k, v) { dbStore.set(k, JSON.parse(JSON.stringify(v))); }
+    };
+    const emitter = new EventEmitter();
+    const bus = { on: (e, fn) => emitter.on(e, fn), off: (e, fn) => emitter.off(e, fn), publish: (e, d) => emitter.emit(e, { event: e, data: d }) };
+    const lightMap = new Map([
+      ['cam', { id: 'cam', name: 'Luce Cameretta', roomName: 'Cameretta', on: { on: false }, dimming: { brightness: 100 } }],
+      ['sal', { id: 'sal', name: 'Piantana divano', roomName: 'Salone', on: { on: false }, dimming: { brightness: 100 } }],
+      ['tv1', { id: 'tv1', name: 'TV 1', roomName: 'Salone', on: { on: false }, dimming: { brightness: 100 } }],
+      ['tv2', { id: 'tv2', name: 'TV 2', roomName: 'Salone', on: { on: false }, dimming: { brightness: 100 } }],
+      ['cuc', { id: 'cuc', name: 'Luce Cucina', roomName: 'Cucina', on: { on: false }, dimming: { brightness: 100 } }],
+      ['bed', { id: 'bed', name: 'Luce Camera', roomName: 'Camera da letto', on: { on: false }, dimming: { brightness: 100 } }],
+      ['corr', { id: 'corr', name: 'Luce Corridoio', roomName: 'Corridoio', on: { on: false }, dimming: { brightness: 100 } }]
+    ]);
+    const hueLocal = {
+      lightsById: lightMap,
+      motionSensor: { motion, motionChanged: null, lux: 40 },
+      setLightState: async (id, payload) => { const l = lightMap.get(id); if (l) l.on.on = Boolean(payload.on); }
+    };
+    const presence = { anyHome, anyTrustedGuestHome: false, activeTrustedGuestNames: [] };
+    const iliadboxClient = { getPresenceState: () => ({ ...presence }) };
+    const tvPlug = { name: 'Presa televisione', isOn: tvIsOn, powerW: tvPowerW };
+    const merossEnergy = { getStatus: () => ({ plugs: [tvPlug] }) };
+    const climateOptimizer = { metrics: { weatherSummary } };
+    const hueSyncBox = { state: { syncActive } };
+    const svc = new EcoGuardService({
+      db, eventBus: bus, hueLocal, iliadboxClient, merossEnergy, climateOptimizer, hueSyncBox,
+      nowFn: () => nowMs
+    });
+    return {
+      svc, lightMap, tvPlug, hueSyncBox, presence, climateOptimizer,
+      advanceMin: (m) => {
+        nowMs += m * 60000;
+        if (climateOptimizer.metrics.weatherSummary) {
+          climateOptimizer.metrics.weatherSummary.updatedAt = nowMs;
+        }
+      },
+      setNow: (ms) => { nowMs = ms; }
+    };
+  };
+
+  // 1. Giornata piovosa (weatherCode: 61) -> daylightAllowed=false, neanche Cameretta si spegne dopo 120m
+  {
+    const t = Date.parse('2026-12-30T11:00:00.000Z'); // 12:00 CET
+    const h = createHarness({
+      initialNowMs: t,
+      weatherSummary: { sunrise: '2026-12-30T07:55', sunset: '2026-12-30T16:45', cloudCover: 90, weatherCode: 61, updatedAt: t }
+    });
+    await h.svc.init();
+    assert.equal(h.svc.getDaylightContext().daylightAllowed, false);
+    assert.equal(h.svc.getDaylightContext().reason, 'cloudy_or_rain');
+    h.lightMap.get('cam').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(120);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('cam').on.on, true, 'Pioggia: Cameretta non viene spenta');
+    h.svc.stop();
+  }
+
+  // 2. Nuvolosa (cloudCover: 85) -> daylightAllowed=false
+  {
+    const t = Date.parse('2026-12-30T11:00:00.000Z');
+    const h = createHarness({
+      initialNowMs: t,
+      weatherSummary: { sunrise: '2026-12-30T07:55', sunset: '2026-12-30T16:45', cloudCover: 85, weatherCode: 3, updatedAt: t }
+    });
+    await h.svc.init();
+    assert.equal(h.svc.getDaylightContext().daylightAllowed, false);
+    assert.equal(h.svc.getDaylightContext().reason, 'cloudy_or_rain');
+    h.svc.stop();
+  }
+
+  // 3. Fuori finestra solare (16:15 CET con tramonto 16:45 e margine 45m -> fine 16:00)
+  {
+    const t = Date.parse('2026-12-30T15:15:00.000Z'); // 16:15 CET
+    const h = createHarness({
+      initialNowMs: t,
+      weatherSummary: { sunrise: '2026-12-30T07:55', sunset: '2026-12-30T16:45', cloudCover: 10, weatherCode: 0, updatedAt: t }
+    });
+    await h.svc.init();
+    const ctx = h.svc.getDaylightContext();
+    assert.equal(ctx.daylightAllowed, false);
+    assert.equal(ctx.reason, 'outside_solar_window');
+    assert.equal(ctx.effectiveStart, '08:40');
+    assert.equal(ctx.effectiveEnd, '16:00');
+    h.svc.stop();
+  }
+
+  // 4. Giornata serena (12:00 CET): Cameretta 95m spenta; Salone/Cucina/Camera/Corridoio 150m NON spente
+  {
+    const t = Date.parse('2026-12-30T11:00:00.000Z'); // 12:00 CET
+    const h = createHarness({
+      initialNowMs: t,
+      weatherSummary: { sunrise: '2026-12-30T07:55', sunset: '2026-12-30T16:45', cloudCover: 15, weatherCode: 0, updatedAt: t }
+    });
+    await h.svc.init();
+    h.lightMap.get('cam').on.on = true;
+    h.lightMap.get('sal').on.on = true;
+    h.lightMap.get('cuc').on.on = true;
+    h.lightMap.get('bed').on.on = true;
+    h.lightMap.get('corr').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(95);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('cam').on.on, false, 'Cameretta spenta dopo 95m in giornata serena');
+    h.advanceMin(55);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('sal').on.on, true, 'Salone escluso di default da daytimeEnabledRooms');
+    assert.equal(h.lightMap.get('cuc').on.on, true, 'Cucina esclusa di default da daytimeEnabledRooms');
+    assert.equal(h.lightMap.get('bed').on.on, true, 'Camera da letto esclusa di default da daytimeEnabledRooms');
+    assert.equal(h.lightMap.get('corr').on.on, true, 'Corridoio escluso di default da daytimeEnabledRooms');
+    h.svc.stop();
+  }
+
+  // 5. Guardia Cinema / TV Salone: anche con Salone abilitato, syncActive o TV > 30W proteggono TV 1/TV 2/Piantana
+  {
+    const t = Date.parse('2026-12-30T11:00:00.000Z');
+    const h = createHarness({
+      initialNowMs: t,
+      weatherSummary: { sunrise: '2026-12-30T07:55', sunset: '2026-12-30T16:45', cloudCover: 10, weatherCode: 0, updatedAt: t },
+      syncActive: true,
+      tvPowerW: 10
+    });
+    await h.svc.init();
+    await h.svc.updateConfig({ lights: { daytimeEnabledRooms: ['Salone', 'Cameretta'] } });
+    h.lightMap.get('sal').on.on = true;
+    h.lightMap.get('tv1').on.on = true;
+    h.lightMap.get('tv2').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(150);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('sal').on.on, true, 'SyncBox attivo protegge Piantana divano');
+    assert.equal(h.lightMap.get('tv1').on.on, true, 'SyncBox attivo protegge TV 1');
+    assert.equal(h.lightMap.get('tv2').on.on, true, 'SyncBox attivo protegge TV 2');
+
+    // Disattiva SyncBox ma alza Presa televisione a 65W
+    h.hueSyncBox.state.syncActive = false;
+    h.tvPlug.powerW = 65;
+    await h.svc.evaluateTick();
+    assert.equal(h.svc.getSaloneMediaGuard().tvActive, true);
+    assert.equal(h.lightMap.get('sal').on.on, true, 'TV 65W protegge Piantana divano');
+    assert.equal(h.lightMap.get('tv1').on.on, true, 'TV 65W protegge TV 1');
+    h.svc.stop();
+  }
+
+  // 6. Night Guard: ore 02:30 senza movimento -> Camera da letto 90m NON spenta, Cameretta 70m spenta
+  {
+    const t = Date.parse('2026-12-30T01:30:00.000Z'); // 02:30 CET
+    const h = createHarness({ initialNowMs: t });
+    await h.svc.init();
+    h.lightMap.get('bed').on.on = true;
+    h.lightMap.get('cam').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(70);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('cam').on.on, false, 'Cameretta spenta di notte dopo 70m');
+    h.advanceMin(20);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('bed').on.on, true, 'Camera da letto esclusa di default da nightEnabledRooms');
+    h.svc.stop();
+  }
+
+  // 7. Away (Casa Vuota 15m): spegne tutte le stanze inclusi Salone e Camera da letto
+  {
+    const t = Date.parse('2026-12-30T11:00:00.000Z');
+    const h = createHarness({ initialNowMs: t, anyHome: false });
+    await h.svc.init();
+    h.lightMap.get('sal').on.on = true;
+    h.lightMap.get('bed').on.on = true;
+    h.lightMap.get('cam').on.on = true;
+    await h.svc.evaluateTick();
+    h.advanceMin(16);
+    await h.svc.evaluateTick();
+    assert.equal(h.lightMap.get('sal').on.on, false, 'Away spegne Salone');
+    assert.equal(h.lightMap.get('bed').on.on, false, 'Away spegne Camera da letto');
+    assert.equal(h.lightMap.get('cam').on.on, false, 'Away spegne Cameretta');
+    h.svc.stop();
+  }
+
+  // 8. Verifica statica EcoGuardTab.vue e server.js intatto (396 righe)
+  const root = path.resolve(__dirname, '..');
+  const tabSrc = fs.readFileSync(path.join(root, 'frontend/src/components/EcoGuardTab.vue'), 'utf8');
+  assert.ok(!tabSrc.includes('../../src/'), 'EcoGuardTab.vue zero import ../../src/');
+  assert.ok(tabSrc.includes('Modalità Cinema / TV Attiva'), 'Badge Cinema/TV presente');
+  assert.ok(tabSrc.includes('daytimeEnabledRooms'), 'Controllo daytimeEnabledRooms presente');
+  assert.ok(tabSrc.includes('nightEnabledRooms'), 'Controllo nightEnabledRooms presente');
+  assert.ok(tabSrc.includes('maxDaytimeCloudCover') && tabSrc.includes('solarMarginMinutes'), 'Controlli nuvole/margine solare presenti');
+  const serverLines = fs.readFileSync(path.join(root, 'server.js'), 'utf8').split(/\r?\n/).length;
+  assert.ok(serverLines < 400, `server.js deve restare < 400 righe (attuali: ${serverLines})`);
 });
 
 test('#396 Auto-restore override esterni Bosch (22C->20.5C->17.5C), esclusione diurna Camera da letto da coalesce_boost ed eco_away 19/18/17C', async () => {
