@@ -216,6 +216,50 @@ async function updateLightsRule(patch) {
   await store.updateEcoGuardConfig({ lights: patch });
 }
 
+const daylightInfo = computed(() => lightsInfo.value?.daylight || null);
+const saloneMediaGuard = computed(() => lightsInfo.value?.saloneMediaGuard || {
+  cinemaActive: false,
+  tvActive: false,
+  tvPowerW: 0,
+  thresholdW: 30,
+  active: false
+});
+
+const daylightBadge = computed(() => {
+  const d = daylightInfo.value;
+  if (!d) return { label: 'Finestra fissa', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+  if (d.daylightAllowed) return { label: 'Luce naturale OK', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+  if (d.reason === 'cloudy_or_rain') return { label: 'Sospeso: giornata nuvolosa/piovosa', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+  if (d.reason === 'low_lux') return { label: 'Luce ambiente bassa', cls: 'bg-slate-800 text-amber-200 border-slate-700' };
+  return { label: 'Fuori fascia solare', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+});
+
+const ALL_NIGHT_ROOMS = ['Cameretta', 'Cucina', 'Camera da letto', 'Salone', 'Corridoio'];
+
+function isRoomEnabledInList(room, list) {
+  if (!Array.isArray(list)) return false;
+  const key = String(room || '').trim().toLowerCase();
+  return list.some((r) => String(r || '').trim().toLowerCase() === key);
+}
+
+async function toggleDaytimeRoom(room, checked) {
+  const current = Array.isArray(lightsCfg.value.daytimeEnabledRooms) ? [...lightsCfg.value.daytimeEnabledRooms] : [];
+  const key = String(room || '').trim().toLowerCase();
+  const next = checked
+    ? (isRoomEnabledInList(room, current) ? current : [...current, room])
+    : current.filter((r) => String(r || '').trim().toLowerCase() !== key);
+  await store.updateEcoGuardConfig({ lights: { daytimeEnabledRooms: next } });
+}
+
+async function toggleNightRoom(room, checked) {
+  const current = Array.isArray(lightsCfg.value.nightEnabledRooms) ? [...lightsCfg.value.nightEnabledRooms] : [];
+  const key = String(room || '').trim().toLowerCase();
+  const next = checked
+    ? (isRoomEnabledInList(room, current) ? current : [...current, room])
+    : current.filter((r) => String(r || '').trim().toLowerCase() !== key);
+  await store.updateEcoGuardConfig({ lights: { nightEnabledRooms: next } });
+}
+
 async function updateRoomDaytimeThreshold(room, value) {
   const mins = Math.max(5, Number(value) || 30);
   await store.updateEcoGuardConfig({ lights: { daytimeThresholdsMinutes: { [room]: mins } } });
@@ -438,6 +482,30 @@ onUnmounted(() => {
         <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-bold">Valori Stimati (Virtual Wattmeter)</span>
       </div>
 
+      <!-- Barra di Stato Live: Alba/Tramonto/Meteo + Guardia Cinema/TV Salone -->
+      <div class="flex flex-wrap items-center gap-2 text-[11px]">
+        <div class="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800">
+          <i class="fa-solid fa-sun text-amber-400"></i>
+          <template v-if="daylightInfo?.sunrise && daylightInfo?.sunset">
+            <span class="text-slate-300">Alba <strong class="text-white">{{ daylightInfo.sunrise }}</strong> · Tramonto <strong class="text-white">{{ daylightInfo.sunset }}</strong></span>
+            <span class="text-slate-500">|</span>
+            <span class="text-slate-400">Finestra: <strong class="text-slate-200">{{ daylightInfo.effectiveStart }}–{{ daylightInfo.effectiveEnd }}</strong></span>
+          </template>
+          <span v-else class="text-slate-400">Finestra: <strong class="text-slate-200">{{ daylightInfo?.effectiveStart || lightsCfg.daytimeWindow?.start }}–{{ daylightInfo?.effectiveEnd || lightsCfg.daytimeWindow?.end }}</strong></span>
+          <span v-if="daylightInfo?.cloudCover !== null && daylightInfo?.cloudCover !== undefined" class="text-slate-400">· Nuvole <strong class="text-slate-200">{{ daylightInfo.cloudCover }}%</strong></span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="daylightBadge.cls">{{ daylightBadge.label }}</span>
+        </div>
+
+        <div v-if="saloneMediaGuard.active" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-500/15 border border-purple-500/35 text-purple-200 font-semibold">
+          <span>🎬 Modalità Cinema / TV Attiva (Salone protetto)</span>
+          <span class="text-[10px] text-purple-300/90">
+            <template v-if="saloneMediaGuard.cinemaActive && saloneMediaGuard.tvActive">Cinema · TV {{ saloneMediaGuard.tvPowerW }}W</template>
+            <template v-else-if="saloneMediaGuard.cinemaActive">Cinema</template>
+            <template v-else>TV {{ saloneMediaGuard.tvPowerW }}W</template>
+          </span>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
         <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
           <div class="flex items-center justify-between">
@@ -448,7 +516,7 @@ onUnmounted(() => {
             Attesa (min):
             <input type="number" class="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white" :value="lightsCfg.awayDelayMinutes" @change="updateLightsRule({ awayDelayMinutes: Number($event.target.value) })" />
           </label>
-          <p class="text-[10px] text-slate-500">Guardia attiva: Ospiti Fidi + sensore movimento corridoio.</p>
+          <p class="text-[10px] text-slate-500">Guardia attiva: Ospiti Fidi + sensore movimento corridoio. Spegne tutte le stanze.</p>
         </div>
 
         <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2">
@@ -456,7 +524,20 @@ onUnmounted(() => {
             <span class="font-bold text-white">Dimenticate di Giorno</span>
             <input type="checkbox" :checked="lightsCfg.daytimeEnabled" @change="updateLightsRule({ daytimeEnabled: $event.target.checked })" />
           </div>
-          <div class="text-[11px] text-slate-400">Fascia: {{ lightsCfg.daytimeWindow?.start }} – {{ lightsCfg.daytimeWindow?.end }}</div>
+          <label class="flex items-center gap-2 text-slate-300 text-[11px]">
+            <input type="checkbox" :checked="lightsCfg.useSolarWeatherFilter !== false" @change="updateLightsRule({ useSolarWeatherFilter: $event.target.checked })" />
+            Usa Alba/Tramonto + Meteo reale
+          </label>
+          <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-400">
+            <label class="flex flex-col gap-0.5">
+              <span>Nuvole max (%)</span>
+              <input type="number" min="0" max="100" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono" :value="lightsCfg.maxDaytimeCloudCover ?? 70" @change="updateLightsRule({ maxDaytimeCloudCover: Number($event.target.value) })" />
+            </label>
+            <label class="flex flex-col gap-0.5">
+              <span>Margine solare (min)</span>
+              <input type="number" min="0" max="180" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono" :value="lightsCfg.solarMarginMinutes ?? 45" @change="updateLightsRule({ solarMarginMinutes: Number($event.target.value) })" />
+            </label>
+          </div>
           <label class="flex items-center gap-2 text-slate-300 text-[11px]">
             <input type="checkbox" :checked="lightsCfg.useLuxFilter" @change="updateLightsRule({ useLuxFilter: $event.target.checked })" />
             Filtro lux corridoio (≥ {{ lightsCfg.minDaytimeLux }} lux)
@@ -471,16 +552,31 @@ onUnmounted(() => {
           <div class="text-[11px] text-slate-400">Fascia: {{ lightsCfg.nightWindow?.start }} – {{ lightsCfg.nightWindow?.end }}</div>
           <label class="flex items-center gap-2 text-slate-400">
             Max ON (min):
-            <input type="number" class="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white" :value="lightsCfg.nightMaxMinutes" @change="updateLightsRule({ nightMaxMinutes: Number($event.target.value) })" />
+            <input type="number" class="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white" :value="lightsCfg.nightMaxMinutes ?? 60" @change="updateLightsRule({ nightMaxMinutes: Number($event.target.value) })" />
           </label>
+          <div class="pt-1 space-y-1">
+            <div class="text-[10px] text-slate-400 font-semibold">Stanze attive di notte:</div>
+            <div class="flex flex-wrap gap-1.5">
+              <label v-for="room in ALL_NIGHT_ROOMS" :key="room" class="flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] cursor-pointer transition" :class="isRoomEnabledInList(room, lightsCfg.nightEnabledRooms) ? 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200 font-semibold' : 'bg-slate-950/60 border-slate-800 text-slate-500'">
+                <input type="checkbox" class="accent-indigo-500" :checked="isRoomEnabledInList(room, lightsCfg.nightEnabledRooms)" @change="toggleNightRoom(room, $event.target.checked)" />
+                <span>{{ room }}</span>
+              </label>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Soglie per stanza -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
-        <div v-for="(mins, room) in lightsCfg.daytimeThresholdsMinutes" :key="room" class="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1">
-          <div class="text-slate-300 truncate">{{ room }}</div>
-          <input type="number" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono" :value="mins" @change="updateRoomDaytimeThreshold(room, $event.target.value)" />
+      <!-- Soglie & attivazione diurna per stanza -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold text-slate-400">Regola Diurna per Stanza (spunta per abilitare · minuti max ON)</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+          <div v-for="(mins, room) in lightsCfg.daytimeThresholdsMinutes" :key="room" class="p-2 rounded-lg border space-y-1 transition" :class="isRoomEnabledInList(room, lightsCfg.daytimeEnabledRooms) ? 'bg-emerald-500/10 border-emerald-500/35' : 'bg-slate-900/40 border-slate-800 opacity-60'">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" class="accent-emerald-500" :checked="isRoomEnabledInList(room, lightsCfg.daytimeEnabledRooms)" @change="toggleDaytimeRoom(room, $event.target.checked)" />
+              <span class="truncate" :class="isRoomEnabledInList(room, lightsCfg.daytimeEnabledRooms) ? 'text-white font-semibold' : 'text-slate-400'">{{ room }}</span>
+            </label>
+            <input type="number" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono" :value="mins" @change="updateRoomDaytimeThreshold(room, $event.target.value)" />
+          </div>
         </div>
       </div>
 
