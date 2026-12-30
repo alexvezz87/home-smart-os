@@ -19276,3 +19276,95 @@ test('#400 Staffetta ibrida Fase 2 non saltata se preceduta da baselineByZone (c
     haierAc.getStatus = origGetStatus;
   }
 });
+
+test('#402 Tolleranza pre-riscaldamento predittivo Bosch CT200 (90m) evita falsi override esterni ma mantiene guardie fuori fascia e >maxComfort', async () => {
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const origGetPresence = iliadboxClient.getPresenceState;
+
+  try {
+    iliadboxClient.getPresenceState = () => ({
+      lastUpdated: Date.now(),
+      anyHome: true,
+      alex: { status: 'home' },
+      cinzia: { status: 'home' }
+    });
+
+    const makeOpt = (getZones, onSet) => {
+      const opt = new ClimateOptimizer({
+        evClimateHub: {
+          getUnifiedStatus: () => ({
+            bosch: { connected: true, outdoorTemp: 1.0, flameOn: false, zones: getZones() }
+          }),
+          setBoschZoneSetpoint: async (zId, val) => {
+            onSet(zId, val);
+            return { success: true };
+          }
+        },
+        merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+      });
+      opt.persistState = async () => {};
+      opt.config.enabled = true;
+      opt.config.enableHybridAc = false;
+      opt.config.maxComfortTempC = 20.5;
+      opt.config.comfortOverrideMinutes = 60;
+      return opt;
+    };
+
+    // 1. Salone zn10 alle 06:36 con SP 20.0°C (84m prima dello slot 08:00 pg5) -> NON e override esterno, NON viene revertito alle 07:42
+    let zn10Sp = 20.0;
+    const opt1 = makeOpt(
+      () => [{ id: 'zn10', name: 'Salone', tempActual: 18.8, tempSetpoint: zn10Sp, valvePosition: 25 }],
+      (zId, val) => { if (zId === 'zn10') zn10Sp = val; }
+    );
+    const t0636 = Date.parse('2026-12-30T06:36:00+01:00');
+    assert.equal(opt1.isBoschPredictivePreheat('zn10', 20.0, t0636), true);
+    await opt1.evaluateNow({ reason: 'scheduled', nowMs: t0636 });
+    assert.equal(opt1.isManualOverrideActive('zn10', t0636 + 1000), false, 'Pre-riscaldamento Bosch 06:36 non deve creare override manuale');
+    await opt1.evaluateNow({ reason: 'scheduled', nowMs: t0636 + 66 * 60 * 1000 }); // 07:42
+    assert.equal(zn10Sp, 20.0, 'Alle 07:42 il Salone deve restare in pre-riscaldamento a 20.0°C');
+
+    // 2. Camera da letto zn7 alle 18:30 con SP 19.5°C (60m prima di 19:30 pg6) e baseline tracked obsoleta 17.5°C
+    let zn7Sp = 19.5;
+    const opt2 = makeOpt(
+      () => [{ id: 'zn7', name: 'Camera da letto', tempActual: 18.2, tempSetpoint: zn7Sp, valvePosition: 30 }],
+      (zId, val) => { if (zId === 'zn7') zn7Sp = val; }
+    );
+    const t1830 = Date.parse('2026-12-30T18:30:00+01:00');
+    opt2.baselineByZone.set('zn7', { originalSetpoint: 17.5, lastAppliedTarget: 17.5, previousSetpoint: 18.0, appliedAt: t1830 - 30 * 60 * 1000 });
+    assert.equal(opt2.isBoschPredictivePreheat('zn7', 19.5, t1830), true);
+    await opt2.evaluateNow({ reason: 'scheduled', nowMs: t1830 });
+    assert.equal(opt2.isManualOverrideActive('zn7', t1830 + 1000), false, 'Pre-riscaldamento serale zn7 non deve creare override manuale');
+    assert.equal(opt2.baselineByZone.has('zn7'), false, 'La baseline tracked obsoleta deve essere ripulita');
+
+    // 3. Salto fuori programma alle 02:00 (20.0°C, 6h prima di 08:00) -> ancora catturato e ripristinato a 17.5°C
+    let zn10NightSp = 20.0;
+    const opt3 = makeOpt(
+      () => [{ id: 'zn10', name: 'Salone', tempActual: 18.5, tempSetpoint: zn10NightSp, valvePosition: 40 }],
+      (zId, val) => { if (zId === 'zn10') zn10NightSp = val; }
+    );
+    const t0200 = Date.parse('2026-12-30T02:00:00+01:00');
+    assert.equal(opt3.isBoschPredictivePreheat('zn10', 20.0, t0200), false);
+    await opt3.evaluateNow({ reason: 'scheduled', nowMs: t0200 });
+    assert.equal(opt3.isManualOverrideActive('zn10', t0200 + 1000), true, 'Alle 02:00 deve essere rilevato come override esterno');
+    assert.equal(opt3.overrideMetaByZone.get('zn10')?.restoreOnExpire, true);
+    await opt3.evaluateNow({ reason: 'scheduled', nowMs: t0200 + 61 * 60 * 1000 });
+    assert.equal(zn10NightSp, 17.5, 'Dopo 61m deve tornare a 17.5°C');
+
+    // 4. Override alto 22.0°C durante finestra pre-riscaldamento 06:36 -> clampato a 20.5°C e ripristinato dopo 61m
+    let zn10HighSp = 22.0;
+    const opt4 = makeOpt(
+      () => [{ id: 'zn10', name: 'Salone', tempActual: 18.5, tempSetpoint: zn10HighSp, valvePosition: 80 }],
+      (zId, val) => { if (zId === 'zn10') zn10HighSp = val; }
+    );
+    assert.equal(opt4.isBoschPredictivePreheat('zn10', 22.0, t0636), false);
+    await opt4.evaluateNow({ reason: 'scheduled', nowMs: t0636 });
+    assert.equal(zn10HighSp, 20.5, '22.0°C alle 06:36 deve essere clampato a 20.5°C');
+    assert.equal(opt4.isManualOverrideActive('zn10', t0636 + 1000), true);
+    assert.equal(opt4.overrideMetaByZone.get('zn10')?.restoreOnExpire, true);
+    await opt4.evaluateNow({ reason: 'scheduled', nowMs: t0636 + 61 * 60 * 1000 });
+    assert.equal(zn10HighSp, 17.5, 'Override 22.0°C deve ripristinare il programma dopo 61m');
+  } finally {
+    iliadboxClient.getPresenceState = origGetPresence;
+  }
+});
