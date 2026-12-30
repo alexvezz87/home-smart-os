@@ -302,13 +302,13 @@ test('ClimateOptimizer: rampa graduale, finestra aperta, eco assente, solar trim
   assert.equal(win.paused, true);
   assert.equal(win.target, 15.0);
 
-  // 3. Eco Assente (allAway: true -> pavimento mite 19.0°C)
+  // 3. Eco Assente (allAway: true -> 18.0°C zone standard)
   const ecoProp = opt.evaluateZoneProposal(
-    { id: 'zn3', name: 'Cucina', tempActual: 20.5, tempSetpoint: 20.5 },
+    { id: 'zn9', name: 'Cucina', tempActual: 20.5, tempSetpoint: 20.5 },
     { nowMs: t0, allAway: true, weather: { sunny: false } }
   );
   assert.equal(ecoProp.badge, 'eco_away');
-  assert.equal(ecoProp.targetSetpoint, 19.0);
+  assert.equal(ecoProp.targetSetpoint, 18.0);
 
   // 4. Solar Trim su Salone alle 12:00 Europe/Rome (2026-11-14T11:00:00Z = 12:00 CET)
   const noonMs = Date.parse('2026-11-14T11:00:00Z');
@@ -10005,7 +10005,7 @@ test('#245 Clima ECO con Persona Fidata accreditata e zero rimbalzo al rientro r
     assert.equal(opt.getStatus().allAway, false);
     assert.ok(evalReasons.includes('trusted_guest_changed'));
     assert.notEqual(opt.zoneStates.zn10?.badge, 'eco_away');
-    assert.ok(boschSetpoint > 19.0, 'con Persona Fidata attiva deve risalire verso il comfort/baseline');
+    assert.ok(boschSetpoint > 18.0, 'con Persona Fidata attiva deve risalire verso il comfort/baseline');
 
     // 3. Revoca setTrustedGuest(false) a casa ancora vuota -> torna in eco_away
     await securitySystem.setTrustedGuest(false, { source: 'test-245-revoke' });
@@ -18033,4 +18033,116 @@ test('#389 LoadAnalyticsService & LoadAnalyticsTab: dailyProfile calendario + ba
   assert.ok(tabSrc.includes('dailyProfile'), 'tab deve leggere dailyProfile');
   assert.ok(tabSrc.includes("stack: 'events'"), 'barre impilate senza doppioni');
   assert.ok(tabSrc.includes("chartMode = 'hourly'"), 'toggle verso profilo orario 24h');
+});
+
+test('#396 Auto-restore override esterni Bosch (22C->20.5C->17.5C), esclusione diurna Camera da letto da coalesce_boost ed eco_away 19/18/17C', async () => {
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const origGetPresence = iliadboxClient.getPresenceState;
+
+  try {
+    iliadboxClient.getPresenceState = () => ({
+      lastUpdated: Date.now(),
+      anyHome: true,
+      alex: { status: 'home' },
+      cinzia: { status: 'home' }
+    });
+
+    // 1. Override esterno non tracciato 22.0°C su zn7 alle 15:18 -> clamp immediato a 20.5°C + auto-restore a 17.5°C dopo 60m
+    const boschCalls = [];
+    let zn7Sp = 22.0;
+    const optExt = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 2.0,
+            flameOn: false,
+            zones: [{ id: 'zn7', name: 'Camera da letto', tempActual: 18.0, tempSetpoint: zn7Sp, valvePosition: 90 }]
+          }
+        }),
+        setBoschZoneSetpoint: async (zId, val) => {
+          boschCalls.push({ zId, val });
+          if (zId === 'zn7') zn7Sp = val;
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    optExt.persistState = async () => {};
+    optExt.config.enabled = true;
+    optExt.config.enableHybridAc = false;
+    optExt.config.maxComfortTempC = 20.5;
+    optExt.config.comfortOverrideMinutes = 60;
+
+    const t1518 = Date.parse('2026-12-28T15:18:00+01:00');
+    await optExt.evaluateNow({ reason: 'scheduled', nowMs: t1518 });
+    assert.equal(zn7Sp, 20.5, 'Un override esterno a 22°C deve essere clampato subito a 20.5°C');
+    assert.equal(optExt.isManualOverrideActive('zn7', t1518 + 1000), true);
+    assert.equal(optExt.overrideMetaByZone.get('zn7')?.restoreOnExpire, true, 'Deve marcare restoreOnExpire=true');
+    assert.equal(optExt.overrideMetaByZone.get('zn7')?.source, 'bosch_external');
+
+    // Dopo 61 minuti -> sweep ripristina automaticamente zn7 a 17.5°C (programma pg6 diurno)
+    await optExt.evaluateNow({ reason: 'scheduled', nowMs: t1518 + 61 * 60 * 1000 });
+    assert.equal(zn7Sp, 17.5, 'Allo scadere dell\'ora zn7 deve tornare a 17.5°C');
+
+    // 1b. Override esterno con baseline tracked sopra programma -> restoreOnExpire=true
+    optExt.baselineByZone.set('zn10', { originalSetpoint: 20.0, lastAppliedTarget: 19.5, previousSetpoint: 20.0, appliedAt: t1518 - 30 * 60 * 1000 });
+    const optTracked = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 2.0,
+            flameOn: false,
+            zones: [{ id: 'zn10', name: 'Salone', tempActual: 19.0, tempSetpoint: 21.5, valvePosition: 40 }]
+          }
+        }),
+        setBoschZoneSetpoint: async () => ({ success: true })
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    optTracked.persistState = async () => {};
+    optTracked.config.enabled = true;
+    optTracked.config.enableHybridAc = false;
+    optTracked.baselineByZone.set('zn10', { originalSetpoint: 20.0, lastAppliedTarget: 19.5, previousSetpoint: 20.0, appliedAt: t1518 - 30 * 60 * 1000 });
+    await optTracked.evaluateNow({ reason: 'scheduled', nowMs: t1518 });
+    assert.equal(optTracked.overrideMetaByZone.get('zn10')?.restoreOnExpire, true);
+
+    // 2. Esclusione diurna Camera da letto (zn7) da coalesce_boost (07:30-19:30)
+    const t1400 = Date.parse('2026-12-28T14:00:00+01:00');
+    const pendingDay = [
+      { z: { id: 'zn9', name: 'Cucina', valvePosition: 45 }, prop: { currentTemp: 18.8, targetSetpoint: 20.0, currentSetpoint: 20.0, badge: null } },
+      { z: { id: 'zn7', name: 'Camera da letto', valvePosition: 0 }, prop: { currentTemp: 17.6, targetSetpoint: 17.5, currentSetpoint: 17.5, badge: null } },
+      { z: { id: 'zn10', name: 'Salone', valvePosition: 0 }, prop: { currentTemp: 20.1, targetSetpoint: 20.0, currentSetpoint: 20.0, badge: null } }
+    ];
+    optExt.applyBoilerCoalescing(pendingDay, t1400);
+    assert.notEqual(pendingDay[1].prop.badge, 'coalesce_boost', 'Di giorno Camera da letto deve essere esclusa da coalesce_boost');
+    assert.equal(pendingDay[2].prop.badge, 'coalesce_boost', 'Di giorno Salone puo ancora ricevere coalesce_boost');
+
+    const t2000 = Date.parse('2026-12-28T20:00:00+01:00');
+    const pendingEve = [
+      { z: { id: 'zn9', name: 'Cucina', valvePosition: 45 }, prop: { currentTemp: 18.8, targetSetpoint: 20.0, currentSetpoint: 20.0, badge: null } },
+      { z: { id: 'zn7', name: 'Camera da letto', valvePosition: 0 }, prop: { currentTemp: 19.6, targetSetpoint: 19.5, currentSetpoint: 19.5, badge: null } }
+    ];
+    optExt.applyBoilerCoalescing(pendingEve, t2000);
+    assert.equal(pendingEve[1].prop.badge, 'coalesce_boost', 'Di sera (20:00) Camera da letto puo ricevere coalesce_boost');
+
+    // 3. eco_away piu incisivo: Cameretta 19.0°C, Camera da letto / Bagno Cinzia 17.0°C, altre zone 18.0°C
+    const ctxAway = { nowMs: t1400, allAway: true, weather: { sunny: false } };
+    const pCam = optExt.evaluateZoneProposal({ id: 'zn3', name: 'Cameretta', tempActual: 19.5, tempSetpoint: 20.0 }, ctxAway);
+    const pSal = optExt.evaluateZoneProposal({ id: 'zn10', name: 'Salone', tempActual: 19.5, tempSetpoint: 20.0 }, ctxAway);
+    const pBed = optExt.evaluateZoneProposal({ id: 'zn7', name: 'Camera da letto', tempActual: 18.5, tempSetpoint: 18.5 }, ctxAway);
+    const pBc = optExt.evaluateZoneProposal({ id: 'zn4', name: 'Bagno Cinzia', tempActual: 18.5, tempSetpoint: 18.5 }, ctxAway);
+    assert.equal(pCam.targetSetpoint, 19.0, 'Rampa verso il basso scende subito a 19.0°C');
+    assert.equal(pSal.badge, 'eco_away');
+    const pCamDirect = optExt.evaluateZoneProposal({ id: 'zn3', name: 'Cameretta', tempActual: 19.5, tempSetpoint: 19.5 }, ctxAway);
+    const pSalDirect = optExt.evaluateZoneProposal({ id: 'zn10', name: 'Salone', tempActual: 19.5, tempSetpoint: 18.5 }, ctxAway);
+    assert.equal(pCamDirect.targetSetpoint, 19.0);
+    assert.equal(pSalDirect.targetSetpoint, 18.0);
+    assert.equal(pBed.targetSetpoint, 17.0);
+    assert.equal(pBc.targetSetpoint, 17.0);
+  } finally {
+    iliadboxClient.getPresenceState = origGetPresence;
+  }
 });
