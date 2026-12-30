@@ -656,6 +656,22 @@ class ClimateOptimizer {
       } catch (_) {}
     }
 
+    if (
+      entry.source === 'comfort_boost'
+      && activateRelay === true
+      && !relayActivated
+      && reason === 'timer'
+      && !this._isAllAway()
+      && !this.isManualOverrideActive(entry.zoneId, nowMs)
+      && !this.windowPauseByZone.has(String(entry.zoneId))
+    ) {
+      await this._restoreZoneToScheduledSetpoint(entry.zoneId, {
+        reason: 'comfort_boost_finish_restore',
+        nowMs,
+        force: true
+      }).catch(() => null);
+    }
+
     return { finished: true, unitId: cleanId, relayActivated, remainingMs, reason };
   }
 
@@ -895,10 +911,34 @@ class ClimateOptimizer {
       swing: 'vertical'
     });
 
+    const zoneKey = String(targetZoneId);
+    const prevTracked = this.baselineByZone.get(zoneKey);
+    const scheduledBefore = this.getScheduledProgramSetpoint(targetZoneId, nowMs);
+    const boschZones = this.evClimateHub?.getUnifiedStatus?.()?.bosch?.zones;
+    const foundZone = Array.isArray(boschZones)
+      ? boschZones.find((z) => String(z?.id) === zoneKey)
+      : null;
+    const currentZoneSp = foundZone && Number.isFinite(Number(foundZone.tempSetpoint))
+      ? Number(foundZone.tempSetpoint)
+      : null;
+    const originalSp = prevTracked?.originalSetpoint
+      ?? scheduledBefore
+      ?? currentZoneSp
+      ?? 20.0;
+
+    this.clearManualOverrides([zoneKey]);
+
     // Fase 1: valvola Bosch in attesa a 18.5°C SENZA manualOverride prematuro
     try {
       await this.evClimateHub?.setBoschZoneSetpoint?.(targetZoneId, 18.5);
     } catch (_) {}
+
+    this.baselineByZone.set(zoneKey, {
+      originalSetpoint: originalSp,
+      lastAppliedTarget: 18.5,
+      previousSetpoint: currentZoneSp ?? originalSp,
+      appliedAt: nowMs
+    });
 
     const boostTimer = setTimeout(() => {
       this._finishComfortBoostUnit(cleanId, { activateRelay: true, reason: 'timer' }).catch(() => {});
@@ -1380,8 +1420,15 @@ class ClimateOptimizer {
       const overrideTtlMs = Number.isFinite(Number(this.config.comfortOverrideMinutes))
         ? Math.round(Number(this.config.comfortOverrideMinutes)) * 60 * 1000
         : 60 * 60 * 1000;
+      const isHybridManagedZone = Array.from(this.hybridManagedUnits.values()).some(
+        (m) => String(m?.zoneId) === zIdStr
+      );
+      const isHybridStandbySp = isHybridManagedZone
+        && Number.isFinite(Number(z.tempSetpoint))
+        && Math.abs(Number(z.tempSetpoint) - 18.5) < 0.25;
       if (
         tracked
+        && !isHybridStandbySp
         && !hasActiveOrRecentWinPause
         && !isStalePreviousReading
         && Number.isFinite(Number(z.tempSetpoint))

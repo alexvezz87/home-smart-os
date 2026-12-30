@@ -19095,3 +19095,184 @@ test('#396 Auto-restore override esterni Bosch (22C->20.5C->17.5C), esclusione d
     iliadboxClient.getPresenceState = origGetPresence;
   }
 });
+
+test('#400 Staffetta ibrida Fase 2 non saltata se preceduta da baselineByZone (coalesce_defer), override genuino rispettato e fallback restore', async () => {
+  const { ClimateOptimizer } = require('../src/climate-optimizer');
+  const iliadboxClient = require('../src/iliadbox-client');
+  const haierAc = require('../src/haier-ac');
+  const origGetPresence = iliadboxClient.getPresenceState;
+  const origControlUnit = haierAc.controlUnit;
+  const origGetStatus = haierAc.getStatus;
+
+  try {
+    iliadboxClient.getPresenceState = () => ({
+      lastUpdated: Date.now(),
+      anyHome: true,
+      alex: { status: 'home' },
+      cinzia: { status: 'home' }
+    });
+    let saloneAcOn = false;
+    haierAc.controlUnit = async (_id, cmd) => {
+      if (cmd && typeof cmd.power === 'boolean') saloneAcOn = cmd.power;
+      return { success: true };
+    };
+    haierAc.getStatus = () => ({
+      units: [{ id: 'salone', online: true, isOn: saloneAcOn, mode: 'heat', targetTemperature: 23 }]
+    });
+
+    const t0 = Date.parse('2026-12-30T13:06:00+01:00');
+    const t1 = Date.parse('2026-12-30T13:09:00+01:00');
+
+    // 1. Regressione principale: coalesce_defer -> startHybridComfortBoost -> evaluateNow -> _finishComfortBoostUnit
+    let zn10Sp = 19.0;
+    const opt = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 3.8,
+            flameOn: false,
+            zones: [
+              { id: 'zn10', name: 'Salone', tempActual: 19.6, tempSetpoint: zn10Sp, valvePosition: 0 },
+              { id: 'zn9', name: 'Cucina', tempActual: 18.8, tempSetpoint: 19.5, valvePosition: 45 }
+            ]
+          }
+        }),
+        setBoschZoneSetpoint: async (zId, val) => {
+          if (zId === 'zn10') zn10Sp = val;
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    opt.persistState = async () => {};
+    opt.config.enabled = true;
+    opt.config.enableHybridAc = true;
+    opt.config.maxComfortTempC = 20.5;
+    opt.config.comfortOverrideMinutes = 60;
+    opt.baselineByZone.set('zn10', {
+      originalSetpoint: 20.0,
+      lastAppliedTarget: 19.0,
+      previousSetpoint: 19.5,
+      appliedAt: t0
+    });
+
+    await opt.startHybridComfortBoost('salone', {
+      room: 'Salone',
+      zoneId: 'zn10',
+      durationMinutes: 20,
+      targetBoschC: 21.5,
+      nowMs: t1,
+      totalWindowMinutes: 60
+    });
+    assert.equal(zn10Sp, 18.5, 'Fase 1 deve mettere Salone in attesa a 18.5°C');
+    assert.equal(opt.baselineByZone.get('zn10')?.originalSetpoint, 20.0, 'originalSetpoint pre-boost deve restare 20.0°C');
+    assert.equal(opt.baselineByZone.get('zn10')?.lastAppliedTarget, 18.5, 'lastAppliedTarget deve essere aggiornato a 18.5°C');
+
+    // Simula ciclo optimizer 9 minuti dopo mentre Haier e ON e Salone e a 18.5°C
+    await opt.evaluateNow({ reason: 'scheduled', nowMs: t1 + 9 * 60 * 1000 });
+    assert.equal(opt.isManualOverrideActive('zn10', t1 + 9 * 60 * 1000), false, 'Standby 18.5°C non deve essere scambiato per override manuale esterno');
+
+    // Scadenza timer 20m -> staffetta Fase 2 a 21.0°C
+    const fin = await opt._finishComfortBoostUnit('salone', {
+      activateRelay: true,
+      reason: 'timer',
+      nowMs: t1 + 20 * 60 * 1000
+    });
+    assert.equal(fin.relayActivated, true, 'Staffetta Fase 2 deve attivarsi');
+    assert.equal(zn10Sp, 21.0, 'Salone deve passare a 21.0°C in Fase 2');
+    assert.equal(opt.overrideMetaByZone.get('zn10')?.restoreOnExpire, true, 'Override Fase 2 deve ripristinarsi a fine finestra');
+
+    // Oltre i 60m -> auto-restore a 20.0°C (programma pg5)
+    await opt.evaluateNow({ reason: 'scheduled', nowMs: t1 + 61 * 60 * 1000 });
+    assert.equal(zn10Sp, 20.0, 'A fine finestra 60m Salone deve tornare al programma 20.0°C');
+
+    // 2. Override genuino dell'utente durante Fase 1 (22.0°C) viene rispettato
+    zn10Sp = 19.0;
+    const optExt = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 3.8,
+            flameOn: false,
+            zones: [{ id: 'zn10', name: 'Salone', tempActual: 19.6, tempSetpoint: zn10Sp, valvePosition: 0 }]
+          }
+        }),
+        setBoschZoneSetpoint: async (zId, val) => {
+          if (zId === 'zn10') zn10Sp = val;
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    optExt.persistState = async () => {};
+    optExt.config.enabled = true;
+    optExt.config.enableHybridAc = true;
+    optExt.config.maxComfortTempC = 20.5;
+    optExt.config.comfortOverrideMinutes = 60;
+
+    await optExt.startHybridComfortBoost('salone', {
+      room: 'Salone',
+      zoneId: 'zn10',
+      durationMinutes: 20,
+      targetBoschC: 21.5,
+      nowMs: t1,
+      totalWindowMinutes: 60
+    });
+    zn10Sp = 22.0; // utente alza davvero la valvola Bosch durante Fase 1
+    await optExt.evaluateNow({ reason: 'scheduled', nowMs: t1 + 5 * 60 * 1000 });
+    assert.equal(zn10Sp, 20.5, 'Override genuino a 22.0°C viene clampato a maxComfort 20.5°C');
+    assert.equal(optExt.isManualOverrideActive('zn10', t1 + 5 * 60 * 1000), true, 'Override genuino deve essere marcato attivo');
+    assert.equal(optExt.overrideMetaByZone.get('zn10')?.source, 'bosch_external');
+    const finExt = await optExt._finishComfortBoostUnit('salone', {
+      activateRelay: true,
+      reason: 'timer',
+      nowMs: t1 + 20 * 60 * 1000
+    });
+    assert.equal(finExt.relayActivated, false, 'Staffetta Fase 2 non deve sovrascrivere un override genuino');
+
+    // 3. Fallback restore se Fase 2 non puo attivarsi (remainingMs < 5m)
+    zn10Sp = 20.0;
+    const optFallback = new ClimateOptimizer({
+      evClimateHub: {
+        getUnifiedStatus: () => ({
+          bosch: {
+            connected: true,
+            outdoorTemp: 3.8,
+            flameOn: false,
+            zones: [{ id: 'zn10', name: 'Salone', tempActual: 19.6, tempSetpoint: zn10Sp, valvePosition: 0 }]
+          }
+        }),
+        setBoschZoneSetpoint: async (zId, val) => {
+          if (zId === 'zn10') zn10Sp = val;
+          return { success: true };
+        }
+      },
+      merossEnergy: { getStatus: () => ({ totalPowerW: 300, plugs: [] }) }
+    });
+    optFallback.persistState = async () => {};
+    optFallback.config.enabled = true;
+    optFallback.config.enableHybridAc = true;
+    await optFallback.startHybridComfortBoost('salone', {
+      room: 'Salone',
+      zoneId: 'zn10',
+      durationMinutes: 20,
+      targetBoschC: 21.5,
+      nowMs: t1,
+      totalWindowMinutes: 60
+    });
+    assert.equal(zn10Sp, 18.5);
+    const finLate = await optFallback._finishComfortBoostUnit('salone', {
+      activateRelay: true,
+      reason: 'timer',
+      nowMs: t1 + 58 * 60 * 1000
+    });
+    assert.equal(finLate.relayActivated, false, 'Con <5m residui la staffetta non deve attivarsi');
+    assert.equal(zn10Sp, 20.0, 'Se la staffetta e saltata la zona deve tornare al programma 20.0°C e non restare a 18.5°C');
+  } finally {
+    iliadboxClient.getPresenceState = origGetPresence;
+    haierAc.controlUnit = origControlUnit;
+    haierAc.getStatus = origGetStatus;
+  }
+});
