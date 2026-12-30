@@ -125,6 +125,11 @@
     - **Sovraccarichi rapidi & telemetria stale**: la 3ª fascia `emergency` (`>= 5300 W` o `mainBreakerShedW + 1400 W`) interviene in `10s`, mentre la guardia anti-blackout in `LoadSheddingService` ritorna `outage_guard_hold` non appena `powerWatchdog` segnala `consecutiveFailures >= 1` o `status === 'outage'`, evitando stacchi inutili su dati congelati.
     - **Shelly Gen3 dopo ripristino tensione**: le prese con `restoreAfterOutage: true` configurano automaticamente `Switch.SetConfig` (`initial_state: "on"`) al primo polling online e vengono riaccese da `restoreDevicesAfterOutage()` all'evento `power:restored`.
 
+18. **Staffetta ibrida Fase 2 saltata dopo `coalesce_defer` / `baselineByZone` attiva (`#400`)**:
+    - **Sintomo**: lanciando *"Ho freddo"* subito dopo un intervento `coalesce_defer` (o altra regolazione tracciata in `baselineByZone`), il condizionatore Haier si spegne correttamente allo scadere dei 20 minuti ma la termovalvola Bosch non passa alla Fase 2 (`21.0°C`) restando in attesa a `18.5°C`.
+    - **Causa**: `startHybridComfortBoost()` abbassava la valvola a `18.5°C` senza aggiornare `baselineByZone`, così il ciclo successivo di `evaluateNow()` scambiava il proprio `18.5°C` per un override manuale esterno (`bosch_external`, 30m).
+    - **Soluzione (`#400`)**: `startHybridComfortBoost()` ora preserva `originalSetpoint`, ripulisce eventuali override pregressi sulla zona e aggiorna `baselineByZone` (`lastAppliedTarget: 18.5`); `evaluateNow()` esclude lo standby `18.5°C` delle zone gestite da `hybridManagedUnits` dal rilevamento `bosch_external` (mantenendo però attivi i veri override esterni come `22°C`); `_finishComfortBoostUnit()` applica un fallback `_restoreZoneToScheduledSetpoint()` se la staffetta Fase 2 viene saltata per scadenza finestra.
+
 
 
 
