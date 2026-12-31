@@ -150,8 +150,8 @@ class SpatialEngine {
         category: 'sensor',
         vendor: 'Philips Hue Motion & Temp',
         googleName: 'Sensore corridoio',
-        x: 44.2,
-        y: 26.2,
+        x: 43.4,
+        y: 24.2,
         nearbyPins: [9, 6, 10, 14]
       },
       {
@@ -162,8 +162,8 @@ class SpatialEngine {
         category: 'light',
         vendor: 'Philips Hue',
         hueNames: ['Corridoio letto'],
-        x: 42.4,
-        y: 32.0,
+        x: 43.6,
+        y: 30.5,
         lightRadius: 11,
         lightColor: '#fef08a',
         nearbyPins: [8, 7, 14, 15]
@@ -234,8 +234,8 @@ class SpatialEngine {
         category: 'light',
         vendor: 'Philips Hue',
         hueNames: ['Corridoio studio'],
-        x: 56.4,
-        y: 36.8,
+        x: 55.6,
+        y: 38.1,
         lightRadius: 11,
         lightColor: '#fef08a',
         nearbyPins: [9, 12, 13, 15]
@@ -613,8 +613,8 @@ class SpatialEngine {
         vendor: 'Bosch Radiator Thermostat',
         boschName: 'Corridoio 2',
         zoneId: 'zn2',
-        x: 44.0,
-        y: 32.0,
+        x: 50.0,
+        y: 34.6,
         nearbyPins: [14, 13]
       },
       {
@@ -998,6 +998,10 @@ class SpatialEngine {
    */
   normalizePinsRooms() {
     const LEGACY_PIN_COORDS_MIGRATION = [
+      { pin: 8, oldX: 44.2, oldY: 26.2, x: 43.4, y: 24.2, room: 'Corridoio' },
+      { pin: 9, oldX: 42.4, oldY: 32.0, x: 43.6, y: 30.5, room: 'Corridoio' },
+      { pin: 14, oldX: 56.4, oldY: 36.8, x: 55.6, y: 38.1, room: 'Corridoio' },
+      { pin: 41, oldX: 44.0, oldY: 32.0, x: 50.0, y: 34.6, room: 'Corridoio' },
       { pin: 16, oldX: 43.2, oldY: 51.5, x: 46.6, y: 50.8, room: 'Ingresso' },
       { pin: 17, oldX: 47.4, oldY: 54.4, x: 49.5, y: 50.6, room: 'Ingresso' },
       { pin: 40, oldX: 51.9, oldY: 53.5, x: 50.4, y: 50.6, room: 'Ingresso' },

@@ -90,7 +90,7 @@ export const ROOMS_3D_DEFS = [
   {
     id: 'Corridoio',
     shortLabel: 'Corridoio',
-    floorType: 'parquet',
+    floorType: 'tile',
     interactive: true,
     isPertinence: false,
     vertices: [[390, 320], [492, 320], [492, 455], [600, 455], [600, 592], [538, 592], [538, 518], [452, 518], [452, 665], [390, 665]],
