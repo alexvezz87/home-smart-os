@@ -289,7 +289,8 @@ function buildOpalPlafoniera(parent, svgX, svgY, pin, fallbackHex, distance) {
     color: 0xffffff,
     emissive: isOn ? new THREE.Color(colHex) : new THREE.Color(0x000000),
     emissiveIntensity: isOn ? (0.85 + bri * 1.15) : 0,
-    roughness: 0.32
+    roughness: 0.32,
+    side: THREE.DoubleSide
   });
   const glassMesh = new THREE.Mesh(glassGeom, glassMat);
   glassMesh.position.y = 127.6;
@@ -524,14 +525,17 @@ export function buildCorridor3DScene(pins = [], opts = {}) {
     const lowerCladding = new THREE.Mesh(lowGeom, darkWoodMat);
     root.add(lowerCladding);
 
-    // Stipiti bassi
-    addBox(root, 3.2, FULL_LOW_H, 5.2, -len / 2 + 1.6, FULL_LOW_H / 2, 0, darkWoodMat, false);
-    addBox(root, 3.2, FULL_LOW_H, 5.2, len / 2 - 1.6, FULL_LOW_H / 2, 0, darkWoodMat, false);
-    // Maniglia argento
-    addBox(root, 6.2, 1.8, 2.2, len / 2 - 9, 49, 2.2, silverMat, false);
+    // Stipiti bassi (solo fino a CUT_LOW_H per evitare residui su Smart Cutaway)
+    addBox(root, 3.2, CUT_LOW_H, 5.2, -len / 2 + 1.6, CUT_LOW_H / 2, 0, darkWoodMat, false);
+    addBox(root, 3.2, CUT_LOW_H, 5.2, len / 2 - 1.6, CUT_LOW_H / 2, 0, darkWoodMat, false);
 
-    // Parte alta + sopraluce satinato
+    // Parte alta + sopraluce satinato + porzione intermedia stipiti e maniglia
     const upperGroup = new THREE.Group();
+    const midJambH = FULL_LOW_H - CUT_LOW_H;
+    addBox(upperGroup, 3.2, midJambH, 5.2, -len / 2 + 1.6, CUT_LOW_H + midJambH / 2, 0, darkWoodMat, false);
+    addBox(upperGroup, 3.2, midJambH, 5.2, len / 2 - 1.6, CUT_LOW_H + midJambH / 2, 0, darkWoodMat, false);
+    // Maniglia argento (nascosta con cutaway così non fluttua a mezz'aria)
+    addBox(upperGroup, 6.2, 1.8, 2.2, len / 2 - 9, 49, 2.2, silverMat, false);
     addBox(upperGroup, len - 4, 34, 2.8, 0, FULL_LOW_H + 17, 0, darkWoodMat, false);
     addBox(upperGroup, 3.2, 60, 5.2, -len / 2 + 1.6, FULL_LOW_H + 30, 0, darkWoodMat, false);
     addBox(upperGroup, 3.2, 60, 5.2, len / 2 - 1.6, FULL_LOW_H + 30, 0, darkWoodMat, false);
@@ -592,9 +596,9 @@ export function buildCorridor3DScene(pins = [], opts = {}) {
 
   // Parete est ramo sud (x=452, y=518..665)
   addWallPanel(452, 518, 452, 665, -4.2, 0, warmWhiteMat, (ug) => {
-    // 2 quadri paesaggi impressionisti con cornice argento (y=556, y=618)
-    addFramedArt(ug, 20, 15, 591.5 - 556, 94, 1.4, 0, 'impressionist', silverMat);
-    addFramedArt(ug, 20, 15, 591.5 - 618, 94, 1.4, 0, 'impressionist', silverMat);
+    // 2 quadri paesaggi impressionisti con cornice argento (y=556, y=618; +X locale punta a Sud/+Z)
+    addFramedArt(ug, 20, 15, 556 - 591.5, 94, 1.4, 0, 'impressionist', silverMat);
+    addFramedArt(ug, 20, 15, 618 - 591.5, 94, 1.4, 0, 'impressionist', silverMat);
   });
 
   // Snodo est (x=538, y=518..592) — poster vintage ANTIBES
@@ -620,10 +624,12 @@ export function buildCorridor3DScene(pins = [], opts = {}) {
   const libN = svgToWorld3D(480, 388);
   const libNGrp = new THREE.Group();
   libNGrp.position.set(libN.x, 0, libN.z);
-  addBox(libNGrp, 20, 104, 124, 0, 52, 0, blackMat);
-  // 4 divisori verticali (3 colonne)
-  for (const dz of [-60, -20, 20, 60]) {
-    addBox(libNGrp, 20.6, 104, 2, 0, 52, dz, blackMat, false);
+  // Struttura cava reale (schienale, top, zoccolo base e 4 montanti verticali)
+  addBox(libNGrp, 2, 104, 124, 9, 52, 0, blackMat);
+  addBox(libNGrp, 20, 2.2, 124, 0, 103, 0, blackMat);
+  addBox(libNGrp, 20, 4, 124, 0, 2, 0, blackMat);
+  for (const dz of [-61, -20, 20, 61]) {
+    addBox(libNGrp, 20, 104, 2, 0, 52, dz, blackMat, false);
   }
   // 5 ripiani + libri colorati sulle colonne laterali
   const bookCols = [0xdc2626, 0x2563eb, 0xf59e0b, 0x059669, 0x7c3aed, 0xe2e8f0];
@@ -676,7 +682,13 @@ export function buildCorridor3DScene(pins = [], opts = {}) {
   const mangaPos = svgToWorld3D(592, 564);
   const mangaGrp = new THREE.Group();
   mangaGrp.position.set(mangaPos.x, 0, mangaPos.z);
-  addBox(mangaGrp, 15, 112, 48, 0, 56, 0, blackMat);
+  // Struttura cava a 3 colonne (schienale, top, zoccolo base e 4 montanti verticali)
+  addBox(mangaGrp, 1.8, 112, 48, 6.6, 56, 0, blackMat);
+  addBox(mangaGrp, 15, 2, 48, 0, 111, 0, blackMat);
+  addBox(mangaGrp, 15, 3, 48, 0, 1.5, 0, blackMat);
+  for (const dz of [-23, -7.8, 7.8, 23]) {
+    addBox(mangaGrp, 15, 112, 1.6, 0, 56, dz, blackMat, false);
+  }
   for (let s = 0; s < 8; s++) {
     const sy = 12 + s * 12.5;
     addBox(mangaGrp, 15.6, 1.4, 46, 0, sy, 0, blackMat, false);
@@ -717,6 +729,7 @@ export function buildCorridor3DScene(pins = [], opts = {}) {
   irDome.position.set(0, 0, 1.5);
   sensGrp.add(irDome);
   group.add(sensGrp);
+  registerCutawayPanel(hueSensPos.x, hueSensPos.z, sensGrp, null);
 
   // =========================================================================
   // 3. CORPI ILLUMINANTI (decay = 0.5 + THREE.Sprite halo)
@@ -738,7 +751,9 @@ export function buildCorridor3DScene(pins = [], opts = {}) {
         isFront = sidesVisibility.south === false;
       }
       p.upperGroup.visible = !isFront;
-      p.lowerCladding.scale.y = isFront ? (p.cutLowH / p.fullLowH) : 1;
+      if (p.lowerCladding) {
+        p.lowerCladding.scale.y = isFront ? (p.cutLowH / p.fullLowH) : 1;
+      }
     }
   }
 
