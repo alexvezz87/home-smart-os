@@ -398,6 +398,10 @@ const DEFAULT_FURNITURE_ITEMS = [
   { id: 'walkin_rack_s', type: 'walkin_rack', label: 'Armadiatura Sud', room: 'Cabina armadio', cx: 677.5, cy: 735, width: 255, height: 34, rotation: 0, height3d: 125, zOrder: 1 },
   { id: 'bench_walkin', type: 'bench_pouf', label: 'Panca Cabina', room: 'Cabina armadio', cx: 677.5, cy: 675, width: 65, height: 30, rotation: 0, height3d: 42, zOrder: 1 },
 
+  // Corridoio
+  { id: 'bookshelf_corridoio_nord', type: 'bookshelf', label: 'Libreria Corridoio Nord', room: 'Corridoio', cx: 482, cy: 388, width: 20, height: 124, rotation: 0, height3d: 104, zOrder: 1 },
+  { id: 'manga_shelf_corridoio_est', type: 'bookshelf', label: 'Scaffale Manga Corridoio', room: 'Corridoio', cx: 592, cy: 564, width: 16, height: 48, rotation: 0, height3d: 112, zOrder: 1 },
+
   // Ingresso
   { id: 'console_ingresso_n', type: 'custom_box', label: 'Tavolino Ingresso', room: 'Ingresso', cx: 472, cy: 678, width: 34, height: 18, rotation: 0, height3d: 52, zOrder: 1 },
   { id: 'console_ingresso_e', type: 'custom_box', label: 'Consolle Marmo', room: 'Ingresso', cx: 523, cy: 722, width: 22, height: 64, rotation: 0, height3d: 58, zOrder: 1 },

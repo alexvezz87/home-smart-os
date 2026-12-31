@@ -16801,7 +16801,7 @@ test('TEST #367: Retroilluminazione Bias Lighting TV1/TV2 dietro al TV dimmerabi
   assert.ok(builderSrc.includes('tvBacklightWallGroup.visible = !isFront'), 'Wash parete TV nascosto su Smart Cutaway');
   assert.ok(!builderSrc.includes('requestAnimationFrame'), 'Zero loop requestAnimationFrame nel builder');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
-  assert.ok(indexHtml.includes('?v=367-tv-bias-light'), 'index.html deve avere ?v=367-tv-bias-light');
+  assert.ok(indexHtml.includes('/vue/home-vue.js?v='), 'index.html deve avere cache-buster ?v= su home-vue.js');
 });
 
 test('#369 Fallback Bosch su stacco 3kW (mai a 18.5°C), max 1 split su "Ho freddo" generico e Auto-ON presa Haier Cameretta', async () => {
@@ -19367,4 +19367,82 @@ test('#402 Tolleranza pre-riscaldamento predittivo Bosch CT200 (90m) evita falsi
   } finally {
     iliadboxClient.getPresenceState = origGetPresence;
   }
+});
+
+test('TEST #404: Rendering 3D Fotorealistico Corridoio, floorType tile, Pin #8/#9/#14/#41 & Librerie (#404)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+
+  // 1. Esistenza, isolamento, export e regole ferree 3D di corridor3dBuilder.js
+  const builderPath = path.join(root, 'frontend/src/utils/corridor3dBuilder.js');
+  assert.ok(fs.existsSync(builderPath), 'corridor3dBuilder.js deve esistere');
+  const builderSrc = fs.readFileSync(builderPath, 'utf8');
+  assert.ok(builderSrc.includes('export function buildCorridor3DScene'), 'corridor3dBuilder.js deve esportare buildCorridor3DScene');
+  assert.ok(!builderSrc.includes('../../src') && !builderSrc.includes('../../public'), 'Zero import da ../../src o ../../public');
+  assert.ok(!builderSrc.includes('requestAnimationFrame'), 'Zero loop requestAnimationFrame nel builder');
+  assert.ok(builderSrc.includes('0.5)'), 'Tutte le PointLight devono usare decay = 0.5');
+  assert.ok(
+    builderSrc.includes('if (Math.sin(rotY) * sideOffsetX + Math.cos(rotY) * sideOffsetZ < 0) rotY += Math.PI;'),
+    'Controllo normale obbligatorio in addWallPanel()'
+  );
+  // Ogni materiale con map: deve usare color: 0xffffff (anti double-multiplication)
+  assert.ok(builderSrc.includes('map: getWalnutTexture(),') && builderSrc.includes('color: 0xffffff'), 'darkWoodMat deve usare color: 0xffffff');
+  assert.ok(builderSrc.includes('map: getRibbedOpalTexture(),'), 'Plafoniere opali con LatheGeometry e texture rigata');
+  assert.ok(builderSrc.includes('CatmullRomCurve3') && builderSrc.includes('OctahedronGeometry'), 'Lampadario ferro battuto & cristalli presente');
+  assert.ok(builderSrc.includes('CANNES') && builderSrc.includes('ANTIBES'), 'Poster vintage CANNES e ANTIBES presenti');
+
+  // 2. floorType: 'tile' su Corridoio in floorplan.js e spatialGeometry.js
+  const floorplan2d = fs.readFileSync(path.join(root, 'public/js/floorplan.js'), 'utf8');
+  assert.match(floorplan2d, /id:\s*'Corridoio'[\s\S]{0,220}floorType:\s*'tile'/, 'Corridoio in floorplan.js deve avere floorType: tile');
+  const geomSrc = fs.readFileSync(path.join(root, 'frontend/src/constants/spatialGeometry.js'), 'utf8');
+  assert.match(geomSrc, /id:\s*'Corridoio'[\s\S]{0,160}floorType:\s*'tile'/, 'Corridoio in spatialGeometry.js deve avere floorType: tile');
+
+  // 3. Pin 9, 14, 15 in isCustomRoomLight (furniture3dBuilder.js)
+  const furn3dSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/furniture3dBuilder.js'), 'utf8');
+  assert.match(furn3dSrc, /isCustomRoomLight[\s\S]{0,140}\b9,\s*14,\s*15\b/, 'furniture3dBuilder.js deve includere 9, 14, 15 in isCustomRoomLight');
+
+  // 4. Coordinate ufficiali di fabbrica #8, #9, #14, #41 e migrazione idempotente in spatial-engine.js
+  const se = require('../src/spatial-engine');
+  const expected = [
+    { pin: 8, oldX: 44.2, oldY: 26.2, x: 43.4, y: 24.2 },
+    { pin: 9, oldX: 42.4, oldY: 32.0, x: 43.6, y: 30.5 },
+    { pin: 14, oldX: 56.4, oldY: 36.8, x: 55.6, y: 38.1 },
+    { pin: 41, oldX: 44.0, oldY: 32.0, x: 50.0, y: 34.6 }
+  ];
+  for (const e of expected) {
+    const dp = se.defaultPins.find((p) => Number(p.pin) === e.pin);
+    assert.ok(dp, `Pin #${e.pin} deve esistere in defaultPins`);
+    assert.equal(dp.x, e.x, `Pin #${e.pin} default x`);
+    assert.equal(dp.y, e.y, `Pin #${e.pin} default y`);
+    const p = se.pins.find((item) => Number(item.pin) === e.pin);
+    p.x = e.oldX;
+    p.y = e.oldY;
+  }
+  assert.equal(se.normalizePinsRooms(), true, 'normalizePinsRooms deve migrare i pin legacy del corridoio');
+  for (const e of expected) {
+    const p = se.pins.find((item) => Number(item.pin) === e.pin);
+    assert.equal(p.x, e.x, `Pin #${e.pin} x migrata`);
+    assert.equal(p.y, e.y, `Pin #${e.pin} y migrata`);
+  }
+  assert.equal(se.normalizePinsRooms(), false, 'normalizePinsRooms deve essere idempotente');
+
+  // 5. Librerie corridoio nel catalogo arredi
+  const furnCat = require('../src/furniture-catalog');
+  assert.ok(
+    furnCat.DEFAULT_FURNITURE_ITEMS.some((i) => i.id === 'bookshelf_corridoio_nord' && i.room === 'Corridoio'),
+    'DEFAULT_FURNITURE_ITEMS deve includere bookshelf_corridoio_nord'
+  );
+  assert.ok(
+    furnCat.DEFAULT_FURNITURE_ITEMS.some((i) => i.id === 'manga_shelf_corridoio_est' && i.room === 'Corridoio'),
+    'DEFAULT_FURNITURE_ITEMS deve includere manga_shelf_corridoio_est'
+  );
+
+  // 6. Integrazione in Floorplan3DView.vue e cache-buster ?v=404-corridoio-3d
+  const view3dSrc = fs.readFileSync(path.join(root, 'frontend/src/views/Floorplan3DView.vue'), 'utf8');
+  assert.ok(view3dSrc.includes('buildCorridor3DScene'), 'Floorplan3DView.vue deve integrare buildCorridor3DScene');
+  assert.ok(view3dSrc.includes('CORRIDOR_DEFAULT_FURNITURE_IDS'), 'Floorplan3DView.vue deve definire CORRIDOR_DEFAULT_FURNITURE_IDS');
+  assert.ok(view3dSrc.includes('corridorSceneRef'), 'Floorplan3DView.vue deve registrare corridorSceneRef in Smart Cutaway');
+  const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('?v=404-corridoio-3d'), 'index.html deve avere ?v=404-corridoio-3d');
 });

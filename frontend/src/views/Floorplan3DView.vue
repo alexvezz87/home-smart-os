@@ -19,6 +19,7 @@ import {
 import { buildKitchen3DScene } from '../utils/kitchen3dBuilder';
 import { buildBedroom3DScene } from '../utils/bedroom3dBuilder';
 import { buildLivingEntrance3DScene } from '../utils/livingEntrance3dBuilder';
+import { buildCorridor3DScene } from '../utils/corridor3dBuilder';
 import { buildSunShaftsGroup, computeSolarAtmosphere } from '../utils/atmosphere3dEngine';
 
 const KITCHEN_DEFAULT_FURNITURE_IDS = new Set([
@@ -59,6 +60,11 @@ const LIVING_ENTRANCE_DEFAULT_FURNITURE_IDS = new Set([
   'armchair_salone'
 ]);
 
+const CORRIDOR_DEFAULT_FURNITURE_IDS = new Set([
+  'bookshelf_corridoio_nord',
+  'manga_shelf_corridoio_est'
+]);
+
 const props = defineProps({
   embedMode: { type: Boolean, default: false }
 });
@@ -81,6 +87,7 @@ let wallsGroupRef = null;
 let kitchenSceneRef = null;
 let bedroomSceneRef = null;
 let livingEntranceSceneRef = null;
+let corridorSceneRef = null;
 const targetVec = new THREE.Vector3();
 
 // Camera spherical orbit state
@@ -234,7 +241,7 @@ function renderOneFrame() {
       targetVec,
       store.wallMode3d,
       store.selectedRoom,
-      [kitchenSceneRef, bedroomSceneRef, livingEntranceSceneRef].filter(Boolean)
+      [kitchenSceneRef, bedroomSceneRef, livingEntranceSceneRef, corridorSceneRef].filter(Boolean)
     );
   }
   renderer.render(scene, camera);
@@ -267,6 +274,7 @@ function rebuildSceneContents() {
   kitchenSceneRef = null;
   bedroomSceneRef = null;
   livingEntranceSceneRef = null;
+  corridorSceneRef = null;
   disposeObject3D(worldRoot);
   worldRoot.clear();
 
@@ -311,7 +319,8 @@ function rebuildSceneContents() {
     if (
       KITCHEN_DEFAULT_FURNITURE_IDS.has(item.id) ||
       BEDROOM_DEFAULT_FURNITURE_IDS.has(item.id) ||
-      LIVING_ENTRANCE_DEFAULT_FURNITURE_IDS.has(item.id)
+      LIVING_ENTRANCE_DEFAULT_FURNITURE_IDS.has(item.id) ||
+      CORRIDOR_DEFAULT_FURNITURE_IDS.has(item.id)
     ) continue;
     worldRoot.add(buildFurniture3DMesh(item, ctx));
   }
@@ -332,6 +341,15 @@ function rebuildSceneContents() {
     christmasDecor: store.christmasDecor3d
   });
   worldRoot.add(livingEntranceSceneRef.group);
+
+  // 3c-ter. Corridoio 3D Fotorealistico (#404)
+  corridorSceneRef = buildCorridor3DScene(store.pins, {
+    wallMode: store.wallMode3d,
+    dayPhase: phase,
+    atmosphere: atm,
+    christmasDecor: store.christmasDecor3d
+  });
+  worldRoot.add(corridorSceneRef.group);
 
   // 3d. Lame di luce solare / luce diffusa proiettate a pavimento dalle finestre (#346)
   worldRoot.add(buildSunShaftsGroup(atm));
@@ -585,6 +603,7 @@ onBeforeUnmount(() => {
   kitchenSceneRef = null;
   bedroomSceneRef = null;
   livingEntranceSceneRef = null;
+  corridorSceneRef = null;
   if (rafId) cancelAnimationFrame(rafId);
   if (resizeObserver) resizeObserver.disconnect();
   window.removeEventListener('keydown', onKeyDown);

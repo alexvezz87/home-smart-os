@@ -719,7 +719,7 @@ export function buildActiveLightsGroup(pins = [], opts = {}) {
     const isCustomRoomLight =
       p.chandelierId === 'cucina' ||
       p.chandelierId === 'giunone' ||
-      [1, 3, 4, 18, 20, 21, 23, 25, 26, 27, 29, 51].includes(Number(p.pin));
+      [1, 3, 4, 9, 14, 15, 18, 20, 21, 23, 25, 26, 27, 29, 51].includes(Number(p.pin));
     if (!isCustomRoomLight && pointLightsCount < 16) {
       const isChand = p.category === 'chandelier';
       const pl = new THREE.PointLight(

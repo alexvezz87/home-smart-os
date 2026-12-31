@@ -186,7 +186,7 @@ const ARCHITECTURAL_ROOMS = [
     label: 'CORRIDOIO',
     subLabel: 'Disimpegno Zona Notte · 7.0 m²',
     icon: 'fa-route',
-    floorType: 'parquet',
+    floorType: 'tile',
     path: 'M 390 320 L 492 320 L 492 455 L 600 455 L 600 592 L 538 592 L 538 518 L 452 518 L 452 665 L 390 665 Z',
     labelX: 442,
     labelY: 390,
